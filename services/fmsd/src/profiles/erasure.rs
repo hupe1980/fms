@@ -21,8 +21,8 @@ use jiff::{Timestamp, ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-pub use crate::profile::Error;
-use crate::profile::Result;
+pub use crate::profiles::profile::Error;
+use crate::profiles::profile::Result;
 
 /// How long BK6-22-300 Anlage 1 Ziffer 7.3 keeps the documentation of a reduction.
 pub const RETENTION_YEARS: i16 = 2;

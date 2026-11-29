@@ -1,14 +1,14 @@
 //! `erasure@1`: FMS reads the umbrella's example, confirms only what is true, and what it writes
 //! passes the umbrella's checker when that checkout is present.
 
-use fms_adapters::erasure::{self, Action, Answer, Confirmation, Erasure, Holding, Outcome};
+use crate::profiles::erasure::{self, Action, Answer, Confirmation, Erasure, Holding, Outcome};
 use jiff::civil::date;
 use serde_json::{Value, json};
 use std::{error::Error, path::PathBuf, process::Command};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
-const EXAMPLE: &str = include_str!("fixtures/erasure/erasure@1.example.json");
+const EXAMPLE: &str = include_str!("../../../fixtures/profiles/erasure/erasure@1.example.json");
 const EVENT: &str = "0193a1b2-7c3d-7e4f-8a9b-0c1d2e3f4a5b";
 const CONNECTION: &str = "VK-1000123";
 

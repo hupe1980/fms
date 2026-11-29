@@ -2,6 +2,10 @@
 //! forecast congestion, order the cheapest flexibility that covers it, settle what was
 //! delivered. Each command reads files and prints events from the one catalogue; nothing is
 //! sent, the same files give the same documents, and no agent decides.
+use crate::profiles::flex::{
+    self,
+    market::{self, Need},
+};
 use crate::{hex, intake, review::events};
 use clap::{Args, Subcommand};
 use flexibility::{MeasurementPoint, Power, Provenance, Rounding, Schedule, Series, Window};
@@ -9,10 +13,6 @@ use fms::{
     congestion::{self, Assessment, Demand, IspForecast},
     model::NodeId,
     units::Kw,
-};
-use fms_adapters::flex::{
-    self,
-    market::{self, Need},
 };
 use jiff::{Timestamp, civil::Date};
 use serde::Deserialize;
@@ -190,11 +190,19 @@ fn ask(a: &Ask) -> Result<Asked> {
     Ok(Asked { request, needs, assessed, asset: f.asset, at })
 }
 
+/// The trace one market round runs in: its trace id is the request's message id, so the
+/// assessment, the request, its orders and their settlements share it.
+fn round(r: &uftp::FlexRequest) -> Result<events::Trace> {
+    let id: uuid::Uuid = r.header.meta.message_id.to_string().parse()?;
+    Ok(events::Trace::span(*id.as_bytes(), &format!("flex-request/{id}")))
+}
+
 fn request_event(r: &uftp::FlexRequest, source: &str) -> Result<Value> {
     let doc = flex::request(r)?;
     let id = doc.market.message_id.clone();
     let subject = doc.market.congestion_point.clone();
-    Ok(events::envelope("de.fms.flex.request.sent", &id, source, &subject, r.header.meta.timestamp, serde_json::to_value(doc)?, None)?)
+    let event = events::envelope("de.fms.flex.request.sent", &id, source, &subject, r.header.meta.timestamp, serde_json::to_value(doc)?, None)?;
+    Ok(events::traced(event, Some(&round(r)?)))
 }
 
 /// The congested ISPs, consecutive ones with the same numbers merged into a span, as the
@@ -255,7 +263,8 @@ pub(super) fn run(command: &Command) -> Result<ExitCode> {
                 let cause = events::Cause { correlation_id: correlation, causation_id: causation };
                 let id = doc.market.message_id.clone();
                 let subject = doc.client_reference.clone();
-                orders.push(events::envelope("de.fms.flex.order.sent", &id, &o.ask.source, &subject, asked.at, serde_json::to_value(doc)?, Some(&cause))?);
+                let event = events::envelope("de.fms.flex.order.sent", &id, &o.ask.source, &subject, asked.at, serde_json::to_value(doc)?, Some(&cause))?;
+                orders.push(events::traced(event, Some(&round(request)?.child(&format!("flex-order/{id}")))));
             }
             let shortfall: Vec<Value> = picked.shortfall.iter().map(|n| json!({"isp": n.isp, "watts": n.watts})).collect();
             let skipped: Vec<Value> = picked.skipped.iter().map(|s| json!({"offer": s.offer, "option": s.option, "reason": s.reason})).collect();
@@ -296,6 +305,7 @@ fn settle(s: &Settle) -> Result<ExitCode> {
     let event_id = format!("{}/{}", document.market.message_id, document.client_reference);
     let subject = document.client_reference.clone();
     let cause = events::Cause { correlation_id: inbound.correlation_id.as_deref().unwrap_or(&inbound.id), causation_id: &inbound.id };
-    print(&events::envelope("de.fms.flex.settlement.sent", &event_id, &s.source, &subject, at, serde_json::to_value(document)?, Some(&cause))?)?;
+    let event = events::envelope("de.fms.flex.settlement.sent", &event_id, &s.source, &subject, at, serde_json::to_value(document)?, Some(&cause))?;
+    print(&events::traced(event, inbound.trace.map(|t| t.child(&format!("flex-settlement/{event_id}"))).as_ref()))?;
     Ok(ExitCode::SUCCESS)
 }

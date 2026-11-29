@@ -9,6 +9,7 @@ mod ingress;
 mod intake;
 mod monitor;
 mod plant_check;
+mod profiles;
 mod register;
 mod review;
 mod trends;

@@ -272,3 +272,38 @@ fn nothing_published_cites_the_internal_tree() {
     }
     assert!(leaks.is_empty(), "published files cite a path their reader does not have: {leaks:?}");
 }
+
+/// The published crates (`fms`, `fms-adapters`) know no Open Utility Stack contract: no URN,
+/// no profile name such as `flex-order@1`. Those live in fmsd (`src/profiles/`), the only
+/// place that speaks the stack.
+#[test]
+fn published_crates_know_no_stack_contract() {
+    fn walk(path: &Path, out: &mut Vec<PathBuf>) {
+        if path.is_dir() {
+            for entry in fs::read_dir(path).expect("read dir").flatten() {
+                walk(&entry.path(), out);
+            }
+        } else if path.is_file() {
+            out.push(path.to_path_buf());
+        }
+    }
+    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let mut files = Vec::new();
+    for published in ["crates/fms/src", "crates/fms/README.md", "crates/fms/Cargo.toml", "crates/fms-adapters"] {
+        walk(&root.join(published), &mut files);
+    }
+    let profile = |text: &str| {
+        text.match_indices("@1").any(|(i, _)| {
+            let name: String = text[..i].chars().rev().take_while(|c| c.is_ascii_lowercase() || *c == '-').collect();
+            let name: String = name.chars().rev().collect();
+            ["flex-", "erasure", "appointment", "bill", "order", "collection-terms"].iter().any(|p| name.starts_with(p))
+        })
+    };
+    let leaks: Vec<_> = files
+        .iter()
+        .filter_map(|f| fs::read_to_string(f).ok().map(|t| (f, t)))
+        .filter(|(_, t)| t.contains("urn:open-utility-stack") || t.contains("Open Utility Stack") || profile(t))
+        .map(|(f, _)| f.strip_prefix(root).unwrap_or(f).display().to_string())
+        .collect();
+    assert!(leaks.is_empty(), "published files speak the stack's contracts: {leaks:?}");
+}

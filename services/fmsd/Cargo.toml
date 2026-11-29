@@ -12,7 +12,7 @@ readme = "README.md"
 
 [dependencies]
 fms.workspace = true
-fms-adapters = { workspace = true, features = ["iec104", "cim", "flex"] }
+fms-adapters = { workspace = true, features = ["iec104", "cim"] }
 uftp = { version = "0.3", default-features = false }
 flexibility = { version = "0.2", features = ["uftp"] }
 clap.workspace = true
@@ -23,7 +23,7 @@ form_urlencoded.workspace = true
 axum = { version = "0.8", features = ["json", "query", "http1", "tokio"] }
 tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "signal"] }
 jiff.workspace = true
-uuid = { workspace = true, features = ["serde"] }
+uuid = { workspace = true, features = ["serde", "v5"] }
 
 rmcp = { version = "3.11", default-features = false, features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
 serde = { version = "1", features = ["derive"] }

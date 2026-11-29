@@ -18,7 +18,7 @@ The first command compares the same synthetic feeder day with and without contro
 | Component | Purpose |
 |---|---|
 | [fms](https://github.com/hupe1980/fms/tree/main/crates/fms) | Decision engine, simulator and command-line tools for evidence and reporting |
-| [fms-adapters](https://github.com/hupe1980/fms/tree/main/crates/fms-adapters) | Feeder imports, telemetry and protocol mappings |
+| [fms-adapters](https://github.com/hupe1980/fms/tree/main/crates/fms-adapters) | Feeder import, IEC 104 telemetry with IEC 62351-3, Control Measures and OpenADR |
 | [fmsd](https://github.com/hupe1980/fms/tree/main/services/fmsd) | Edge service with the operator desk, read API, MCP, signed webhooks and offline commands such as answering an `erasure@1`. Image: `ghcr.io/hupe1980/fmsd` (amd64, arm64) |
 | [fms-lab](https://github.com/hupe1980/fms/tree/main/tools/fms-lab) | Development peers and controller rehearsals |
 | [desk](https://github.com/hupe1980/fms/tree/main/desk) | React source for the operator interface embedded in `fmsd` |

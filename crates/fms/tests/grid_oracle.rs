@@ -1,11 +1,12 @@
-//! The estimator against a power flow it did not write: pandapower's AC Newton–Raphson.
+//! The estimator against two power flows it did not write: pandapower's and LF Energy's Power
+//! Grid Model's AC Newton–Raphson, a differential check with two independent engines.
 //!
 //! Every connection metered, so the estimator's flows and voltages are its linearised branch-flow
-//! model alone; pandapower solves the full AC equations on the same feeder and loads. The
+//! model alone; the oracles solve the full AC equations on the same feeder and loads. The
 //! difference is the linearisation and the losses it neglects.
 //!
-//! Skips when no Python with pandapower is found (`$FMS_PYTHON`, then `.venv/bin/python`);
-//! `FMS_REQUIRE_PANDAPOWER=1` turns the skip into a failure, which is what CI sets.
+//! Each oracle skips when no Python with its module is found (`$FMS_PYTHON`, then
+//! `.venv/bin/python`); `FMS_REQUIRE_ORACLES=1` turns a skip into a failure, which CI sets.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
@@ -20,20 +21,29 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-fn python() -> Option<PathBuf> {
+fn python(module: &str) -> Option<PathBuf> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let candidates = [std::env::var_os("FMS_PYTHON").map(PathBuf::from), Some(root.join("../../.venv/bin/python")), Some(PathBuf::from("python3"))];
     candidates
         .into_iter()
         .flatten()
-        .find(|p| Command::new(p).args(["-c", "import pandapower"]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success()))
+        .find(|p| Command::new(p).args(["-c", &format!("import {module}")]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success()))
 }
 
 #[test]
 fn linearised_flows_and_voltages_agree_with_pandapower() {
-    let Some(py) = python() else {
-        assert!(std::env::var_os("FMS_REQUIRE_PANDAPOWER").is_none(), "FMS_REQUIRE_PANDAPOWER is set but no Python with pandapower was found");
-        eprintln!("skipped: no Python with pandapower (set FMS_PYTHON)");
+    agree_with("pandapower", "pandapower", "pandapower_flow.py");
+}
+
+#[test]
+fn linearised_flows_and_voltages_agree_with_power_grid_model() {
+    agree_with("Power Grid Model", "power_grid_model", "pgm_flow.py");
+}
+
+fn agree_with(oracle: &str, module: &str, script: &str) {
+    let Some(py) = python(module) else {
+        assert!(std::env::var_os("FMS_REQUIRE_ORACLES").is_none(), "FMS_REQUIRE_ORACLES is set but no Python with {module} was found");
+        eprintln!("skipped: no Python with {module} (set FMS_PYTHON)");
         return;
     };
     let shape = Shape { transformer_kva: 400.0, branches: [8, 8, 7, 12], per_node: 3, heat_pumps: 0.5, wallboxes: 0.4, wallboxes_last_branch: 0.9, pv: 0.0 };
@@ -49,11 +59,11 @@ fn linearised_flows_and_voltages_agree_with_pandapower() {
             *node_kw.entry(c.node.0.clone()).or_default() += loads[&c.id];
         }
         let request = serde_json::json!({ "v_nom_kv": f.grid.v_nom_kv, "transformer": f.grid.transformer, "lines": f.grid.lines, "loads": node_kw });
-        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/oracle/pandapower_flow.py");
+        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/oracle").join(script);
         let mut child = Command::new(&py).arg(&script).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
         child.stdin.take().unwrap().write_all(request.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
-        assert!(out.status.success(), "pandapower failed");
+        assert!(out.status.success(), "{oracle} failed");
         let pp: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
 
         let conns: BTreeMap<_, _> = f.connections.iter().map(|c| (c.id.clone(), c.clone())).collect();
@@ -91,7 +101,7 @@ fn linearised_flows_and_voltages_agree_with_pandapower() {
         }
         let total = snap.flow(&topo, &conns, AssetRef::Transformer).mean;
         eprintln!(
-            "seed {seed}: worst flow error {:.2} % of rating, worst voltage error {:.4} p.u.; losses {:.1} kW (pandapower {:.1} kW) on {total:.0} kW",
+            "{oracle}, seed {seed}: worst flow error {:.2} % of rating, worst voltage error {:.4} p.u.; losses {:.1} kW ({oracle} {:.1} kW) on {total:.0} kW",
             worst_flow * 100.0,
             worst_v,
             total - loads.values().sum::<f64>(),

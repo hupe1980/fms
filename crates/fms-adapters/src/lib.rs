@@ -11,15 +11,10 @@ pub fn shadow_dispatches(log: &Log) -> impl Iterator<Item = &Record> {
 
 #[cfg(feature = "cim")]
 pub mod cim;
-pub mod erasure;
 pub mod feeder_export;
-#[cfg(feature = "flex")]
-pub mod flex;
 #[cfg(feature = "iec104")]
 pub mod iec104;
 pub mod ingress;
 pub mod msb;
 #[cfg(feature = "openadr")]
 pub mod openadr;
-pub mod profile;
-pub mod register;

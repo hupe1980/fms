@@ -1,10 +1,10 @@
 //! Answer an `erasure@1` event with what fms still holds (spec 039). Reads the event first,
 //! then each export and each verified evidence log; writes nothing but the confirmation, or
 //! the actions a person must take before fms can confirm truthfully.
+use crate::profiles::erasure::{self, Answer, Holding};
 use crate::{intake, review::events};
 use clap::Args;
 use fms::{evidence::Log, model::ConnectionId};
-use fms_adapters::erasure::{self, Answer, Holding};
 use jiff::Timestamp;
 use serde_json::json;
 use std::{
@@ -80,6 +80,7 @@ pub(super) fn run(o: &Options) -> Result<ExitCode> {
             let id = format!("{}/{}", event.id, o.consumer);
             let subject = c.subject.id.clone();
             let confirmed = events::envelope("de.fms.erasure.confirmed", &id, &o.source, &subject, c.done_at, serde_json::to_value(c)?, Some(&cause))?;
+            let confirmed = events::traced(confirmed, event.trace.map(|t| t.child(&format!("erasure-confirmation/{id}"))).as_ref());
             writeln!(out, "{}", serde_json::to_string_pretty(&confirmed)?)?;
             Ok(ExitCode::SUCCESS)
         }

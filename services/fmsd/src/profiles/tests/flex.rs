@@ -1,11 +1,10 @@
 //! The flexibility market's profiles: what FMS emits must be the umbrella's examples byte for
 //! byte, and must pass the umbrella's own checker when that checkout is present.
-#![cfg(feature = "flex")]
 
+use crate::profiles::flex::{self, Baseline};
 use flexibility::baseline::dprognosis;
 use flexibility::jiff::civil::date;
 use flexibility::{Grid, IspDuration, MeasurementPoint, Provenance, Rounding, Schedule, Series, Window, mw};
-use fms_adapters::flex::{self, Baseline};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::{error::Error, path::PathBuf, process::Command};
@@ -20,7 +19,7 @@ const SETTLEMENT_DIGEST: &str = "sha256:d562cf9b2746a1e4ce52762045a20b46a8655567
 
 /// An umbrella example, vendored from `contracts/profiles/`.
 fn fixture(name: &str) -> Result<String> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/flex").join(format!("{name}@1.example.json"));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/profiles/flex").join(format!("{name}@1.example.json"));
     Ok(std::fs::read_to_string(path)?)
 }
 
@@ -147,6 +146,13 @@ fn mappings_refuse_what_the_profiles_cannot_say() -> Result {
     request.isps.get_mut(1).ok_or("no ISP")?.max_power = (1 << 53) + 1;
     assert_eq!(refused(flex::request(&request))?, "isps[1].max_power");
 
+    // The 25-hour autumn day has 1500 ISPs at PT1M.
+    let mut late = uftp_request()?;
+    late.isps.first_mut().ok_or("no ISP")?.span = IspSpan::new(1450, 1)?;
+    assert_eq!(flex::request(&late)?.isps.first().map(|i| i.start), Some(1450));
+    late.isps.first_mut().ok_or("no ISP")?.span = IspSpan::new(1501, 1)?;
+    assert_eq!(refused(flex::request(&late))?, "isps[0]");
+
     let mut order = uftp_order(Some("mbma@1"))?;
     order.d_prognosis_message_id = Some(MessageUuid::from_bytes([7; 16]));
     assert_eq!(refused(flex::order(&order))?, "baseline");
@@ -243,6 +249,8 @@ fn emitted_documents_pass_the_umbrella_checker() -> Result {
     }
     let dir = std::env::temp_dir().join(format!("fms-flex-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
+    let mut late = uftp_request()?;
+    late.isps.first_mut().ok_or("no ISP")?.span = IspSpan::new(1450, 1)?;
     let mut partial = uftp_order(None)?;
     partial.activation_factor = "0.55".parse()?;
     let mut answer = uftp_order(None)?;
@@ -251,6 +259,7 @@ fn emitted_documents_pass_the_umbrella_checker() -> Result {
     assert_eq!(answering.market.conversation_id.as_deref(), Some("3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f"), "an answer names its conversation");
     let documents = [
         ("flex-request@1", "request", pretty(&flex::request(&uftp_request()?)?)?),
+        ("flex-request@1", "late-request", pretty(&flex::request(&late)?)?),
         ("flex-order@1", "order", pretty(&flex::order(&uftp_order(Some("mbma@1"))?)?)?),
         ("flex-order@1", "partial-order", pretty(&flex::order(&partial)?)?),
         ("flex-order@1", "answering-order", pretty(&answering)?),

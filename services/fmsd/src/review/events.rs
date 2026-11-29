@@ -108,10 +108,70 @@ pub fn envelope(
     Ok(event)
 }
 
+/// W3C Trace Context: the trace an event or a request belongs to and the span that made it.
+/// CloudEvents carry it as `traceparent` (distributed-tracing extension) whenever a trace exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trace {
+    pub trace_id: [u8; 16],
+    pub span_id: [u8; 8],
+}
+
+impl Trace {
+    /// A span of the trace `trace_id`, its id derived from `name` so the same document gets
+    /// the same span.
+    pub fn span(trace_id: [u8; 16], name: &str) -> Trace {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(name.as_bytes());
+        let mut span_id = [0u8; 8];
+        span_id.copy_from_slice(digest.get(..8).unwrap_or(&[1; 8]));
+        if span_id == [0; 8] {
+            span_id[7] = 1;
+        }
+        Trace { trace_id, span_id }
+    }
+
+    /// A new span in the same trace.
+    pub fn child(&self, name: &str) -> Trace {
+        Trace::span(self.trace_id, name)
+    }
+
+    /// `00-<trace-id>-<span-id>-01`.
+    pub fn traceparent(&self) -> String {
+        format!("00-{}-{}-01", crate::hex(&self.trace_id), crate::hex(&self.span_id))
+    }
+
+    /// A `traceparent` as W3C Trace Context reads it: version 00, lowercase hex, neither id
+    /// all zeros. Anything else is no trace.
+    pub fn parse(header: &str) -> Option<Trace> {
+        let mut parts = header.trim().split('-');
+        let (version, trace, span, flags) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+        if version != "00" || parts.next().is_some() || flags.len() != 2 {
+            return None;
+        }
+        let bytes = |s: &str, n: usize| -> Option<Vec<u8>> {
+            (s.len() == 2 * n && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+                .then(|| (0..n).filter_map(|i| s.get(2 * i..2 * i + 2).and_then(|h| u8::from_str_radix(h, 16).ok())).collect())
+        };
+        let trace_id: [u8; 16] = bytes(trace, 16)?.try_into().ok()?;
+        let span_id: [u8; 8] = bytes(span, 8)?.try_into().ok()?;
+        u8::from_str_radix(flags, 16).ok()?;
+        (trace_id != [0; 16] && span_id != [0; 8]).then_some(Trace { trace_id, span_id })
+    }
+}
+
+/// `event` with its `traceparent`, when it belongs to a trace.
+pub fn traced(mut event: Value, trace: Option<&Trace>) -> Value {
+    if let (Some(t), Some(attrs)) = (trace, event.as_object_mut()) {
+        attrs.insert("traceparent".into(), t.traceparent().into());
+    }
+    event
+}
+
 /// An event fmsd accepted.
 pub struct Inbound {
     pub id: String,
     pub correlation_id: Option<String>,
+    pub trace: Option<Trace>,
     pub data: Value,
 }
 
@@ -139,7 +199,8 @@ pub fn accept(event: &Value, schema: &str) -> Result<Inbound, String> {
     }
     let id = attr("id").filter(|s| !s.trim().is_empty()).ok_or("id: the event has no id")?;
     let data = event.get("data").cloned().ok_or("data: the event carries no document")?;
-    Ok(Inbound { id: id.to_owned(), correlation_id: attr("correlationid").map(str::to_owned), data })
+    let trace = attr("traceparent").and_then(Trace::parse);
+    Ok(Inbound { id: id.to_owned(), correlation_id: attr("correlationid").map(str::to_owned), trace, data })
 }
 
 #[cfg(test)]
@@ -172,7 +233,7 @@ mod tests {
     /// The profile types carry the umbrella catalogue's classification and the profile URN.
     #[test]
     fn profile_types_carry_the_catalogue_classification() -> Result {
-        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/fms-adapters/tests/fixtures/flex");
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../services/fmsd/fixtures/profiles/flex");
         let order: Value = serde_json::from_str(&std::fs::read_to_string(fixtures.join("flex-order@1.example.json"))?)?;
         let reference = order.get("client_reference").and_then(Value::as_str).ok_or("no client_reference")?;
         let cause = Cause { correlation_id: "c-1", causation_id: "offer-7" };
@@ -185,6 +246,27 @@ mod tests {
         let personal = (at(&e, "dataclassification"), at(&e, "dataregulation"), at(&e, "datacategory"));
         assert_eq!(personal, (Some("confidential"), Some("GDPR"), Some("standard")));
         assert_eq!(at(&e, "dataschema"), Some("urn:open-utility-stack:erasure:1#/$defs/Confirmation"));
+        Ok(())
+    }
+
+    #[test]
+    fn trace_context_is_read_and_written_as_w3c_says() -> Result {
+        let t = Trace::parse("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01").ok_or("the W3C example")?;
+        assert_eq!(t.traceparent(), "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+        for bad in [
+            "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+            "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",
+            "00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01",
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7",
+        ] {
+            assert_eq!(Trace::parse(bad), None, "{bad}");
+        }
+        let child = t.child("order-1");
+        assert_eq!((child.trace_id, child == t.child("order-1"), child.span_id == t.span_id), (t.trace_id, true, false));
+        let e = traced(json!({"id": "x"}), Some(&child));
+        assert_eq!(at(&e, "traceparent").map(|s| s.starts_with("00-4bf92f3577b34da6a3ce929d0e0e4736-")), Some(true));
+        assert_eq!(traced(json!({"id": "x"}), None).get("traceparent"), None, "no trace, no attribute");
         Ok(())
     }
 

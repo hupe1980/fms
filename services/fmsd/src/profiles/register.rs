@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-pub use crate::profile::Error;
-use crate::profile::Result;
+pub use crate::profiles::profile::Error;
+use crate::profiles::profile::Result;
 
 /// What a provider or unit is prequalified for, by whom, from and until when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

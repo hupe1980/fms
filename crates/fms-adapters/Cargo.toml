@@ -1,6 +1,6 @@
 [package]
 name = "fms-adapters"
-description = "Protocol and profile adapters for the FMS decision core: CGMES import, IEC 104 with IEC 62351-3, Control Measures, OpenADR, UFTP and the Open Utility Stack documents"
+description = "Protocol adapters for the FMS decision core: CGMES feeder import, IEC 104 with IEC 62351-3, Control Measures and OpenADR"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-keywords = ["energy", "flexibility", "dso", "iec104", "uftp"]
+keywords = ["energy", "flexibility", "dso", "iec104", "cgmes"]
 categories = ["science", "network-programming"]
 include = ["/src/**", "/fixtures/**", "/README.md"]
 
@@ -16,7 +16,6 @@ include = ["/src/**", "/fixtures/**", "/README.md"]
 cim = ["dep:cim-kit", "dep:roxmltree"]
 iec104 = ["dep:iec60870", "dep:tokio", "iec60870/tls"]
 openadr = ["dep:openadr", "dep:flexibility", "flexibility/openadr"]
-flex = ["dep:uftp", "dep:flexibility", "dep:sha2", "uuid/v5"]
 
 [dependencies]
 cim-kit = { version = "0.6", default-features = false, features = ["cgmes3"], optional = true }
@@ -24,9 +23,7 @@ roxmltree = { version = "0.21", optional = true }
 iec60870 = { workspace = true, optional = true }
 tokio = { version = "1", features = ["macros", "sync", "time"], optional = true }
 openadr = { workspace = true, optional = true, features = ["client"] }
-uftp = { version = "0.3", default-features = false, optional = true }
-flexibility = { version = "0.2", features = ["uftp"], optional = true }
-sha2 = { version = "0.11", optional = true }
+flexibility = { version = "0.2", optional = true }
 energy-api.workspace = true
 fms.workspace = true
 uuid = { workspace = true, features = ["serde"] }

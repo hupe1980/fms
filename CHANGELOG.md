@@ -1,6 +1,8 @@
 # Changelog
 
-## [0.3.0] — 2026-11-29
+## [0.3.1] — 2026-11-29
+
+The first release of these changes: `v0.3.0` was tagged but never published.
 
 ### Added
 
@@ -15,7 +17,9 @@
 - `fmsd monitor --tls-dir` reads a station over IEC 62351-3 mutual TLS; plain IEC 104 stays loopback-only. The desk shows the TLS session or the refused handshake.
 - `fmsd erasure` answers an `erasure@1` event with `none-held`, `anonymised` or `retained` (BK6-22-300 Anlage 1 Ziffer 7.3), or exits 3 while an export still holds the premises. Inputs are never changed.
 - Every event names its closed schema or profile URN and its classification, set in one table that builds every envelope; an inbound event with an unknown classification is refused. Every MCP tool declares its autonomy level (`x-mcp`, all `read`).
-- `fms-adapters` is published beside `fms`.
+- `fms-adapters` is published beside `fms`, free of the stack's contracts; the profile mappings live in fmsd.
+- W3C trace context: the flex request, its orders and their settlement share one trace (`traceparent`), an erasure confirmation continues its event's trace, and REST answers a traced request with `traceresponse`.
+- The estimator is checked against LF Energy's Power Grid Model beside pandapower.
 - An `fmsd` image for linux/amd64 and linux/arm64 (distroless, non-root) with an SBOM and provenance at `ghcr.io/hupe1980/fmsd`. Each release attaches `openapi.json`. `platform.toml` declares fms to the Open Utility Stack.
 - `AGENTS.md` lists the build commands, the rules an agent works under and what it must never touch.
 - Reference-day runs export telemetry for Chronix. Paired feeder replay identifies the first changed decision or observation.

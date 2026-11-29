@@ -16,7 +16,7 @@ The generated feeder has a 400 kVA transformer and four branches of NAYY 4×150 
 - PV and storage.
 
 Heat that was not delivered is half made up later. The truth is the loss-corrected flow model
-that the pandapower test checks.
+that the grid oracle test checks.
 
 ## What the FMS sees
 

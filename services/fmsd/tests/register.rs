@@ -97,7 +97,7 @@ async fn each_party_sees_what_it_is_pinned_to() {
     for (name, pem) in [("ca.pem", &pki.ca_pem), ("cert.pem", &server_cert), ("key.pem", &server_key)] {
         std::fs::write(tls.join(name), pem).unwrap();
     }
-    let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/fms-adapters/tests/fixtures/flex/flex-register@1.example.json");
+    let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../services/fmsd/fixtures/profiles/flex/flex-register@1.example.json");
     let mut register: Value = serde_json::from_slice(&std::fs::read(example).unwrap()).unwrap();
     register["providers"]
         .as_array_mut()
@@ -129,7 +129,7 @@ async fn each_party_sees_what_it_is_pinned_to() {
 #[test]
 fn a_pin_for_an_unlisted_party_is_refused_at_start() {
     let dir = tempfile::tempdir().unwrap();
-    let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/fms-adapters/tests/fixtures/flex/flex-register@1.example.json");
+    let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../services/fmsd/fixtures/profiles/flex/flex-register@1.example.json");
     std::fs::copy(example, dir.path().join("register.json")).unwrap();
     std::fs::write(dir.path().join("clients.json"), json!({"clients": [{"sha256": "00".repeat(32), "party": "9999999999999"}]}).to_string()).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_fmsd"))

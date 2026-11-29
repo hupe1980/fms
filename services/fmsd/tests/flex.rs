@@ -98,6 +98,14 @@ fn the_cheapest_options_cover_the_need_and_are_settled() {
     let isp71 = &settled["data"]["isps"][2];
     assert_eq!((isp71["delivered_flex_power"].clone(), isp71["power_deficiency"].clone()), (json!(-900), json!(100)), "15.1 kW against a 16 kW prognosis");
     assert!(settled["data"]["settlement_digest"].as_str().unwrap().starts_with("sha256:"));
+
+    // One trace from the request through its orders to the settlement, a span each.
+    let trace = |e: &Value| e["traceparent"].as_str().unwrap().split('-').nth(1).unwrap().to_owned();
+    let request = json(&fmsd(dir.path(), &ask("request", "2026-11-30T11:00:00Z")))["request"].clone();
+    let round = trace(&request);
+    assert_eq!(round, request["id"].as_str().unwrap().replace('-', ""), "the round's trace id is the request's message id");
+    assert!(orders.iter().all(|o| trace(o) == round) && trace(&settled) == round);
+    assert_ne!(orders[0]["traceparent"], orders[1]["traceparent"], "each order is a span of its own");
     check(dir.path(), "flex-settlement@1", &settled["data"]);
 }
 

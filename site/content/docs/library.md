@@ -48,29 +48,4 @@ A commissioned `Release` carries the original command’s `assignment`. Read its
 
 `EvidenceHead` incrementally hashes engine output using the same sequence and encoding as `Log`. The paired replay CLI uses it to compare both evidence heads while retaining only the first detailed difference. The library's static-register `publication` projection is a simulation preview. The field workflow uses the dated register and reviewer approval. [Monthly review](@/docs/evidence.md#review-a-reporting-month)
 
-## Flexibility market documents
-
-FMS is the grid operator in a local flexibility market: it asks aggregators for flexibility, orders it and settles it. Enable `fms-adapters`' `flex` feature to turn the UFTP 3.1 messages from the `uftp` crate into the Open Utility Stack's profile documents, and back:
-
-| Direction | Function | Document |
-|---|---|---|
-| out | `flex::request(&FlexRequest)` | `flex-request@1` |
-| out | `flex::order(&FlexOrder)` | `flex-order@1`: the option's power and price, unscaled, as on the wire; the activation factor applies once, at settlement |
-| out | `flex::settle(&meta, currency, &order, &settlement, penalty)` | `flex-settlement@1` from a `flexibility::settle` result, with `settlement_digest` |
-| out | `flex::settlement(&meta, currency, &order, &item)` | `flex-settlement@1` from a FlexOrderSettlement item |
-| in | `flex::read_offer(data)` then `flex::offer(&doc, time, conversation)` | a UFTP `FlexOffer` that has passed uftp's rules |
-
-`market.conversation_id` carries UFTP's ConversationID when it is not the message's own: an order or settlement answering an offer names its conversation, and an offer's stated conversation wins over the one `flex::offer` is given.
-
-The grid operator's market loop builds on the same documents ([guide](@/docs/flexibility-market.md)):
-
-| Step | Function | Result |
-|---|---|---|
-| assess | `fms::congestion::assess(&topology, asset, &forecast)` | per ISP the asset's forecast flow, σ, rating and the P95 band's excess, in the decision core |
-| ask | `flex::market::request(header, expiration, rating_w, &needs)` | a UFTP FlexRequest, `requested` where a need is, or `None` |
-| order | `flex::market::select(&request, &needs, &offers, currency, at)` | FlexOrders in merit order, the shortfall per ISP and the skipped offers with reasons |
-| settle | `flex::read_order(data)`, `flex::wire_order(&doc, at)`, then `flex::settle` | the order back on the wire, settled by `flexibility` |
-
-The module returns documents only. fmsd's one event catalogue (`services/fmsd/src/review/events.rs`) puts them in structured CloudEvents: `dataschema` is the profile URN (`urn:open-utility-stack:flex-order:1`), `subject` and `partitionkey` are the congestion point of a request or the `client_reference` of an order and its settlement, a request is `internal` and an order or settlement `confidential`. An offer is accepted by its `dataschema` alone, and an unknown classification is refused.
-
-The mapping refuses what a profile cannot say rather than guessing. That covers a request ISP without a disposition, a baseline named both as a D-Prognosis and as a method, a `BaselineReference` that is not a `flexibility` method id such as `mbma@1`, a power beyond ±2^53 W, and a price whose `scale` does not match its digits. Each refusal names the field. A settlement's `power_deficiency` is always a magnitude: uftp carries it with the order's sign, and the mapping drops that sign.
+`fms::congestion::assess(&topology, asset, &forecast)` gives each ISP's forecast flow through one asset, its spread, rating and the excess of the P95 band. fmsd's [flexibility market](@/docs/flexibility-market.md) commands build on it.

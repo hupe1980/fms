@@ -3,9 +3,9 @@
 //! own entry and units, the operator the whole register, anyone else nothing: the handshake
 //! refuses a certificate the issuer did not sign, and the service refuses one it does not know.
 use crate::hex;
+use crate::profiles::register::{self, Register};
 use axum::{Extension, Json, Router, http::StatusCode, response::IntoResponse, routing::get};
 use clap::Args;
-use fms_adapters::register::{self, Register};
 use hyper_util::{rt::TokioIo, server::conn::auto, service::TowerToHyperService};
 use rustls::{
     RootCertStore, ServerConfig,
@@ -145,7 +145,11 @@ pub(super) async fn serve(o: Options) -> Result<()> {
                 eprintln!("register: {peer}: certificate {} is not pinned", fingerprint.as_deref().unwrap_or("absent"));
                 return;
             };
-            let app = Router::new().route("/api/v1/flex/register", get(document)).layer(Extension(register)).layer(Extension(party));
+            let app = Router::new()
+                .route("/api/v1/flex/register", get(document))
+                .layer(Extension(register))
+                .layer(Extension(party))
+                .layer(axum::middleware::from_fn(crate::review::trace_context));
             let served = auto::Builder::new(hyper_util::rt::TokioExecutor::new()).serve_connection(TokioIo::new(tls), TowerToHyperService::new(app)).await;
             if let Err(e) = served {
                 eprintln!("register: {peer}: {e}");

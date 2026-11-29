@@ -91,6 +91,10 @@ def check_reads(base, source=None):
         assert original["hash"] == item["id"]
         assert original == get("/api/v1" + path)["records"][0]
     assert get("/openapi.json") == json.loads((SERVICE / "openapi.json").read_text())
+    traced, _ = fetch(base + "/api/v1/feeder", {**AUTH, "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"})
+    response = traced["traceresponse"].split("-")
+    assert response[1] == "4bf92f3577b34da6a3ce929d0e0e4736" and response[2] != "00f067aa0ba902b7", traced["traceresponse"]
+    assert "traceresponse" not in fetch(base + "/api/v1/feeder")[0], "no trace, none started"
     # AUT-1: every MCP tool has an operation that declares its autonomy level; D3 keeps fms below `act`.
     levels = {op["x-mcp"]["tool"]: op["x-mcp"]["level"] for ops in get("/openapi.json")["paths"].values() for op in ops.values() if "x-mcp" in op}
     tools = json.loads((SERVICE / "contracts/mcp-tools.json").read_text())["tools"]

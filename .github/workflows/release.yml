@@ -52,7 +52,7 @@ jobs:
         run: cargo publish -p fms -p fms-adapters --dry-run --locked
       - name: Show what would be published
         run: |
-          cargo package -p fms --list --locked | tee files.txt
+          cargo package -p fms -p fms-adapters --list --locked | tee files.txt
           if grep -E '^(concepts|specs|\.specify|\.claude|site|tests)/' files.txt; then
             echo "::error::the package would ship internal or test files"; exit 1
           fi

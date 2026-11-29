@@ -79,6 +79,20 @@ struct Access {
     public: Option<reqwest::Url>,
     token: Option<[u8; 32]>,
 }
+/// W3C Trace Context on REST: a request that belongs to a trace is answered with the
+/// server's span in `traceresponse`; a request without one starts none.
+pub(crate) async fn trace_context(req: Request, next: Next) -> Response {
+    let trace = req.headers().get("traceparent").and_then(|v| v.to_str().ok()).and_then(events::Trace::parse);
+    let mut response = next.run(req).await;
+    if let Some(t) = trace {
+        let span = events::Trace::span(t.trace_id, &uuid::Uuid::new_v4().to_string());
+        if let Ok(value) = HeaderValue::from_str(&span.traceparent()) {
+            response.headers_mut().insert("traceresponse", value);
+        }
+    }
+    response
+}
+
 async fn gate(State(access): State<Access>, req: Request, next: Next) -> Response {
     let host = req.headers().get(header::HOST).and_then(|x| x.to_str().ok()).unwrap_or("");
     if host != access.authority && !access.public.as_ref().is_some_and(|u| u.authority() == host) {
@@ -129,6 +143,7 @@ pub(super) fn telemetry_router(addr: std::net::SocketAddr, token: &str, state: t
         .route("/api/v1/telemetry", get(async move || Json(state.borrow().clone())))
         .route("/assets/{file}", get(desk::asset))
         .layer(middleware::from_fn_with_state(auth, gate))
+        .layer(middleware::from_fn(trace_context))
 }
 
 #[derive(Deserialize, Default)]
@@ -202,7 +217,11 @@ pub async fn serve(opt: Options) -> Result<()> {
     } else {
         feeder_router(opt, &format!("http://{addr}"), &base)?
     };
-    let app = app.route("/openapi.json", get(openapi)).route("/assets/{file}", get(desk::asset)).layer(middleware::from_fn_with_state(auth, gate));
+    let app = app
+        .route("/openapi.json", get(openapi))
+        .route("/assets/{file}", get(desk::asset))
+        .layer(middleware::from_fn_with_state(auth, gate))
+        .layer(middleware::from_fn(trace_context));
     eprintln!("FMS operator workspace at http://{addr}/");
     if plant_workspace {
         eprintln!("Open the plant workspace at {base}{plant_entry}");

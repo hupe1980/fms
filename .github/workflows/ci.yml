@@ -64,7 +64,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
 
   oracle:
-    name: pandapower oracle
+    name: grid oracles (pandapower, Power Grid Model)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,11 +73,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pandapower
-      # Absence of pandapower is a failure here, not a skip.
-      - run: cargo test --release --test pandapower_oracle -- --nocapture
+      - run: pip install pandapower power-grid-model
+      # Absence of an oracle is a failure here, not a skip.
+      - run: cargo test --release -p fms --test grid_oracle -- --nocapture
         env:
-          FMS_REQUIRE_PANDAPOWER: "1"
+          FMS_REQUIRE_ORACLES: "1"
           FMS_PYTHON: python
 
   msrv:

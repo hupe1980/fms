@@ -1,8 +1,7 @@
 //! The grid operator's market loop: a request from forecast congestion, orders in merit order,
 //! the same inputs giving the same documents, and every document passing the umbrella checker.
-#![cfg(feature = "flex")]
 
-use fms_adapters::flex::{
+use crate::profiles::flex::{
     self,
     market::{self, Need},
 };
@@ -37,7 +36,7 @@ fn request(watts: i64) -> Result<FlexRequest> {
 /// The umbrella's offer (opt-1: −2 MW over ISPs 69–73 for 180.00 EUR, at least half), with a
 /// message id, a price and a power of our choosing.
 fn offer(id: &str, price: &str, power: i64) -> Result<FlexOffer> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/flex/flex-offer@1.example.json");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/profiles/flex/flex-offer@1.example.json");
     let mut data: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
     *data.pointer_mut("/market/message_id").ok_or("no id")? = json!(id);
     *data.pointer_mut("/options/0/price/value").ok_or("no price")? = json!(price);

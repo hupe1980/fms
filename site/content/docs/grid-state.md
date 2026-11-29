@@ -25,10 +25,10 @@ Flows and voltages are linear in the loads: a cable carries everything behind it
 drops by `R · P / V²` along the path. So their mean and standard deviation follow exactly from
 the posterior. A second-order term adds each section's I²R losses, which grow as voltage sags.
 
-## Checked against pandapower
+## Checked against pandapower and Power Grid Model
 
-The oracle test builds the same feeder in pandapower, loads it near its rating, and solves the
-full AC equations:
+The oracle test builds the same feeder in two independent engines, pandapower and LF Energy's
+Power Grid Model, loads it near its rating, and solves the full AC equations in each:
 
 | | Agreement | Test bound |
 |---|---|---|
@@ -37,8 +37,8 @@ full AC equations:
 | losses | 0.1 kW of ~13 kW | — |
 
 ```console
-$ pip install pandapower
-$ FMS_REQUIRE_PANDAPOWER=1 cargo test --release --test pandapower_oracle -- --nocapture
+$ pip install pandapower power-grid-model
+$ FMS_REQUIRE_ORACLES=1 cargo test --release -p fms --test grid_oracle -- --nocapture
 ```
 
 In the simulator the transformer estimate is within 0.2–1.3 kW of the truth on a 400 kVA

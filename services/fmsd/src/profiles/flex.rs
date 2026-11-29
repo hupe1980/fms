@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 
-pub use crate::profile::Error;
+pub use crate::profiles::profile::Error;
 
 pub mod market;
 
@@ -300,9 +300,9 @@ fn watts(value: i64, field: impl FnOnce() -> String) -> Result<i64> {
 }
 
 fn span(span: uftp::IspSpan, field: impl Fn() -> String) -> Result<(u32, u32)> {
-    let ok = |n: u32| (1..=1440).contains(&n);
+    let ok = |n: u32| (1..=1500).contains(&n);
     if !ok(span.start()) || !ok(span.duration()) {
-        return Err(Error::new(field(), format!("ISP {} for {} is outside the profile's 1–1440", span.start(), span.duration())));
+        return Err(Error::new(field(), format!("ISP {} for {} is outside the profile's 1–1500", span.start(), span.duration())));
     }
     Ok((span.start(), span.duration()))
 }
@@ -348,7 +348,7 @@ fn isps(elements: &[uftp::PowerIsp]) -> Result<Vec<PowerIsp>> {
 ///
 /// # Errors
 /// An ISP without a disposition (the profile requires one), a revision below 1, a power beyond
-/// ±2^53 or an ISP outside 1–1440.
+/// ±2^53 or an ISP outside 1–1500.
 pub fn request(request: &uftp::FlexRequest) -> Result<FlexRequest> {
     let revision =
         u64::try_from(request.revision).ok().filter(|r| *r >= 1).ok_or_else(|| Error::new("revision", format!("revision {} is below 1", request.revision)))?;
@@ -388,7 +388,7 @@ pub fn request(request: &uftp::FlexRequest) -> Result<FlexRequest> {
 ///
 /// # Errors
 /// An OrderReference that is not a client reference, a baseline named twice or not as a
-/// method id, a power beyond ±2^53 or an ISP outside 1–1440.
+/// method id, a power beyond ±2^53 or an ISP outside 1–1500.
 pub fn order(order: &uftp::FlexOrder) -> Result<FlexOrder> {
     let factor = order.activation_factor.value();
     Ok(FlexOrder {
@@ -413,7 +413,7 @@ pub fn order(order: &uftp::FlexOrder) -> Result<FlexOrder> {
 ///
 /// # Errors
 /// An item for another order, day or congestion point, no baseline or one named twice, a
-/// power beyond ±2^53, a negative penalty or an ISP outside 1–1440.
+/// power beyond ±2^53, a negative penalty or an ISP outside 1–1500.
 pub fn settlement(meta: &uftp::Metadata, currency: uftp::Currency, order: &uftp::FlexOrder, item: &uftp::FlexOrderSettlement) -> Result<FlexSettlement> {
     if item.order_reference.as_deref() != Some(order.order_reference.as_str()) {
         return Err(Error::new("client_reference", format!("the item settles {:?}, not order {:?}", item.order_reference, order.order_reference)));

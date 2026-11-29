@@ -899,7 +899,7 @@ dependencies = [
 
 [[package]]
 name = "fms"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "jiff",
@@ -911,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "fms-adapters"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cim-kit",
  "energy-api",
@@ -924,15 +924,13 @@ dependencies = [
  "roxmltree",
  "serde",
  "serde_json",
- "sha2 0.11.1",
  "tokio",
- "uftp",
  "uuid",
 ]
 
 [[package]]
 name = "fms-lab"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "axum-server",
@@ -963,7 +961,7 @@ dependencies = [
 
 [[package]]
 name = "fmsd"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "base64 0.22.1",

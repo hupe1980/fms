@@ -1,13 +1,13 @@
 //! `flex-register@1`: the operator's register is read closed and checked, and each provider's
 //! view holds only its own entry and units and is still a valid register.
 
-use fms_adapters::register;
+use crate::profiles::register;
 use serde_json::{Value, json};
 use std::{error::Error, path::PathBuf, process::Command};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
-const EXAMPLE: &str = include_str!("fixtures/flex/flex-register@1.example.json");
+const EXAMPLE: &str = include_str!("../../../fixtures/profiles/flex/flex-register@1.example.json");
 const PROVIDER: &str = "9912345000007";
 
 /// The example with a second provider and one unit of its own.

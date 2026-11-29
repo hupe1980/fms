@@ -3,7 +3,7 @@
   "info": {
     "title": "FMS operator desk",
     "version": "1.0",
-    "description": "Review a feeder replay, an IEC 104 shadow capture or a synthetic individual plant controllability check. Each service exposes the routes for its active workspace. Local files and the live monitor require operator credentials."
+    "description": "Review a feeder replay, an IEC 104 shadow capture or a synthetic individual plant controllability check. Each service exposes the routes for its active workspace. Local files and the live monitor require operator credentials. Every operation honours W3C Trace Context: a request with a valid `traceparent` is answered with the server's span in `traceresponse`."
   },
   "components": {
     "securitySchemes": {
