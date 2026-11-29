@@ -1,0 +1,8 @@
+{
+  "feeder": "West",
+  "topology_revision": "west-v1",
+  "source": "rtu-west",
+  "points": [
+    {"ca": 1, "ioa": 101, "target": {"connection": "H1"}, "unit": "kW", "direction": "import-positive"}
+  ]
+}

@@ -1,0 +1,43 @@
+--- a/src/spine/engine.rs
++++ b/src/spine/engine.rs
+@@ -2556,4 +2556,13 @@
+     /// limit that was never decided is worth a line in the record.
+     pub fn remove_peer(&mut self, device: &AddressDevice) {
++        // The actor must re-establish its heartbeat subscription on the next session.
++        for binding in self.relations.bindings_with(device) {
++            if binding.client.device.as_ref() == Some(device) {
++                self.events.push_back(SpineEvent::BindingReleased {
++                    client: binding.client.clone(),
++                    server: binding.server.clone(),
++                });
++            }
++        }
+         self.relations.remove_device(device);
+         self.peers
+--- a/src/usecases/limitation/actor.rs
++++ b/src/usecases/limitation/actor.rs
+@@ -1050,9 +1050,11 @@
+                 None
+             }
+-            SpineEvent::BindingReleased { server, .. } => {
+-                if same_entity_address(server, &self.load_control) {
++            SpineEvent::BindingReleased { client, server } => {
++                if server == &self.load_control && self.bound_load_control.as_ref() == Some(client) {
+                     self.bound_load_control = None;
+-                } else if same_entity_address(server, &self.device_configuration) {
++                } else if server == &self.device_configuration && self.bound_configuration.as_ref() == Some(client) {
+                     self.bound_configuration = None;
++                } else {
++                    return None;
+                 }
+                 self.guard = None;
+@@ -1328,9 +1330,4 @@
+ }
+ 
+-/// Whether two addresses name features of the same entity.
+-fn same_entity_address(a: &FeatureAddress, b: &FeatureAddress) -> bool {
+-    crate::spine::same_entity(a, b)
+-}
+-
+ impl crate::usecases::signals::Signals for ControllableSystemActor {
+     /// The state machine's signals, plus what only the actor knows.

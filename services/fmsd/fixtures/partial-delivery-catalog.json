@@ -1,0 +1,77 @@
+{
+  "grid": {
+    "lines": [],
+    "transformer": {
+      "id": "T1",
+      "node": "bus",
+      "rating": 26.0
+    },
+    "v_nom_kv": 0.4
+  },
+  "configuration": {
+    "ack_seconds": 60,
+    "assignments_revision": "two-target-v1",
+    "command_seconds": 3600,
+    "max_attempts": 3,
+    "max_data_age_seconds": 1,
+    "max_switch_share": 1.0,
+    "rule_set": "development/two-target-feeder-loop",
+    "topology_revision": "two-target-v1",
+    "trigger": 0.9
+  },
+  "sites": {
+    "H1": {
+      "devices": [
+        {
+          "commissioned": "2025-01-01",
+          "id": "WB-a",
+          "kind": "wallbox",
+          "nominal_kw": 7.0
+        },
+        {
+          "commissioned": "2025-01-01",
+          "id": "WB-b",
+          "kind": "wallbox",
+          "nominal_kw": 7.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H1",
+      "node": "bus",
+      "targets": [
+        {
+          "id": "ems-1",
+          "members": [
+            "WB-a",
+            "WB-b"
+          ],
+          "mode": "ems",
+          "resource": "C1137355923"
+        }
+      ]
+    },
+    "H2": {
+      "devices": [
+        {
+          "commissioned": "2025-01-01",
+          "id": "WB-c",
+          "kind": "wallbox",
+          "nominal_kw": 9.0
+        }
+      ],
+      "fuse_kw": 35.0,
+      "id": "H2",
+      "node": "bus",
+      "targets": [
+        {
+          "id": "ems-2",
+          "members": [
+            "WB-c"
+          ],
+          "mode": "ems",
+          "resource": "C1137355949"
+        }
+      ]
+    }
+  }
+}

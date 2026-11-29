@@ -1,0 +1,494 @@
+//! Receive-only, bounded shadow observation of one commissioned feeder.
+mod capture;
+#[cfg(test)]
+mod tests;
+
+use crate::{intake, review, trends};
+use capture::Capture;
+use clap::Args;
+use fms::{
+    command::{Cause, InputRef, ReadingTarget},
+    evidence::EvidenceHead,
+    prelude::*,
+    state::{CongestionKind, Quality},
+};
+use fms_adapters::{
+    feeder_export::{Event, Row},
+    iec104::{self, Observation, PointMap, SecurityEvent, Target, Transport, Update},
+};
+use jiff::Timestamp;
+use serde::Serialize;
+use std::sync::{Arc, Mutex};
+use std::{collections::VecDeque, io::Read, net::SocketAddr, path::PathBuf, time::Duration};
+use tokio::{
+    net::TcpListener,
+    sync::{mpsc, watch},
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const HISTORY: usize = 20;
+const PROPOSAL_INPUTS: usize = 12;
+
+#[derive(Args)]
+pub(super) struct Options {
+    /// Commissioned v2 feeder model with empty or omitted rows.
+    #[arg(long)]
+    model: PathBuf,
+    /// Local RTU point mapping for the same feeder and topology revision.
+    #[arg(long)]
+    map: PathBuf,
+    /// The IEC 104 station. Plain IEC 104 only to a numeric loopback address (a protected local
+    /// forward); with --tls-dir any address, over IEC 62351-3 mutual TLS.
+    #[arg(long)]
+    station: SocketAddr,
+    /// IEC 62351-3: a directory with the trust anchors (ca.pem) and the master's certificate
+    /// chain (cert.pem) and key (key.pem).
+    #[arg(long)]
+    tls_dir: Option<PathBuf>,
+    /// The name the station's certificate must carry. Default: the station's IP address.
+    #[arg(long, requires = "tls_dir")]
+    tls_server_name: Option<String>,
+    /// New replay bundle. Atomically checkpointed after each decision tick.
+    #[arg(long)]
+    capture: PathBuf,
+    /// Loopback operator desk port (0 chooses a free port). Requires FMS_REVIEW_TOKEN.
+    #[arg(long, default_value_t = 8787)]
+    port: u16,
+    /// Decision interval in seconds, including during loss of telemetry.
+    #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..=300))]
+    tick_seconds: u64,
+    /// Finish after this many ticks, including the opening tick. Leave the desk available.
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=10000))]
+    ticks: Option<u64>,
+}
+
+#[derive(Clone, Serialize)]
+struct Point {
+    ca: u16,
+    ioa: u32,
+    kind: trends::Kind,
+    target: String,
+    measured_at: Option<Timestamp>,
+    arrived_at: Option<Timestamp>,
+    kw: Option<f64>,
+    quality: String,
+    freshness: &'static str,
+    #[serde(skip)]
+    watermark: Option<Timestamp>,
+    #[serde(skip)]
+    admitted: Option<InputRef>,
+}
+
+#[derive(Clone, Serialize)]
+struct Proposal {
+    at: Timestamp,
+    target: String,
+    asset: String,
+    limit_kw: Kw,
+    evidence_seq: u64,
+    cause: Cause,
+    floor_kw: Kw,
+    valid_until: Timestamp,
+    constraint: Constraint,
+    input_count: usize,
+    inputs: Vec<ProposalInput>,
+}
+
+#[derive(Clone, Serialize)]
+struct Constraint {
+    kind: CongestionKind,
+    voltage_node: Option<NodeId>,
+    estimate: f64,
+    threshold: f64,
+    unit: &'static str,
+    quality: Quality,
+}
+
+#[derive(Clone, Serialize)]
+struct ProposalInput {
+    source: String,
+    kind: &'static str,
+    target: String,
+    measured_at: Timestamp,
+    kw: Option<f64>,
+    arrived_at: Option<Timestamp>,
+    ca: Option<u16>,
+    ioa: Option<u32>,
+}
+
+impl ProposalInput {
+    fn capture(input: InputRef, points: &[Point]) -> Self {
+        let point = points.iter().find(|p| p.admitted.as_ref() == Some(&input));
+        let (kind, target) = match input.target {
+            ReadingTarget::Asset(asset) => ("asset", asset),
+            ReadingTarget::Connection(connection) => ("connection", connection.0),
+        };
+        Self {
+            source: input.source,
+            kind,
+            target,
+            measured_at: input.at,
+            kw: point.and_then(|p| p.kw),
+            arrived_at: point.and_then(|p| p.arrived_at),
+            ca: point.map(|p| p.ca),
+            ioa: point.map(|p| p.ioa),
+        }
+    }
+}
+
+impl Proposal {
+    fn from_command(command: Command, evidence_seq: u64, points: &[Point]) -> Self {
+        let reason = command.reason;
+        let premises = command.assignment.as_ref().map_or(&command.connection, |a| &a.premises);
+        let mut refs = reason.inputs;
+        let input_count = refs.len();
+        // Voltage is estimated at a node. Its input rows can be power readings from elsewhere.
+        refs.sort_by_key(|input| match &input.target {
+            ReadingTarget::Asset(id) if reason.kind == CongestionKind::Thermal && *id == reason.asset => 0,
+            ReadingTarget::Connection(id) if id == premises => 1,
+            _ => 2,
+        });
+        let inputs = refs.into_iter().take(PROPOSAL_INPUTS).map(|input| ProposalInput::capture(input, points)).collect();
+        Self {
+            at: command.decided_at,
+            target: command.connection.0,
+            asset: reason.asset,
+            limit_kw: command.limit,
+            evidence_seq,
+            cause: reason.cause,
+            floor_kw: command.floor,
+            valid_until: command.valid_until,
+            constraint: Constraint {
+                kind: reason.kind,
+                voltage_node: reason.voltage_node,
+                estimate: reason.estimate.mean,
+                threshold: reason.limit,
+                unit: match reason.kind {
+                    CongestionKind::Thermal => "kW",
+                    CongestionKind::Voltage => "p.u.",
+                },
+                quality: reason.estimate.quality,
+            },
+            input_count,
+            inputs,
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct Snapshot {
+    feeder: String,
+    topology_revision: String,
+    source: String,
+    connection: &'static str,
+    transport: String,
+    capture: &'static str,
+    updated_at: Timestamp,
+    last_tick_at: Option<Timestamp>,
+    diagnostic: Option<String>,
+    ignored: u64,
+    points: Vec<Point>,
+    proposals: VecDeque<Proposal>,
+    proposal_count: u64,
+    head: String,
+    #[serde(skip)]
+    trends: Arc<trends::Store>,
+}
+
+impl Snapshot {
+    pub(crate) fn trend_directory(&self) -> serde_json::Value {
+        self.trends.directory(&self.feeder, &self.head, None)
+    }
+
+    pub(crate) fn trend_series(&self, channel: &trends::Channel) -> Option<serde_json::Value> {
+        self.trends.series(channel, &self.feeder, &self.head, None)
+    }
+
+    fn record_proposal(&mut self, command: Command, evidence_seq: u64) {
+        if command.attempt != 1 {
+            return;
+        }
+        self.proposal_count += 1;
+        if self.proposals.len() == HISTORY {
+            self.proposals.pop_front();
+        }
+        self.proposals.push_back(Proposal::from_command(command, evidence_seq, &self.points));
+    }
+}
+
+struct Session {
+    engine: Engine,
+    capture: Capture,
+    view: Snapshot,
+    head: EvidenceHead,
+    last_arrival: Timestamp,
+}
+
+impl Session {
+    fn new(engine: Engine, map: &PointMap, capture: Capture, now: Timestamp) -> Self {
+        let mut trends = trends::Store::new(engine.rules().max_data_age);
+        let points = map
+            .points
+            .iter()
+            .map(|p| {
+                let (kind, id) = match &p.target {
+                    Target::Asset(id) => (trends::Kind::Asset, id),
+                    Target::Connection(id) => (trends::Kind::Connection, id),
+                };
+                trends.register(trends::Channel { source: map.source.clone(), kind, target: id.clone() });
+                Point {
+                    ca: p.ca,
+                    ioa: p.ioa,
+                    kind,
+                    target: id.clone(),
+                    measured_at: None,
+                    arrived_at: None,
+                    kw: None,
+                    quality: "unobserved".into(),
+                    freshness: "waiting",
+                    watermark: None,
+                    admitted: None,
+                }
+            })
+            .collect();
+        let view = Snapshot {
+            feeder: map.feeder.clone(),
+            topology_revision: map.topology_revision.clone(),
+            source: map.source.clone(),
+            connection: "connecting",
+            transport: PLAIN.into(),
+            capture: "recording",
+            updated_at: now,
+            last_tick_at: None,
+            diagnostic: None,
+            ignored: 0,
+            points,
+            proposals: VecDeque::new(),
+            proposal_count: 0,
+            head: String::new(),
+            trends: Arc::new(trends),
+        };
+        Self { engine, capture, view, head: EvidenceHead::default(), last_arrival: now }
+    }
+
+    /// Capture each input before applying it through the same code path used by offline replay.
+    fn apply(&mut self, event: Event, now: Timestamp) -> Result<()> {
+        if now < self.last_arrival {
+            return Err("controller UTC clock moved backwards; capture stopped".into());
+        }
+        let row = Row { id: format!("live-{}", self.capture.rows + 1), feeder: self.view.feeder.clone(), arrived_at: now, event };
+        self.capture.append(&row)?;
+        self.last_arrival = now;
+        if !matches!(row.event, Event::Tick) {
+            Arc::make_mut(&mut self.view.trends).row(&row);
+        }
+        for out in row.advance(&mut self.engine, |_| {}) {
+            let evidence_seq = self.head.append(now, &out);
+            match out {
+                Output::Command(c) => self.view.record_proposal(c, evidence_seq),
+                Output::Rejected { input, reason } => {
+                    Arc::make_mut(&mut self.view.trends).reject(&input);
+                    if let Some(p) = self.view.points.iter_mut().find(|p| p.admitted.as_ref() == Some(&input)) {
+                        p.freshness = "rejected";
+                        p.kw = None;
+                        p.quality = format!("engine: {reason}");
+                        p.admitted = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn sample(&mut self, sample: Observation, now: Timestamp) -> Result<()> {
+        if now < sample.arrived_at {
+            return Err("controller UTC clock moved backwards after receiving a sample".into());
+        }
+        let Some(point) = self.view.points.iter_mut().find(|p| (p.ca, p.ioa) == (sample.ca, sample.ioa)) else {
+            self.view.ignored += 1;
+            self.view.diagnostic = Some(format!("Unmapped point CA {} IOA {}", sample.ca, sample.ioa));
+            return Ok(());
+        };
+        // Delayed observations cannot displace newer values or renew their age after reconnect.
+        if sample.at.zip(point.watermark).is_some_and(|(a, w)| a < w) {
+            self.view.ignored += 1;
+            return Ok(());
+        }
+        let mut quality = sample.quality.clone();
+        let mut measurement = sample.measurement(&self.view.source);
+        if let Some(at) = sample.at.filter(|at| *at <= now) {
+            if point.watermark == Some(at) && sample.admitted {
+                if point.measured_at == Some(at) && point.kw == sample.kw && point.quality == "good" {
+                    self.view.ignored += 1;
+                    return Ok(());
+                }
+                // Conflicting data at one commissioned timestamp cannot repair or replace that sample.
+                quality = "conflicting-timestamp".to_string();
+                measurement = None;
+            }
+            point.watermark = Some(at);
+        }
+        let previous = point.admitted.take();
+        point.measured_at = sample.at;
+        point.arrived_at = Some(sample.arrived_at);
+        point.kw = sample.kw;
+        point.quality = quality.clone();
+        if let Some(m) = measurement {
+            let reference = InputRef::from_reading(&m.source, m.at, &m.reading);
+            point.admitted = Some(reference);
+            point.freshness = "fresh";
+            self.apply(Event::Measurement { source: m.source, at: m.at, reading: m.reading }, now)?;
+            // If the engine refused the replacement before storing it, withdraw the old cache entry.
+            if self.view.points.iter().any(|p| (p.ca, p.ioa) == (sample.ca, sample.ioa) && p.admitted.is_none())
+                && let Some(observation) = previous
+            {
+                self.apply(Event::Withdraw { observation, reason: "replacement refused by engine".into() }, now)?;
+            }
+        } else {
+            point.freshness = "rejected";
+            point.kw = None;
+            self.view.ignored += 1;
+            if let Some(observation) = previous {
+                self.apply(Event::Withdraw { observation, reason: quality }, now)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn tick(&mut self, now: Timestamp) -> Result<()> {
+        self.apply(Event::Tick, now)?;
+        self.capture.checkpoint()?;
+        for point in &mut self.view.points {
+            if let Some(input) = &point.admitted {
+                point.freshness = if now.duration_since(input.at) > self.engine.rules().max_data_age { "stale" } else { "fresh" };
+            }
+        }
+        self.view.head = self.head.hash().to_owned();
+        self.view.last_tick_at = Some(now);
+        self.view.updated_at = now;
+        Ok(())
+    }
+}
+
+const PLAIN: &str = "plain IEC 104 on loopback";
+const TLS: &str = "IEC 62351-3";
+
+pub(super) async fn run(options: Options) -> Result<()> {
+    if options.station.port() == 0 {
+        return Err("give the IEC 104 station a nonzero port".into());
+    }
+    let security = Arc::new(Mutex::new(PLAIN.to_owned()));
+    let transport = match &options.tls_dir {
+        None if !options.station.ip().is_loopback() => {
+            return Err("plain IEC 104 reaches only a loopback station (a protected local forward); pass --tls-dir for IEC 62351-3".into());
+        }
+        None => Transport::Plain,
+        Some(dir) => {
+            let name = options.tls_server_name.clone().unwrap_or_else(|| options.station.ip().to_string());
+            let seen = Arc::clone(&security);
+            *security.lock().map_err(|_| "security state poisoned")? = format!("{TLS} · connecting to {name}");
+            Transport::tls(&dir.join("ca.pem"), &dir.join("cert.pem"), &dir.join("key.pem"), name, move |event| {
+                let text = match event {
+                    SecurityEvent::Established { version, suite, peer_subject, .. } => {
+                        format!("{TLS} · {version} · {suite} · {}", peer_subject.as_deref().unwrap_or("no subject"))
+                    }
+                    SecurityEvent::Rejected { error, .. } => format!("{TLS} · handshake refused: {error}"),
+                    other => format!("{TLS} · {other:?}"),
+                };
+                eprintln!("{text}");
+                if let Ok(mut s) = seen.lock() {
+                    *s = text;
+                }
+            })
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+        }
+    };
+    let token = std::env::var("FMS_REVIEW_TOKEN").ok().filter(|t| !t.trim().is_empty()).ok_or("set FMS_REVIEW_TOKEN before monitoring a feeder")?;
+    let mut map_bytes = Vec::new();
+    std::fs::File::open(&options.map)?.take(128 * 1024 + 1).read_to_end(&mut map_bytes)?;
+    if map_bytes.len() > 128 * 1024 {
+        return Err("point map exceeds 128 KiB".into());
+    }
+    let map: PointMap = serde_json::from_slice(&map_bytes)?;
+    map.validate()?;
+    let (engine, model) = intake::monitor_model(&options.model, &map)?;
+    let listener = TcpListener::bind(("127.0.0.1", options.port)).await?;
+    let address = listener.local_addr()?;
+    let now = Timestamp::now();
+    let mut session = Session::new(engine, &map, Capture::new(options.capture, &model)?, now);
+    session.tick(now)?;
+    let (snapshot, rx) = watch::channel(session.view.clone());
+    let app = review::telemetry_router(address, &token, rx);
+    eprintln!("FMS telemetry desk at http://{address}/telemetry");
+    session.view.transport = security.lock().map_err(|_| "security state poisoned")?.clone();
+    let collection = collect(session, map, options.station, (transport, security), options.tick_seconds, options.ticks, snapshot);
+    tokio::select! {
+        result = axum::serve(listener, app).into_future() => { result?; Err("telemetry HTTP server stopped".into()) }
+        result = collection => result,
+    }
+}
+
+async fn collect(
+    mut session: Session,
+    map: PointMap,
+    station: SocketAddr,
+    (transport, security): (Transport, Arc<Mutex<String>>),
+    tick_seconds: u64,
+    max_ticks: Option<u64>,
+    snapshot: watch::Sender<Snapshot>,
+) -> Result<()> {
+    let (send, mut updates) = mpsc::channel(64);
+    let reader = tokio::spawn(iec104::run(station, transport, map, send));
+    let mut ticks = 1;
+    let period = Duration::from_secs(tick_seconds);
+    let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let stop = tokio::signal::ctrl_c();
+    tokio::pin!(stop);
+    let outcome: Result<()> = async {
+        while Some(ticks) != max_ticks {
+            tokio::select! {
+                biased;
+                stopped = &mut stop => { stopped?; session.tick(Timestamp::now())?; return Ok(()); }
+                _ = timer.tick() => {
+                    session.tick(Timestamp::now())?;
+                    ticks += 1;
+                    snapshot.send_replace(session.view.clone());
+                }
+                update = updates.recv() => match update.ok_or("IEC 104 reader stopped")? {
+                    Update::Link(up) => {
+                        session.view.connection = if up { "connected" } else { "disconnected" };
+                        session.view.transport = security.lock().map_err(|_| "security state poisoned")?.clone();
+                        snapshot.send_modify(|v| {
+                            v.connection = session.view.connection;
+                            v.transport.clone_from(&session.view.transport);
+                        });
+                    }
+                    Update::Sample(s) => session.sample(s, Timestamp::now())?,
+                }
+            }
+        }
+        Ok(())
+    }
+    .await;
+    reader.abort();
+    if let Err(err) = &outcome {
+        // Only expose a head for rows which reached the last successful checkpoint.
+        snapshot.send_modify(|v| {
+            v.capture = "failed";
+            v.connection = "disconnected";
+            v.diagnostic = Some(err.to_string());
+        });
+        eprintln!("Capture stopped: {err}");
+    } else {
+        session.view.capture = "complete";
+        session.view.connection = "disconnected";
+        snapshot.send_replace(session.view);
+    }
+    // A finite capture stays available for inspection; Ctrl-C ends the process.
+    if Some(ticks) == max_ticks || outcome.is_err() {
+        tokio::signal::ctrl_c().await?;
+    }
+    outcome
+}

@@ -1,0 +1,9 @@
+{
+  "feeder": "North",
+  "topology_revision": "north-v1",
+  "source": "rtu-north",
+  "points": [
+    {"ca": 1, "ioa": 100, "target": {"asset":"T1"}, "unit":"kW", "direction":"import-positive"},
+    {"ca": 1, "ioa": 101, "target": {"connection":"H1"}, "unit":"kW", "direction":"import-positive"}
+  ]
+}

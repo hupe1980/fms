@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "congestion_point": "ea1.2026-11.dso.example:cp-elm",
+  "asset": "T1",
+  "date": "2026-12-01",
+  "zone": "Europe/Berlin",
+  "isp_duration": "PT15M",
+  "sender": "dso.example",
+  "recipient": "agr.example",
+  "isps": [
+    {
+      "isp": 65,
+      "demand": {
+        "H1": {
+          "kw": 10.0,
+          "sigma": 1.0
+        }
+      }
+    },
+    {
+      "isp": 66,
+      "demand": {
+        "H1": {
+          "kw": 10.0,
+          "sigma": 1.0
+        }
+      }
+    },
+    {
+      "isp": 67,
+      "demand": {
+        "H1": {
+          "kw": 10.0,
+          "sigma": 1.0
+        }
+      }
+    },
+    {
+      "isp": 68,
+      "demand": {
+        "H1": {
+          "kw": 10.0,
+          "sigma": 1.0
+        }
+      }
+    },
+    {
+      "isp": 69,
+      "demand": {
+        "H1": {
+          "kw": 16.0,
+          "sigma": 2.0
+        }
+      }
+    },
+    {
+      "isp": 70,
+      "demand": {
+        "H1": {
+          "kw": 16.0,
+          "sigma": 2.0
+        }
+      }
+    },
+    {
+      "isp": 71,
+      "demand": {
+        "H1": {
+          "kw": 16.0,
+          "sigma": 2.0
+        }
+      }
+    },
+    {
+      "isp": 72,
+      "demand": {
+        "H1": {
+          "kw": 16.0,
+          "sigma": 2.0
+        }
+      }
+    },
+    {
+      "isp": 73,
+      "demand": {
+        "H1": {
+          "kw": 16.0,
+          "sigma": 2.0
+        }
+      }
+    },
+    {
+      "isp": 74,
+      "demand": {
+        "H1": {
+          "kw": 16.0,
+          "sigma": 2.0
+        }
+      }
+    },
+    {
+      "isp": 75,
+      "demand": {
+        "H1": {
+          "kw": 16.0,
+          "sigma": 2.0
+        }
+      }
+    },
+    {
+      "isp": 76,
+      "demand": {
+        "H1": {
+          "kw": 16.0,
+          "sigma": 2.0
+        }
+      }
+    }
+  ]
+}

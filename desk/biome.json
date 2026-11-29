@@ -1,0 +1,6 @@
+{
+  "css": { "parser": { "tailwindDirectives": true } },
+  "files": { "includes": ["src/**", "tests/**", "scripts/**", "*.ts", "!!src/schema.ts"] },
+  "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 110 },
+  "linter": { "enabled": true, "rules": { "preset": "recommended" } }
+}

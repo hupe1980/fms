@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "stations": [
+    {
+      "id": "ST-N",
+      "name": "North station",
+      "feeders": [{"id": "N-01", "name": "Outgoing 1", "origin": "/"}]
+    },
+    {
+      "id": "ST-S",
+      "name": "South station",
+      "feeders": [{"id": "S-01", "name": "Outgoing 1", "origin": "http://127.0.0.1:8788"}]
+    }
+  ]
+}

@@ -1,0 +1,1939 @@
+{
+  "grid": {
+    "lines": [
+      {
+        "from": "ONS",
+        "id": "L1-01",
+        "r_ohm": 0.009939900478809147,
+        "rating": 190.0,
+        "to": "B1N01"
+      },
+      {
+        "from": "B1N01",
+        "id": "L1-02",
+        "r_ohm": 0.007084265687128502,
+        "rating": 190.0,
+        "to": "B1N02"
+      },
+      {
+        "from": "B1N02",
+        "id": "L1-03",
+        "r_ohm": 0.007936085931714085,
+        "rating": 190.0,
+        "to": "B1N03"
+      },
+      {
+        "from": "B1N03",
+        "id": "L1-04",
+        "r_ohm": 0.009086951073754632,
+        "rating": 190.0,
+        "to": "B1N04"
+      },
+      {
+        "from": "B1N04",
+        "id": "L1-05",
+        "r_ohm": 0.014877898308100537,
+        "rating": 149.0,
+        "to": "B1N05"
+      },
+      {
+        "from": "B1N05",
+        "id": "L1-06",
+        "r_ohm": 0.015632731997978596,
+        "rating": 149.0,
+        "to": "B1N06"
+      },
+      {
+        "from": "B1N06",
+        "id": "L1-07",
+        "r_ohm": 0.011209144676684048,
+        "rating": 149.0,
+        "to": "B1N07"
+      },
+      {
+        "from": "B1N07",
+        "id": "L1-08",
+        "r_ohm": 0.014524868404990001,
+        "rating": 149.0,
+        "to": "B1N08"
+      },
+      {
+        "from": "ONS",
+        "id": "L2-01",
+        "r_ohm": 0.0062301871261353226,
+        "rating": 190.0,
+        "to": "B2N01"
+      },
+      {
+        "from": "B2N01",
+        "id": "L2-02",
+        "r_ohm": 0.006239484349249388,
+        "rating": 190.0,
+        "to": "B2N02"
+      },
+      {
+        "from": "B2N02",
+        "id": "L2-03",
+        "r_ohm": 0.009502689781961013,
+        "rating": 190.0,
+        "to": "B2N03"
+      },
+      {
+        "from": "B2N03",
+        "id": "L2-04",
+        "r_ohm": 0.006208750866061989,
+        "rating": 190.0,
+        "to": "B2N04"
+      },
+      {
+        "from": "B2N04",
+        "id": "L2-05",
+        "r_ohm": 0.015139148353689146,
+        "rating": 149.0,
+        "to": "B2N05"
+      },
+      {
+        "from": "B2N05",
+        "id": "L2-06",
+        "r_ohm": 0.010932524860943352,
+        "rating": 149.0,
+        "to": "B2N06"
+      },
+      {
+        "from": "B2N06",
+        "id": "L2-07",
+        "r_ohm": 0.013923303694467135,
+        "rating": 149.0,
+        "to": "B2N07"
+      },
+      {
+        "from": "B2N07",
+        "id": "L2-08",
+        "r_ohm": 0.012213233421024912,
+        "rating": 149.0,
+        "to": "B2N08"
+      },
+      {
+        "from": "ONS",
+        "id": "L3-01",
+        "r_ohm": 0.006971317783879894,
+        "rating": 190.0,
+        "to": "B3N01"
+      },
+      {
+        "from": "B3N01",
+        "id": "L3-02",
+        "r_ohm": 0.006744333594019361,
+        "rating": 190.0,
+        "to": "B3N02"
+      },
+      {
+        "from": "B3N02",
+        "id": "L3-03",
+        "r_ohm": 0.007924089274577616,
+        "rating": 190.0,
+        "to": "B3N03"
+      },
+      {
+        "from": "B3N03",
+        "id": "L3-04",
+        "r_ohm": 0.011932415191531083,
+        "rating": 149.0,
+        "to": "B3N04"
+      },
+      {
+        "from": "B3N04",
+        "id": "L3-05",
+        "r_ohm": 0.013904372560393757,
+        "rating": 149.0,
+        "to": "B3N05"
+      },
+      {
+        "from": "B3N05",
+        "id": "L3-06",
+        "r_ohm": 0.012615687529875172,
+        "rating": 149.0,
+        "to": "B3N06"
+      },
+      {
+        "from": "B3N06",
+        "id": "L3-07",
+        "r_ohm": 0.010843260338625784,
+        "rating": 149.0,
+        "to": "B3N07"
+      },
+      {
+        "from": "ONS",
+        "id": "L4-01",
+        "r_ohm": 0.0069398587876736955,
+        "rating": 190.0,
+        "to": "B4N01"
+      },
+      {
+        "from": "B4N01",
+        "id": "L4-02",
+        "r_ohm": 0.008632471010952906,
+        "rating": 190.0,
+        "to": "B4N02"
+      },
+      {
+        "from": "B4N02",
+        "id": "L4-03",
+        "r_ohm": 0.009663312745195116,
+        "rating": 190.0,
+        "to": "B4N03"
+      },
+      {
+        "from": "B4N03",
+        "id": "L4-04",
+        "r_ohm": 0.008023472658070623,
+        "rating": 190.0,
+        "to": "B4N04"
+      },
+      {
+        "from": "B4N04",
+        "id": "L4-05",
+        "r_ohm": 0.014442106330071052,
+        "rating": 149.0,
+        "to": "B4N05"
+      },
+      {
+        "from": "B4N05",
+        "id": "L4-06",
+        "r_ohm": 0.00971170599717542,
+        "rating": 149.0,
+        "to": "B4N06"
+      },
+      {
+        "from": "B4N06",
+        "id": "L4-07",
+        "r_ohm": 0.010518550881639215,
+        "rating": 149.0,
+        "to": "B4N07"
+      },
+      {
+        "from": "B4N07",
+        "id": "L4-08",
+        "r_ohm": 0.015154234967116764,
+        "rating": 149.0,
+        "to": "B4N08"
+      },
+      {
+        "from": "B4N08",
+        "id": "L4-09",
+        "r_ohm": 0.012245521937108546,
+        "rating": 149.0,
+        "to": "B4N09"
+      }
+    ],
+    "transformer": {
+      "id": "T1",
+      "node": "ONS",
+      "rating": 400.0
+    },
+    "v_nom_kv": 0.4
+  },
+  "configuration": {
+    "ack_seconds": 60,
+    "assignments_revision": "channel-outage · seed 1",
+    "command_seconds": 3600,
+    "max_attempts": 3,
+    "max_data_age_seconds": 300,
+    "max_switch_share": 0.5,
+    "rule_set": "bk6-22-300/netzorientiert",
+    "topology_revision": "channel-outage · seed 1",
+    "trigger": 0.9
+  },
+  "sites": {
+    "H101a": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H101a",
+      "node": "B1N01",
+      "targets": []
+    },
+    "H101b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H101b",
+      "node": "B1N01",
+      "targets": []
+    },
+    "H101c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H101c",
+      "node": "B1N01",
+      "targets": [
+        {
+          "id": "H101c",
+          "members": [
+            "wb"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H102a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 8.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H102a",
+      "node": "B1N02",
+      "targets": [
+        {
+          "id": "H102a",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H102b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 5.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H102b",
+      "node": "B1N02",
+      "targets": [
+        {
+          "id": "H102b",
+          "members": [
+            "hp",
+            "wb"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H102c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H102c",
+      "node": "B1N02",
+      "targets": []
+    },
+    "H103a": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H103a",
+      "node": "B1N03",
+      "targets": []
+    },
+    "H103b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "bat",
+          "kind": "storage",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H103b",
+      "node": "B1N03",
+      "targets": [
+        {
+          "id": "H103b",
+          "members": [
+            "wb",
+            "bat"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H103c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "bat",
+          "kind": "storage",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H103c",
+      "node": "B1N03",
+      "targets": [
+        {
+          "id": "H103c",
+          "members": [
+            "wb",
+            "bat"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H104a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 8.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "bat",
+          "kind": "storage",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H104a",
+      "node": "B1N04",
+      "targets": [
+        {
+          "id": "H104a",
+          "members": [
+            "hp",
+            "wb",
+            "bat"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H104b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 8.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H104b",
+      "node": "B1N04",
+      "targets": [
+        {
+          "id": "H104b",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H104c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H104c",
+      "node": "B1N04",
+      "targets": []
+    },
+    "H105a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H105a",
+      "node": "B1N05",
+      "targets": [
+        {
+          "id": "H105a",
+          "members": [
+            "wb"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H105b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H105b",
+      "node": "B1N05",
+      "targets": []
+    },
+    "H105c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H105c",
+      "node": "B1N05",
+      "targets": []
+    },
+    "H106a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 6.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H106a",
+      "node": "B1N06",
+      "targets": [
+        {
+          "id": "H106a",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H106b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H106b",
+      "node": "B1N06",
+      "targets": []
+    },
+    "H106c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H106c",
+      "node": "B1N06",
+      "targets": []
+    },
+    "H107a": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H107a",
+      "node": "B1N07",
+      "targets": []
+    },
+    "H107b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "bat",
+          "kind": "storage",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H107b",
+      "node": "B1N07",
+      "targets": [
+        {
+          "id": "H107b",
+          "members": [
+            "wb",
+            "bat"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H107c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H107c",
+      "node": "B1N07",
+      "targets": []
+    },
+    "H108a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 7.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "bat",
+          "kind": "storage",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H108a",
+      "node": "B1N08",
+      "targets": [
+        {
+          "id": "H108a",
+          "members": [
+            "hp",
+            "bat"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H108b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H108b",
+      "node": "B1N08",
+      "targets": []
+    },
+    "H108c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 6.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "bat",
+          "kind": "storage",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H108c",
+      "node": "B1N08",
+      "targets": [
+        {
+          "id": "H108c",
+          "members": [
+            "hp",
+            "bat"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H201a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 8.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H201a",
+      "node": "B2N01",
+      "targets": [
+        {
+          "id": "H201a",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H201b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H201b",
+      "node": "B2N01",
+      "targets": []
+    },
+    "H201c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 6.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H201c",
+      "node": "B2N01",
+      "targets": [
+        {
+          "id": "H201c",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H202a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "bat",
+          "kind": "storage",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H202a",
+      "node": "B2N02",
+      "targets": [
+        {
+          "id": "H202a",
+          "members": [
+            "bat"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H202b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H202b",
+      "node": "B2N02",
+      "targets": []
+    },
+    "H202c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H202c",
+      "node": "B2N02",
+      "targets": []
+    },
+    "H203a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H203a",
+      "node": "B2N03",
+      "targets": [
+        {
+          "id": "H203a",
+          "members": [
+            "hp"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H203b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 8.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H203b",
+      "node": "B2N03",
+      "targets": [
+        {
+          "id": "H203b",
+          "members": [
+            "hp"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H203c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H203c",
+      "node": "B2N03",
+      "targets": [
+        {
+          "id": "H203c",
+          "members": [
+            "wb"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H204a": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H204a",
+      "node": "B2N04",
+      "targets": []
+    },
+    "H204b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 6.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H204b",
+      "node": "B2N04",
+      "targets": [
+        {
+          "id": "H204b",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H204c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "bat",
+          "kind": "storage",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H204c",
+      "node": "B2N04",
+      "targets": [
+        {
+          "id": "H204c",
+          "members": [
+            "bat"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H205a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H205a",
+      "node": "B2N05",
+      "targets": [
+        {
+          "id": "H205a",
+          "members": [
+            "wb"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H205b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H205b",
+      "node": "B2N05",
+      "targets": [
+        {
+          "id": "H205b",
+          "members": [
+            "wb"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H205c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "bat",
+          "kind": "storage",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H205c",
+      "node": "B2N05",
+      "targets": [
+        {
+          "id": "H205c",
+          "members": [
+            "bat"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H206a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H206a",
+      "node": "B2N06",
+      "targets": [
+        {
+          "id": "H206a",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H206b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H206b",
+      "node": "B2N06",
+      "targets": []
+    },
+    "H206c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H206c",
+      "node": "B2N06",
+      "targets": []
+    },
+    "H207a": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H207a",
+      "node": "B2N07",
+      "targets": []
+    },
+    "H207b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 6.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H207b",
+      "node": "B2N07",
+      "targets": [
+        {
+          "id": "H207b",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H207c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 8.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H207c",
+      "node": "B2N07",
+      "targets": [
+        {
+          "id": "H207c",
+          "members": [
+            "hp",
+            "wb"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H208a": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H208a",
+      "node": "B2N08",
+      "targets": []
+    },
+    "H208b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H208b",
+      "node": "B2N08",
+      "targets": []
+    },
+    "H208c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 9.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H208c",
+      "node": "B2N08",
+      "targets": [
+        {
+          "id": "H208c",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H301a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 7.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H301a",
+      "node": "B3N01",
+      "targets": [
+        {
+          "id": "H301a",
+          "members": [
+            "hp",
+            "wb"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H301b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 5.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "bat",
+          "kind": "storage",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H301b",
+      "node": "B3N01",
+      "targets": [
+        {
+          "id": "H301b",
+          "members": [
+            "hp",
+            "wb",
+            "bat"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H301c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H301c",
+      "node": "B3N01",
+      "targets": [
+        {
+          "id": "H301c",
+          "members": [
+            "hp"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H302a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 8.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H302a",
+      "node": "B3N02",
+      "targets": [
+        {
+          "id": "H302a",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H302b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H302b",
+      "node": "B3N02",
+      "targets": [
+        {
+          "id": "H302b",
+          "members": [
+            "wb"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H302c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 6.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H302c",
+      "node": "B3N02",
+      "targets": [
+        {
+          "id": "H302c",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H303a": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H303a",
+      "node": "B3N03",
+      "targets": []
+    },
+    "H303b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 9.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H303b",
+      "node": "B3N03",
+      "targets": [
+        {
+          "id": "H303b",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H303c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H303c",
+      "node": "B3N03",
+      "targets": []
+    },
+    "H304a": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H304a",
+      "node": "B3N04",
+      "targets": []
+    },
+    "H304b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H304b",
+      "node": "B3N04",
+      "targets": []
+    },
+    "H304c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 9.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H304c",
+      "node": "B3N04",
+      "targets": [
+        {
+          "id": "H304c",
+          "members": [
+            "hp",
+            "wb"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H305a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 5.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H305a",
+      "node": "B3N05",
+      "targets": [
+        {
+          "id": "H305a",
+          "members": [
+            "hp",
+            "wb"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H305b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "bat",
+          "kind": "storage",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H305b",
+      "node": "B3N05",
+      "targets": [
+        {
+          "id": "H305b",
+          "members": [
+            "bat"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H305c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H305c",
+      "node": "B3N05",
+      "targets": []
+    },
+    "H306a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 8.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H306a",
+      "node": "B3N06",
+      "targets": [
+        {
+          "id": "H306a",
+          "members": [
+            "hp"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H306b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H306b",
+      "node": "B3N06",
+      "targets": []
+    },
+    "H306c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H306c",
+      "node": "B3N06",
+      "targets": []
+    },
+    "H307a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H307a",
+      "node": "B3N07",
+      "targets": [
+        {
+          "id": "H307a",
+          "members": [
+            "wb"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H307b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 7.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H307b",
+      "node": "B3N07",
+      "targets": [
+        {
+          "id": "H307b",
+          "members": [
+            "hp",
+            "wb"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H307c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H307c",
+      "node": "B3N07",
+      "targets": []
+    },
+    "H401a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 8.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H401a",
+      "node": "B4N01",
+      "targets": [
+        {
+          "id": "H401a",
+          "members": [
+            "hp",
+            "wb"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H401b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H401b",
+      "node": "B4N01",
+      "targets": []
+    },
+    "H401c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H401c",
+      "node": "B4N01",
+      "targets": [
+        {
+          "id": "H401c",
+          "members": [
+            "wb"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H402a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 8.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H402a",
+      "node": "B4N02",
+      "targets": [
+        {
+          "id": "H402a",
+          "members": [
+            "hp"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H402b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H402b",
+      "node": "B4N02",
+      "targets": []
+    },
+    "H402c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H402c",
+      "node": "B4N02",
+      "targets": [
+        {
+          "id": "H402c",
+          "members": [
+            "wb"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H403a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H403a",
+      "node": "B4N03",
+      "targets": [
+        {
+          "id": "H403a",
+          "members": [
+            "wb"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H403b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H403b",
+      "node": "B4N03",
+      "targets": [
+        {
+          "id": "H403b",
+          "members": [
+            "wb"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H403c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 8.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "bat",
+          "kind": "storage",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H403c",
+      "node": "B4N03",
+      "targets": [
+        {
+          "id": "H403c",
+          "members": [
+            "hp",
+            "wb",
+            "bat"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H404a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 9.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H404a",
+      "node": "B4N04",
+      "targets": [
+        {
+          "id": "H404a",
+          "members": [
+            "hp"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H404b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H404b",
+      "node": "B4N04",
+      "targets": [
+        {
+          "id": "H404b",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H404c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H404c",
+      "node": "B4N04",
+      "targets": []
+    },
+    "H405a": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H405a",
+      "node": "B4N05",
+      "targets": []
+    },
+    "H405b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H405b",
+      "node": "B4N05",
+      "targets": []
+    },
+    "H405c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 8.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "bat",
+          "kind": "storage",
+          "nominal_kw": 5.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H405c",
+      "node": "B4N05",
+      "targets": [
+        {
+          "id": "H405c",
+          "members": [
+            "hp",
+            "wb",
+            "bat"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H406a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 6.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H406a",
+      "node": "B4N06",
+      "targets": [
+        {
+          "id": "H406a",
+          "members": [
+            "hp"
+          ],
+          "mode": "direct",
+          "resource": null
+        }
+      ]
+    },
+    "H406b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H406b",
+      "node": "B4N06",
+      "targets": []
+    },
+    "H406c": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 9.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H406c",
+      "node": "B4N06",
+      "targets": [
+        {
+          "id": "H406c",
+          "members": [
+            "hp",
+            "wb"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H407a": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H407a",
+      "node": "B4N07",
+      "targets": []
+    },
+    "H407b": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 5.0
+        },
+        {
+          "commissioned": "2025-04-01",
+          "id": "wb",
+          "kind": "wallbox",
+          "nominal_kw": 11.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H407b",
+      "node": "B4N07",
+      "targets": [
+        {
+          "id": "H407b",
+          "members": [
+            "hp",
+            "wb"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H407c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H407c",
+      "node": "B4N07",
+      "targets": []
+    },
+    "H408a": {
+      "devices": [
+        {
+          "commissioned": "2025-04-01",
+          "id": "hp",
+          "kind": "heat pump",
+          "nominal_kw": 6.0
+        }
+      ],
+      "fuse_kw": 44.0,
+      "id": "H408a",
+      "node": "B4N08",
+      "targets": [
+        {
+          "id": "H408a",
+          "members": [
+            "hp"
+          ],
+          "mode": "ems",
+          "resource": null
+        }
+      ]
+    },
+    "H408b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H408b",
+      "node": "B4N08",
+      "targets": []
+    },
+    "H408c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H408c",
+      "node": "B4N08",
+      "targets": []
+    },
+    "H409a": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H409a",
+      "node": "B4N09",
+      "targets": []
+    },
+    "H409b": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H409b",
+      "node": "B4N09",
+      "targets": []
+    },
+    "H409c": {
+      "devices": [],
+      "fuse_kw": 44.0,
+      "id": "H409c",
+      "node": "B4N09",
+      "targets": []
+    }
+  }
+}

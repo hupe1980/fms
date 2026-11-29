@@ -1,0 +1,28 @@
+# The Open Utility Stack reads this manifest (umbrella ARCHITECTURE, "The manifest"); the
+# matrix derives the rest from the release. fms fills the DSO role of § 14a and of the
+# flexibility market.
+tier       = "specialist"
+capability = ["grid-state-estimation", "controllable-device-limits", "flexibility-requests"]
+interface  = "L4"
+fills      = ["dso-flexibility"]
+
+[contracts]
+openapi = "services/fmsd/openapi.json"
+event_schemas = [
+  "site/static/schemas/events/de.fms.incident.opened.json",
+  "site/static/schemas/events/de.fms.incident.resolved.json",
+]
+mcp = ["fmsd", "/mcp"]
+images = "Dockerfile"
+
+[ports]
+rest = ["fmsd"]
+cloudevents = ["fmsd"]
+webhooks = ["fmsd"]
+mcp = ["fmsd"]
+
+[emits]                                     # profile documents, beside fms's own event schemas
+events = ["flex-request@1", "flex-order@1", "flex-settlement@1", "erasure@1#Confirmation"]
+
+[consumes]                                  # by dataschema, from any sender (G2)
+events = ["flex-offer@1", "erasure@1"]

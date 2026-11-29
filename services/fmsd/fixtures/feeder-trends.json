@@ -1,0 +1,130 @@
+{
+  "schema_version": 2,
+  "feeder": "Riverside",
+  "topology_revision": "riverside-v1",
+  "assignments_revision": "summer-v1",
+  "power_unit": "kW",
+  "rule_set": "bk6-22-300/netzorientiert",
+  "grid": {
+    "v_nom_kv": 0.4,
+    "transformer": {
+      "id": "T1",
+      "node": "bus",
+      "rating": 32
+    },
+    "lines": [
+      {"id": "L-quay", "from": "bus", "to": "quay", "rating": 55, "r_ohm": 0.04},
+      {"id": "L-wharf", "from": "bus", "to": "wharf", "rating": 40, "r_ohm": 0.06}
+    ]
+  },
+  "connections": [
+    {
+      "id": "H1",
+      "node": "quay",
+      "area": "Riverside",
+      "postcode": "34117",
+      "fuse": 44,
+      "devices": [
+        {
+          "id": "EV1",
+          "kind": "charging-point",
+          "nominal": 22,
+          "commissioned": "2025-01-01",
+          "operator": "site-1",
+          "participation": {
+            "basis": "standard"
+          }
+        }
+      ],
+      "targets": [
+        {
+          "id": "ems-riverside",
+          "mode": "ems",
+          "members": [
+            "EV1"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "H2",
+      "node": "wharf",
+      "area": "Riverside",
+      "postcode": "34117",
+      "fuse": 32,
+      "devices": [],
+      "targets": []
+    }
+  ],
+  "rows": [
+    {"id":"station-00","feeder":"Riverside","arrived_at":"2026-06-18T11:00:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:00:00Z","reading":{"kind":"asset","asset":"T1","total":13}}},
+    {"id":"site-00","feeder":"Riverside","arrived_at":"2026-06-18T11:00:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:00:00Z","reading":{"kind":"connection","connection":"H1","total":8}}},
+    {"id":"cycle-00","feeder":"Riverside","arrived_at":"2026-06-18T11:00:02Z","event":{"kind":"tick"}},
+    {"id":"station-01","feeder":"Riverside","arrived_at":"2026-06-18T11:02:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:02:00Z","reading":{"kind":"asset","asset":"T1","total":11}}},
+    {"id":"site-01","feeder":"Riverside","arrived_at":"2026-06-18T11:02:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:02:00Z","reading":{"kind":"connection","connection":"H1","total":6}}},
+    {"id":"cycle-01","feeder":"Riverside","arrived_at":"2026-06-18T11:02:02Z","event":{"kind":"tick"}},
+    {"id":"station-02","feeder":"Riverside","arrived_at":"2026-06-18T11:04:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:04:00Z","reading":{"kind":"asset","asset":"T1","total":8}}},
+    {"id":"site-02","feeder":"Riverside","arrived_at":"2026-06-18T11:04:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:04:00Z","reading":{"kind":"connection","connection":"H1","total":3}}},
+    {"id":"cycle-02","feeder":"Riverside","arrived_at":"2026-06-18T11:04:02Z","event":{"kind":"tick"}},
+    {"id":"station-03","feeder":"Riverside","arrived_at":"2026-06-18T11:06:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:06:00Z","reading":{"kind":"asset","asset":"T1","total":5}}},
+    {"id":"site-03","feeder":"Riverside","arrived_at":"2026-06-18T11:06:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:06:00Z","reading":{"kind":"connection","connection":"H1","total":0}}},
+    {"id":"cycle-03","feeder":"Riverside","arrived_at":"2026-06-18T11:06:02Z","event":{"kind":"tick"}},
+    {"id":"station-04","feeder":"Riverside","arrived_at":"2026-06-18T11:08:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:08:00Z","reading":{"kind":"asset","asset":"T1","total":1}}},
+    {"id":"site-04","feeder":"Riverside","arrived_at":"2026-06-18T11:08:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:08:00Z","reading":{"kind":"connection","connection":"H1","total":-4}}},
+    {"id":"cycle-04","feeder":"Riverside","arrived_at":"2026-06-18T11:08:02Z","event":{"kind":"tick"}},
+    {"id":"station-05","feeder":"Riverside","arrived_at":"2026-06-18T11:10:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:10:00Z","reading":{"kind":"asset","asset":"T1","total":-2}}},
+    {"id":"site-05","feeder":"Riverside","arrived_at":"2026-06-18T11:10:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:10:00Z","reading":{"kind":"connection","connection":"H1","total":-7}}},
+    {"id":"cycle-05","feeder":"Riverside","arrived_at":"2026-06-18T11:10:02Z","event":{"kind":"tick"}},
+    {"id":"station-06","feeder":"Riverside","arrived_at":"2026-06-18T11:12:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:12:00Z","reading":{"kind":"asset","asset":"T1","total":-4}}},
+    {"id":"site-06","feeder":"Riverside","arrived_at":"2026-06-18T11:12:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:12:00Z","reading":{"kind":"connection","connection":"H1","total":-9}}},
+    {"id":"cycle-06","feeder":"Riverside","arrived_at":"2026-06-18T11:12:02Z","event":{"kind":"tick"}},
+    {"id":"station-07","feeder":"Riverside","arrived_at":"2026-06-18T11:14:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:14:00Z","reading":{"kind":"asset","asset":"T1","total":-6}}},
+    {"id":"site-07","feeder":"Riverside","arrived_at":"2026-06-18T11:14:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:14:00Z","reading":{"kind":"connection","connection":"H1","total":-11}}},
+    {"id":"cycle-07","feeder":"Riverside","arrived_at":"2026-06-18T11:14:02Z","event":{"kind":"tick"}},
+    {"id":"station-08","feeder":"Riverside","arrived_at":"2026-06-18T11:16:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:16:00Z","reading":{"kind":"asset","asset":"T1","total":-3}}},
+    {"id":"site-08","feeder":"Riverside","arrived_at":"2026-06-18T11:16:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:16:00Z","reading":{"kind":"connection","connection":"H1","total":-8}}},
+    {"id":"cycle-08","feeder":"Riverside","arrived_at":"2026-06-18T11:16:02Z","event":{"kind":"tick"}},
+    {"id":"station-09","feeder":"Riverside","arrived_at":"2026-06-18T11:18:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:18:00Z","reading":{"kind":"asset","asset":"T1","total":-2}}},
+    {"id":"site-withdrawn","feeder":"Riverside","arrived_at":"2026-06-18T11:18:01Z","event":{"kind":"withdraw","observation":{"source":"premises-meter","at":"2026-06-18T11:16:00Z","target":{"connection":"H1"}},"reason":"meter offline"}},
+    {"id":"cycle-09","feeder":"Riverside","arrived_at":"2026-06-18T11:18:02Z","event":{"kind":"tick"}},
+    {"id":"station-10","feeder":"Riverside","arrived_at":"2026-06-18T11:20:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:20:00Z","reading":{"kind":"asset","asset":"T1","total":0}}},
+    {"id":"cycle-10","feeder":"Riverside","arrived_at":"2026-06-18T11:20:02Z","event":{"kind":"tick"}},
+    {"id":"station-11","feeder":"Riverside","arrived_at":"2026-06-18T11:22:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:22:00Z","reading":{"kind":"asset","asset":"T1","total":3}}},
+    {"id":"cycle-11","feeder":"Riverside","arrived_at":"2026-06-18T11:22:02Z","event":{"kind":"tick"}},
+    {"id":"station-12","feeder":"Riverside","arrived_at":"2026-06-18T11:24:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:24:00Z","reading":{"kind":"asset","asset":"T1","total":5}}},
+    {"id":"cycle-12","feeder":"Riverside","arrived_at":"2026-06-18T11:24:02Z","event":{"kind":"tick"}},
+    {"id":"station-13","feeder":"Riverside","arrived_at":"2026-06-18T11:26:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:26:00Z","reading":{"kind":"asset","asset":"T1","total":7}}},
+    {"id":"site-13","feeder":"Riverside","arrived_at":"2026-06-18T11:26:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:26:00Z","reading":{"kind":"connection","connection":"H1","total":2}}},
+    {"id":"cycle-13","feeder":"Riverside","arrived_at":"2026-06-18T11:26:02Z","event":{"kind":"tick"}},
+    {"id":"station-14","feeder":"Riverside","arrived_at":"2026-06-18T11:28:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:28:00Z","reading":{"kind":"asset","asset":"T1","total":12}}},
+    {"id":"site-14","feeder":"Riverside","arrived_at":"2026-06-18T11:28:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:28:00Z","reading":{"kind":"connection","connection":"H1","total":7}}},
+    {"id":"cycle-14","feeder":"Riverside","arrived_at":"2026-06-18T11:28:02Z","event":{"kind":"tick"}},
+    {"id":"station-15","feeder":"Riverside","arrived_at":"2026-06-18T11:30:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:30:00Z","reading":{"kind":"asset","asset":"T1","total":18}}},
+    {"id":"site-15","feeder":"Riverside","arrived_at":"2026-06-18T11:30:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:30:00Z","reading":{"kind":"connection","connection":"H1","total":13}}},
+    {"id":"cycle-15","feeder":"Riverside","arrived_at":"2026-06-18T11:30:02Z","event":{"kind":"tick"}},
+    {"id":"station-16","feeder":"Riverside","arrived_at":"2026-06-18T11:32:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:32:00Z","reading":{"kind":"asset","asset":"T1","total":23}}},
+    {"id":"site-16","feeder":"Riverside","arrived_at":"2026-06-18T11:32:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:32:00Z","reading":{"kind":"connection","connection":"H1","total":18}}},
+    {"id":"cycle-16","feeder":"Riverside","arrived_at":"2026-06-18T11:32:02Z","event":{"kind":"tick"}},
+    {"id":"station-17","feeder":"Riverside","arrived_at":"2026-06-18T11:34:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:34:00Z","reading":{"kind":"asset","asset":"T1","total":28}}},
+    {"id":"site-17","feeder":"Riverside","arrived_at":"2026-06-18T11:34:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:34:00Z","reading":{"kind":"connection","connection":"H1","total":23}}},
+    {"id":"cycle-17","feeder":"Riverside","arrived_at":"2026-06-18T11:34:02Z","event":{"kind":"tick"}},
+    {"id":"station-18","feeder":"Riverside","arrived_at":"2026-06-18T11:36:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:36:00Z","reading":{"kind":"asset","asset":"T1","total":31}}},
+    {"id":"site-18","feeder":"Riverside","arrived_at":"2026-06-18T11:36:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:36:00Z","reading":{"kind":"connection","connection":"H1","total":26}}},
+    {"id":"cycle-18","feeder":"Riverside","arrived_at":"2026-06-18T11:36:02Z","event":{"kind":"tick"}},
+    {"id":"station-19","feeder":"Riverside","arrived_at":"2026-06-18T11:38:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:38:00Z","reading":{"kind":"asset","asset":"T1","total":30}}},
+    {"id":"site-19","feeder":"Riverside","arrived_at":"2026-06-18T11:38:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:38:00Z","reading":{"kind":"connection","connection":"H1","total":25}}},
+    {"id":"cycle-19","feeder":"Riverside","arrived_at":"2026-06-18T11:38:02Z","event":{"kind":"tick"}},
+    {"id":"station-20","feeder":"Riverside","arrived_at":"2026-06-18T11:40:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:40:00Z","reading":{"kind":"asset","asset":"T1","total":25}}},
+    {"id":"site-20","feeder":"Riverside","arrived_at":"2026-06-18T11:40:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:40:00Z","reading":{"kind":"connection","connection":"H1","total":20}}},
+    {"id":"cycle-20","feeder":"Riverside","arrived_at":"2026-06-18T11:40:02Z","event":{"kind":"tick"}},
+    {"id":"station-21","feeder":"Riverside","arrived_at":"2026-06-18T11:42:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:42:00Z","reading":{"kind":"asset","asset":"T1","total":21}}},
+    {"id":"site-21","feeder":"Riverside","arrived_at":"2026-06-18T11:42:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:42:00Z","reading":{"kind":"connection","connection":"H1","total":16}}},
+    {"id":"cycle-21","feeder":"Riverside","arrived_at":"2026-06-18T11:42:02Z","event":{"kind":"tick"}},
+    {"id":"station-22","feeder":"Riverside","arrived_at":"2026-06-18T11:44:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:44:00Z","reading":{"kind":"asset","asset":"T1","total":16}}},
+    {"id":"site-22","feeder":"Riverside","arrived_at":"2026-06-18T11:44:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:44:00Z","reading":{"kind":"connection","connection":"H1","total":11}}},
+    {"id":"cycle-22","feeder":"Riverside","arrived_at":"2026-06-18T11:44:02Z","event":{"kind":"tick"}},
+    {"id":"station-23","feeder":"Riverside","arrived_at":"2026-06-18T11:46:01Z","event":{"kind":"measurement","source":"station-meter","at":"2026-06-18T11:46:00Z","reading":{"kind":"asset","asset":"T1","total":12}}},
+    {"id":"site-23","feeder":"Riverside","arrived_at":"2026-06-18T11:46:01Z","event":{"kind":"measurement","source":"premises-meter","at":"2026-06-18T11:46:00Z","reading":{"kind":"connection","connection":"H1","total":7}}},
+    {"id":"cycle-23","feeder":"Riverside","arrived_at":"2026-06-18T11:46:02Z","event":{"kind":"tick"}}
+  ]
+}

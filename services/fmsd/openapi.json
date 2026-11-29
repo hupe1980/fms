@@ -1,0 +1,2905 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "FMS operator desk",
+    "version": "1.0",
+    "description": "Review a feeder replay, an IEC 104 shadow capture or a synthetic individual plant controllability check. Each service exposes the routes for its active workspace. Local files and the live monitor require operator credentials."
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "operator": {
+        "type": "http",
+        "scheme": "basic",
+        "description": "Use operator as the username and the configured review token as the password."
+      },
+      "clientCertificate": {
+        "type": "mutualTLS",
+        "description": "A client certificate the operator's issuer signed and `--clients` pins, by the SHA-256 of its DER, to the operator or one listed provider."
+      }
+    },
+    "parameters": {
+      "offset": {
+        "in": "query",
+        "name": "offset",
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        }
+      }
+    },
+    "schemas": {
+      "Source": {
+        "type": "object",
+        "properties": {
+          "feeder": {
+            "type": "string"
+          },
+          "source_mode": {
+            "type": "string"
+          },
+          "integrity": {
+            "type": "string"
+          },
+          "head": {
+            "type": "string"
+          },
+          "last_event": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "webhook": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "delivered": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "available": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "enabled",
+              "delivered",
+              "available"
+            ]
+          },
+          "incident_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "open_conditions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "interventions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "input_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SHA-256 of the exact offline export bytes when recomputed from a bundle."
+          },
+          "last_tick_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Time of the last decision tick in an input replay, even when the engine emitted no event."
+          },
+          "has_plant_reviews": {
+            "type": "boolean",
+            "description": "The plant review workspace is available from this feeder desk."
+          },
+          "has_station_directory": {
+            "type": "boolean"
+          },
+          "has_feeder_model": {
+            "type": "boolean",
+            "description": "A topology is available for this review snapshot."
+          },
+          "commissioning_only": {
+            "type": "boolean",
+            "description": "The source is a validated feeder model with no recorded input rows."
+          }
+        },
+        "required": [
+          "feeder",
+          "source_mode",
+          "integrity",
+          "head",
+          "last_event",
+          "webhook",
+          "incident_count",
+          "open_conditions",
+          "interventions",
+          "has_station_directory",
+          "has_plant_reviews",
+          "has_feeder_model",
+          "commissioning_only"
+        ]
+      },
+      "Incident": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "opened": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "closed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "local_time": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "subject",
+          "opened",
+          "closed",
+          "outcome",
+          "opened_at",
+          "local_time"
+        ]
+      },
+      "Record": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "prev": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "event": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "seq",
+          "at",
+          "prev",
+          "hash",
+          "event"
+        ]
+      },
+      "Command": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "asset": {
+            "type": "string",
+            "description": "Controller identifier from the recorded reason. The physical voltage node is given by voltage_node."
+          },
+          "cause": {
+            "type": "string"
+          },
+          "rule_set": {
+            "type": "string"
+          },
+          "limit_kw": {
+            "type": "number"
+          },
+          "floor_kw": {
+            "type": "number"
+          },
+          "valid_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiry_inferred": {
+            "type": "boolean"
+          },
+          "estimate": {
+            "type": "number"
+          },
+          "sd": {
+            "type": "number"
+          },
+          "threshold": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "confirmation": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer"
+                  },
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "offset": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "seq",
+                  "at",
+                  "offset"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "input_rows": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Source readings from the original offline input bundle.",
+            "items": {
+              "$ref": "#/components/schemas/SourceRow"
+            }
+          },
+          "target": {
+            "type": "string"
+          },
+          "assignment": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "premises": {
+                "type": "string"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "direct",
+                  "ems"
+                ]
+              },
+              "units": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "nominal": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "nominal"
+                  ]
+                }
+              },
+              "calculation": {
+                "type": "string"
+              },
+              "resource": {
+                "type": "string",
+                "description": "Market SR-ID from the commissioning inventory, when supplied."
+              }
+            },
+            "required": [
+              "premises",
+              "mode",
+              "units",
+              "calculation"
+            ]
+          },
+          "decided_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Engine time when this original decision became available."
+          },
+          "constraint_kind": {
+            "type": "string",
+            "enum": [
+              "thermal",
+              "voltage"
+            ]
+          },
+          "voltage_node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Topology node selected by the voltage controller at decision time. Null for a thermal constraint or a recording without a node."
+          }
+        },
+        "required": [
+          "message_id",
+          "asset",
+          "cause",
+          "rule_set",
+          "limit_kw",
+          "floor_kw",
+          "valid_until",
+          "expiry_inferred",
+          "estimate",
+          "sd",
+          "threshold",
+          "unit",
+          "confirmation",
+          "decided_at",
+          "constraint_kind",
+          "voltage_node"
+        ]
+      },
+      "IncidentPage": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 25,
+            "items": {
+              "$ref": "#/components/schemas/Incident"
+            }
+          },
+          "next_offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "required": [
+          "source",
+          "offset",
+          "items",
+          "next_offset"
+        ]
+      },
+      "IncidentDetail": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "incident": {
+            "$ref": "#/components/schemas/Incident"
+          },
+          "command": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Command"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "development_receipts": {
+            "type": "array",
+            "maxItems": 2,
+            "description": "Latest observed development MSB receipt for each operation on this incident.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "type": "string",
+                  "enum": [
+                    "limit",
+                    "release"
+                  ]
+                },
+                "stage": {
+                  "type": "string",
+                  "enum": [
+                    "submission",
+                    "accepted",
+                    "preliminary",
+                    "reported-success",
+                    "reported-failure",
+                    "unresolved",
+                    "withheld"
+                  ]
+                },
+                "seq": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "issue_checked_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "Controller clock immediately before first HTTP submission or local withholding."
+                },
+                "withheld_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "unresolved_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Operator guidance based on the last observed stage of an unresolved order."
+                },
+                "decision_age_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Signed elapsed seconds from the original limit decision to the issue check, retaining subsecond precision."
+                },
+                "peer_certificate_sha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "Configured peer leaf SHA-256 for the local mutual TLS profile. The pin is present even if the handshake failed."
+                },
+                "order_reference": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "Original command transaction ID, also recorded by the receiving MSB."
+                }
+              },
+              "required": [
+                "operation",
+                "stage",
+                "seq",
+                "offset",
+                "issue_checked_at",
+                "withheld_reason",
+                "unresolved_reason",
+                "decision_age_seconds",
+                "peer_certificate_sha256",
+                "order_reference"
+              ]
+            }
+          },
+          "records": {
+            "type": "array",
+            "maxItems": 25,
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            }
+          },
+          "next_offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "rejection": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "explanation": {
+                    "type": "string"
+                  },
+                  "row": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/SourceRow"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "explanation",
+                  "row"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "feeder_response": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeederResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "incident",
+          "command",
+          "development_receipts",
+          "records",
+          "next_offset",
+          "rejection",
+          "feeder_response"
+        ]
+      },
+      "ReplayCoverage": {
+        "type": "object",
+        "properties": {
+          "input_sha256": {
+            "type": "string"
+          },
+          "evidence_head": {
+            "type": "string",
+            "description": "Evidence head of the replay that produced these coverage counts."
+          },
+          "ticks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inactive_ticks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ticks_with_unobserved": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "first_tick_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_tick_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "premises": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "measured": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "reconciled": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unobserved": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "first_unobserved": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "number": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "number",
+                    "at"
+                  ]
+                }
+              },
+              "required": [
+                "measured",
+                "reconciled",
+                "unobserved",
+                "first_unobserved"
+              ]
+            }
+          }
+        },
+        "required": [
+          "input_sha256",
+          "evidence_head",
+          "ticks",
+          "inactive_ticks",
+          "ticks_with_unobserved",
+          "first_tick_at",
+          "last_tick_at",
+          "premises"
+        ]
+      },
+      "SourceRow": {
+        "type": "object",
+        "required": [
+          "source",
+          "at",
+          "arrived_at",
+          "id",
+          "reading"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "arrived_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reading": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "connection",
+                  "total"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "connection"
+                  },
+                  "connection": {
+                    "type": "string"
+                  },
+                  "total": {
+                    "type": "number"
+                  },
+                  "steuve": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "asset",
+                  "total"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "asset"
+                  },
+                  "asset": {
+                    "type": "string"
+                  },
+                  "total": {
+                    "type": "number"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "FeederModel": {
+        "type": "object",
+        "properties": {
+          "asset_names": {
+            "type": "object",
+            "description": "Display names keyed by stable transformer, line or node ID.",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          "grid": {
+            "type": "object",
+            "properties": {
+              "v_nom_kv": {
+                "type": "number"
+              },
+              "transformer": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "node": {
+                    "type": "string"
+                  },
+                  "rating": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "id",
+                  "node",
+                  "rating"
+                ]
+              },
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    },
+                    "rating": {
+                      "type": "number"
+                    },
+                    "r_ohm": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "from",
+                    "to",
+                    "rating",
+                    "r_ohm"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "v_nom_kv",
+              "transformer",
+              "lines"
+            ]
+          },
+          "premises_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "device_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "premises_by_node": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "configuration": {
+            "type": "object",
+            "properties": {
+              "rule_set": {
+                "type": "string"
+              },
+              "topology_revision": {
+                "type": "string"
+              },
+              "assignments_revision": {
+                "type": "string"
+              },
+              "trigger": {
+                "type": "number"
+              },
+              "max_data_age_seconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "command_seconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "ack_seconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "max_attempts": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "max_switch_share": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Maximum share of controllable targets selected for simultaneous switching."
+              }
+            },
+            "required": [
+              "rule_set",
+              "topology_revision",
+              "assignments_revision",
+              "trigger",
+              "max_data_age_seconds",
+              "command_seconds",
+              "ack_seconds",
+              "max_attempts",
+              "max_switch_share"
+            ]
+          }
+        },
+        "required": [
+          "grid",
+          "asset_names",
+          "premises_count",
+          "device_count",
+          "premises_by_node",
+          "configuration"
+        ]
+      },
+      "FeederView": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "model": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FeederModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "activity": {
+            "type": "object",
+            "description": "Recorded incident openings grouped by title across the complete snapshot.",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "featured_incident": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opening incident ID of the built-in investigation, when available."
+          }
+        },
+        "required": [
+          "source",
+          "model",
+          "activity",
+          "featured_incident"
+        ]
+      },
+      "Premises": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "fuse_kw": {
+            "type": "number"
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "nominal_kw": {
+                  "type": "number"
+                },
+                "commissioned": {
+                  "type": "string",
+                  "format": "date"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "nominal_kw",
+                "commissioned"
+              ]
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "direct",
+                    "ems"
+                  ],
+                  "type": "string"
+                },
+                "resource": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "members": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "mode",
+                "resource",
+                "members"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "node",
+          "fuse_kw",
+          "devices",
+          "targets"
+        ]
+      },
+      "PremisesPage": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Premises"
+                },
+                "maxItems": 25
+              },
+              "next_offset": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "total",
+              "items",
+              "next_offset"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "page"
+        ]
+      },
+      "DeskEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "Up to 160 UTF-8 bytes."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "Up to 160 UTF-8 bytes."
+          },
+          "origin": {
+            "type": "string",
+            "description": "A bare HTTPS or loopback HTTP origin, or / for this desk."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "origin"
+        ]
+      },
+      "Station": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "Up to 160 UTF-8 bytes."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "Up to 160 UTF-8 bytes."
+          },
+          "feeders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeskEntry"
+            },
+            "minItems": 1,
+            "maxItems": 1024
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "feeders"
+        ]
+      },
+      "StationDirectory": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1
+          },
+          "stations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Station"
+            },
+            "minItems": 1,
+            "maxItems": 256
+          }
+        },
+        "required": [
+          "version",
+          "stations"
+        ]
+      },
+      "FeederResponse": {
+        "type": "object",
+        "properties": {
+          "incident": {
+            "type": "string"
+          },
+          "ticks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tick_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "asset": {
+                  "type": "string"
+                },
+                "rating_kw": {
+                  "type": "number"
+                },
+                "total_kw": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "seq": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "targets": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "connection": {
+                        "type": "string"
+                      },
+                      "decision": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "hold"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "limit"
+                              },
+                              "msg": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "kw": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "msg",
+                              "kw"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "release"
+                              },
+                              "msg": {
+                                "type": "integer",
+                                "minimum": 0
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "msg"
+                            ]
+                          }
+                        ]
+                      },
+                      "resource": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "floor_kw": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "incident": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "peer_receipt": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "stage": {
+                                "type": "string",
+                                "enum": [
+                                  "submission",
+                                  "accepted",
+                                  "preliminary",
+                                  "reported-success",
+                                  "reported-failure",
+                                  "unresolved",
+                                  "withheld"
+                                ]
+                              },
+                              "incident": {
+                                "type": "string"
+                              },
+                              "seq": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "offset": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "refusal_reason": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "Reason code reported by the MSB for a final refusal."
+                              }
+                            },
+                            "required": [
+                              "stage",
+                              "incident",
+                              "seq",
+                              "offset",
+                              "refusal_reason"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "connection",
+                      "decision",
+                      "resource",
+                      "floor_kw",
+                      "incident",
+                      "peer_receipt"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "tick_at",
+                "source",
+                "asset",
+                "rating_kw",
+                "total_kw",
+                "seq",
+                "offset",
+                "targets"
+              ]
+            }
+          }
+        },
+        "required": [
+          "incident",
+          "ticks"
+        ]
+      },
+      "TelemetryPoint": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "asset",
+              "connection"
+            ]
+          },
+          "ca": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65534
+          },
+          "ioa": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16777215
+          },
+          "measured_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "arrived_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "kw": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "quality": {
+            "type": "string"
+          },
+          "freshness": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "fresh",
+              "stale",
+              "rejected"
+            ]
+          }
+        },
+        "required": [
+          "target",
+          "kind",
+          "ca",
+          "ioa",
+          "measured_at",
+          "arrived_at",
+          "kw",
+          "quality",
+          "freshness"
+        ]
+      },
+      "TelemetryConstraint": {
+        "type": "object",
+        "description": "Constraint as recorded in the command reason at the decision instant. Thermal values use kW and voltage values use per unit.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "thermal",
+              "voltage"
+            ]
+          },
+          "estimate": {
+            "type": "number",
+            "description": "Mean of the engine estimate at decision time."
+          },
+          "threshold": {
+            "type": "number",
+            "description": "Decision threshold recorded by the engine."
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "kW",
+              "p.u."
+            ]
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "pseudo",
+              "reconciled",
+              "measured"
+            ]
+          },
+          "voltage_node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Topology node selected by the voltage controller at decision time. Null for a thermal constraint or a recording without a node."
+          }
+        },
+        "required": [
+          "kind",
+          "estimate",
+          "threshold",
+          "unit",
+          "quality",
+          "voltage_node"
+        ]
+      },
+      "TelemetryProposalInput": {
+        "type": "object",
+        "description": "One original measurement reference. Value, address and receiver arrival are nullable if the exact observation could not be resolved.",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "asset",
+              "connection"
+            ]
+          },
+          "target": {
+            "type": "string"
+          },
+          "measured_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kw": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "arrived_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "ca": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 65534
+          },
+          "ioa": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 16777215
+          }
+        },
+        "required": [
+          "source",
+          "kind",
+          "target",
+          "measured_at",
+          "kw",
+          "arrived_at",
+          "ca",
+          "ioa"
+        ]
+      },
+      "TelemetryProposal": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Original decision time."
+          },
+          "target": {
+            "type": "string"
+          },
+          "limit_kw": {
+            "type": "number"
+          },
+          "asset": {
+            "type": "string",
+            "description": "Thermal asset ID or voltage controller label. For a voltage decision read constraint.voltage_node for the physical location."
+          },
+          "evidence_seq": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "One-based evidence record in the replay of this capture."
+          },
+          "cause": {
+            "type": "string",
+            "enum": [
+              "relieve",
+              "restore",
+              "renew",
+              "plan",
+              "operator"
+            ]
+          },
+          "floor_kw": {
+            "type": "number",
+            "description": "Original protected floor for the addressed control target."
+          },
+          "valid_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "constraint": {
+            "$ref": "#/components/schemas/TelemetryConstraint"
+          },
+          "input_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Full number of input references in the evidence record."
+          },
+          "inputs": {
+            "type": "array",
+            "maxItems": 12,
+            "description": "Decision-time input references, prioritizing the constrained asset and addressed premises.",
+            "items": {
+              "$ref": "#/components/schemas/TelemetryProposalInput"
+            }
+          }
+        },
+        "required": [
+          "at",
+          "target",
+          "limit_kw",
+          "asset",
+          "evidence_seq",
+          "cause",
+          "floor_kw",
+          "valid_until",
+          "constraint",
+          "input_count",
+          "inputs"
+        ],
+        "description": "One original shadow limit with the reasoning and inputs available at its decision instant."
+      },
+      "TelemetrySnapshot": {
+        "type": "object",
+        "properties": {
+          "feeder": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "topology_revision": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "connection": {
+            "type": "string",
+            "enum": [
+              "connecting",
+              "connected",
+              "disconnected"
+            ]
+          },
+          "transport": {
+            "type": "string",
+            "description": "How the station is reached: `plain IEC 104 on loopback`, or `IEC 62351-3` with the negotiated TLS version, cipher suite and the station certificate's subject, or the named refusal of the last handshake."
+          },
+          "capture": {
+            "type": "string",
+            "enum": [
+              "recording",
+              "complete",
+              "failed"
+            ]
+          },
+          "last_tick_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "diagnostic": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ignored": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TelemetryPoint"
+            },
+            "minItems": 1,
+            "maxItems": 512
+          },
+          "proposal_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "proposals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TelemetryProposal"
+            },
+            "maxItems": 20,
+            "description": "First-delivery limit proposals in chronological order, oldest first."
+          },
+          "head": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "feeder",
+          "source",
+          "topology_revision",
+          "updated_at",
+          "connection",
+          "transport",
+          "capture",
+          "last_tick_at",
+          "diagnostic",
+          "ignored",
+          "points",
+          "proposal_count",
+          "proposals",
+          "head"
+        ]
+      },
+      "TrendChannel": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "asset",
+              "connection"
+            ]
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "kind",
+          "target"
+        ]
+      },
+      "TrendSample": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Measurement instant. Withdrawals use the instant of withdrawal and missing meter samples the recorded tick instant."
+          },
+          "arrived_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Capture admission or evidence record instant."
+          },
+          "kw": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Signed net active power. Import is positive; export is negative. Only observed readings have a value."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "observed",
+              "withdrawn",
+              "rejected",
+              "missing"
+            ]
+          },
+          "row_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "arrived_at",
+          "kw",
+          "status",
+          "row_id"
+        ]
+      },
+      "TrendDirectory": {
+        "type": "object",
+        "properties": {
+          "feeder": {
+            "type": "string"
+          },
+          "evidence_head": {
+            "type": "string"
+          },
+          "input_sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrendChannel"
+            }
+          }
+        },
+        "required": [
+          "feeder",
+          "evidence_head",
+          "input_sha256",
+          "channels"
+        ]
+      },
+      "TrendSeries": {
+        "type": "object",
+        "properties": {
+          "feeder": {
+            "type": "string"
+          },
+          "evidence_head": {
+            "type": "string"
+          },
+          "input_sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "$ref": "#/components/schemas/TrendChannel"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_age_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrendSample"
+            },
+            "maxItems": 120
+          }
+        },
+        "required": [
+          "feeder",
+          "evidence_head",
+          "input_sha256",
+          "channel",
+          "total",
+          "max_age_seconds",
+          "samples"
+        ]
+      },
+      "PlantDirectory": {
+        "type": "object",
+        "required": [
+          "plants",
+          "total",
+          "matched",
+          "offset",
+          "next_offset"
+        ],
+        "description": "One page of authorized plants, sorted by lowercased name then stable ID.",
+        "properties": {
+          "feeder": {
+            "type": "string",
+            "description": "Verified feeder label for the same-origin network overview, present only when the directory is hosted in a feeder workspace."
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "matched": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "plants": {
+            "type": "array",
+            "maxItems": 25,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "kind",
+                "demos"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Stable plant identity, up to 256 UTF-8 bytes. Use the original ID when selecting a plant."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Plant label, up to 512 UTF-8 bytes."
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "generation",
+                    "storage"
+                  ]
+                },
+                "attempt_count": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 64,
+                  "description": "Present for private plants with multiple recorded attempts."
+                },
+                "demos": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "response",
+                      "no-response",
+                      "missing"
+                    ]
+                  },
+                  "description": "Bundled scenarios available for this plant. Empty for private files."
+                }
+              }
+            }
+          }
+        }
+      },
+      "PlantAttemptHistory": {
+        "type": "object",
+        "required": [
+          "plant",
+          "attempts"
+        ],
+        "properties": {
+          "plant": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "generation",
+                  "storage"
+                ]
+              }
+            }
+          },
+          "attempts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "description": "Latest dispatch first, with ascending attempt ID as a tie-breaker.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "dispatched_at",
+                "purpose",
+                "work_order",
+                "response",
+                "retrieval_status",
+                "input_sha256"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Exact case ID from the original input, scoped to this plant."
+                },
+                "dispatched_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "purpose": {
+                  "type": "string",
+                  "enum": [
+                    "annual_check",
+                    "retest"
+                  ]
+                },
+                "work_order": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Plain-text external reference, or null if absent."
+                },
+                "response": {
+                  "type": "string",
+                  "enum": [
+                    "measured_response",
+                    "no_measured_response",
+                    "incomplete"
+                  ]
+                },
+                "retrieval_status": {
+                  "type": "string",
+                  "enum": [
+                    "retrieved",
+                    "unavailable"
+                  ]
+                },
+                "input_sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              }
+            }
+          }
+        }
+      },
+      "PlantCheckReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "input_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "response": {
+            "type": "string",
+            "enum": [
+              "measured_response",
+              "no_measured_response",
+              "incomplete"
+            ]
+          },
+          "retrieval_status": {
+            "type": "string",
+            "enum": [
+              "retrieved",
+              "unavailable"
+            ],
+            "description": "Retrieved requires a query and fresh commissioned sample within this case from baseline_from up to ends_at. The sample must occur between request and reply, and the reply must belong to the same Berlin calendar year."
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "baseline_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Last commissioned row in the baseline window, including a recorded unavailable value."
+          },
+          "assessment_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "All commissioned rows inside the settled half-open interval, ordered by source time. This profile requires at least two distinct readings with usable power."
+          },
+          "evidence": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "origin": {
+                "type": "string",
+                "enum": [
+                  "synthetic"
+                ]
+              },
+              "profile": {
+                "type": "string",
+                "enum": [
+                  "individual-active-power-2026-v2"
+                ]
+              },
+              "purpose": {
+                "type": "string",
+                "enum": [
+                  "annual_check",
+                  "retest"
+                ]
+              },
+              "work_order": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Optional printable work-order reference, up to 256 UTF-8 bytes."
+              },
+              "test_year": {
+                "type": "integer",
+                "enum": [
+                  2026
+                ]
+              },
+              "sign_convention": {
+                "type": "string",
+                "enum": [
+                  "positive_feed_in_kw"
+                ]
+              },
+              "plant": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "generation",
+                      "storage"
+                    ]
+                  },
+                  "boundary": {
+                    "type": "string"
+                  },
+                  "boundary_kind": {
+                    "type": "string",
+                    "enum": [
+                      "individual_plant",
+                      "aggregate",
+                      "unknown"
+                    ]
+                  },
+                  "meter_source": {
+                    "type": "string"
+                  },
+                  "control_path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "kind",
+                  "boundary",
+                  "boundary_kind",
+                  "meter_source",
+                  "control_path"
+                ]
+              },
+              "instruction": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "injection_setpoint"
+                    ]
+                  },
+                  "plant_id": {
+                    "type": "string"
+                  },
+                  "control_path": {
+                    "type": "string"
+                  },
+                  "baseline_from": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Inclusive start of the synthetic baseline, up to 15 minutes before dispatch."
+                  },
+                  "dispatched_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "acknowledgement_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "acknowledged_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "target_kw": {
+                    "type": "number",
+                    "description": "Requested active power in kW. Positive means feed-in at the individual plant boundary."
+                  },
+                  "tolerance_kw": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Local absolute tolerance in kW around the requested setpoint and pre-test baseline, inclusive of the endpoints."
+                  },
+                  "assess_from": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "ends_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Exclusive end of active control, up to 60 minutes after dispatch."
+                  }
+                },
+                "required": [
+                  "id",
+                  "kind",
+                  "plant_id",
+                  "control_path",
+                  "baseline_from",
+                  "dispatched_at",
+                  "acknowledgement_id",
+                  "acknowledged_at",
+                  "target_kw",
+                  "tolerance_kw",
+                  "assess_from",
+                  "ends_at"
+                ]
+              },
+              "readings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "boundary": {
+                      "type": "string"
+                    },
+                    "injection_kw": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "at",
+                    "source",
+                    "boundary",
+                    "injection_kw"
+                  ]
+                },
+                "maxItems": 512
+              },
+              "retrieval": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "requested_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "reply": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "reading_id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "at",
+                      "reading_id"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "requested_at",
+                  "reply"
+                ]
+              },
+              "determination": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "measured_response",
+                      "no_measured_response",
+                      "incomplete"
+                    ]
+                  },
+                  "reviewer": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "outcome",
+                  "reviewer",
+                  "at",
+                  "reason"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "origin",
+              "profile",
+              "purpose",
+              "test_year",
+              "sign_convention",
+              "plant",
+              "instruction",
+              "readings",
+              "retrieval",
+              "determination"
+            ]
+          }
+        },
+        "required": [
+          "input_sha256",
+          "response",
+          "retrieval_status",
+          "findings",
+          "baseline_id",
+          "assessment_ids",
+          "evidence"
+        ],
+        "description": "Synthetic individual 2026 plant rehearsal. The response projects commissioned meter evidence under the recorded local tolerance and settled window. An operator determination applies only to the adjustment."
+      }
+    }
+  },
+  "security": [
+    {
+      "token": []
+    },
+    {
+      "operator": []
+    }
+  ],
+  "paths": {
+    "/api/v1/plants": {
+      "get": {
+        "operationId": "listPlants",
+        "summary": "List the plants available for controllability review",
+        "description": "Returns identity, plant type and available scenarios from the loaded recordings. Private directories require operator credentials.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "description": "Match all whitespace-separated terms ignoring case across the plant name, ID, kind and any one private attempt’s work-order reference. Each plant appears once. Maximum 1024 UTF-8 bytes.",
+            "schema": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "description": "Skip this many matching plants. Each page returns at most 25.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Plants in the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlantDirectory"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid pagination or oversized search query"
+          },
+          "401": {
+            "description": "Operator credentials required"
+          },
+          "404": {
+            "description": "This workspace does not have plant reviews"
+          }
+        }
+      }
+    },
+    "/api/v1/plant-attempts": {
+      "get": {
+        "operationId": "getPlantAttempts",
+        "summary": "List the dated attempts recorded for one private synthetic plant",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "plant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Plant identity and ordered immutable attempt summaries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlantAttemptHistory"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or malformed plant selection"
+          },
+          "401": {
+            "description": "Operator credentials required"
+          },
+          "404": {
+            "description": "Plant unavailable or workspace contains demo scenarios"
+          }
+        }
+      }
+    },
+    "/api/v1/plant-check": {
+      "get": {
+        "operationId": "getPlantCheck",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "plant",
+            "description": "Exact plant ID. Directory mode requires this parameter. An explicit file or bundled demo can open its startup recording.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "attempt",
+            "description": "Exact private recording ID, scoped to the required plant. Required when a plant has multiple attempts.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "demo",
+            "description": "Select a bundled scenario within a plant demo. Private workspaces return 404 for any demo selection.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "response",
+                "no-response",
+                "missing"
+              ]
+            }
+          }
+        ],
+        "summary": "Review the selected synthetic single-plant controllability check",
+        "description": "Returns source evidence and derived findings bound to the SHA-256 of the input. Available in the plant-check workspace. Bundled demos on loopback can be opened without a credential.",
+        "responses": {
+          "200": {
+            "description": "Validated synthetic evidence, adjustment and independent actual-value retrieval",
+            "headers": {
+              "FMS-Attempt-Count": {
+                "description": "Number of admitted attempts for the private plant. Bundled demos omit this header.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 64
+                }
+              },
+              "FMS-Demo-Cases": {
+                "description": "Comma-separated scenarios available at the selected bundled plant. Private recordings omit this header.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Location": {
+                "description": "Canonical URL containing the encoded plant ID and its private attempt ID or bundled demo scenario.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlantCheckReview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Operator credentials required"
+          },
+          "400": {
+            "description": "Missing plant ID in directory mode or invalid selection"
+          },
+          "404": {
+            "description": "The plant or recording is unavailable in this workspace"
+          },
+          "409": {
+            "description": "Multiple private attempts exist. Select one from the plant-attempts operation."
+          }
+        }
+      }
+    },
+    "/api/v1/incidents": {
+      "get": {
+        "operationId": "list_incidents",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/offset"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Case-insensitive substring of incident title, subject, assigned premises or recorded voltage node, or prefix of outcome. Searching confirmed excludes unconfirmed outcomes. Applied before pagination.",
+            "schema": {
+              "type": "string",
+              "default": ""
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Source metadata, up to 25 incidents, nullable next_offset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential required"
+          }
+        },
+        "x-mcp": {
+          "tool": "list_incidents",
+          "level": "read"
+        }
+      }
+    },
+    "/api/v1/incidents/{id}": {
+      "get": {
+        "operationId": "get_incident",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Source, incident and up to 25 original evidence records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown incident"
+          },
+          "401": {
+            "description": "Credential required"
+          }
+        },
+        "x-mcp": {
+          "tool": "get_incident",
+          "level": "read"
+        }
+      }
+    },
+    "/api/v1/replay/coverage": {
+      "get": {
+        "operationId": "get_replay_coverage",
+        "description": "Observation quality per physical premises at unique replay ticks. Available for an input bundle.",
+        "responses": {
+          "200": {
+            "description": "Counts and the first unobserved decision tick per premises",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayCoverage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No input bundle for this replay"
+          },
+          "401": {
+            "description": "Credential required"
+          }
+        },
+        "x-mcp": {
+          "tool": "get_replay_coverage",
+          "level": "read"
+        }
+      }
+    },
+    "/api/v1/feeder": {
+      "get": {
+        "summary": "Read topology and configuration for the loaded snapshot",
+        "responses": {
+          "200": {
+            "description": "Read topology and configuration for the loaded snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeederView"
+                }
+              }
+            }
+          }
+        },
+        "x-mcp": {
+          "tool": "get_feeder",
+          "level": "read"
+        }
+      }
+    },
+    "/api/v1/premises": {
+      "get": {
+        "summary": "Search physical premises, installed devices and control targets",
+        "responses": {
+          "200": {
+            "description": "Search physical premises, installed devices and control targets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PremisesPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Evidence-only replay with no feeder model"
+          }
+        },
+        "parameters": [
+          {
+            "name": "premises",
+            "in": "query",
+            "description": "Exact case-sensitive registered premises ID within this snapshot.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/offset"
+          }
+        ],
+        "x-mcp": {
+          "tool": "list_premises",
+          "level": "read"
+        }
+      }
+    },
+    "/api/v1/stations": {
+      "get": {
+        "operationId": "list_stations",
+        "summary": "Read the configured station directory",
+        "responses": {
+          "200": {
+            "description": "Validated directory, in configured order. Maximum 1024 feeders in total.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationDirectory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Directory not configured"
+          }
+        },
+        "x-mcp": {
+          "tool": "list_stations",
+          "level": "read"
+        }
+      }
+    },
+    "/api/v1/telemetry": {
+      "get": {
+        "operationId": "get_live_telemetry",
+        "summary": "Read the latest shadow telemetry snapshot",
+        "description": "Live shadow service only. Point freshness is evaluated by the service. A technical station connection and measurement quality are separate. Proposals are limited to the twenty most recent first-delivery limits.",
+        "responses": {
+          "200": {
+            "description": "Current or final capture snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetrySnapshot"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Operator credentials are required"
+          },
+          "403": {
+            "description": "Request host or origin did not match the operator desk"
+          }
+        }
+      }
+    },
+    "/api/v1/trends": {
+      "get": {
+        "description": "List distinct measurement channels for this feeder bundle, live IEC 104 monitor or recorded development feeder ticks. An output-only log without meter readings has no trend directory.",
+        "responses": {
+          "200": {
+            "description": "Verified replay or live checkpoint projection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendDirectory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential required for a private source"
+          },
+          "404": {
+            "description": "No recorded observation source or unknown series"
+          }
+        }
+      }
+    },
+    "/api/v1/trends/series": {
+      "get": {
+        "description": "Return the latest 120 observation or quality entries for one exact source and typed target, in capture order. The total includes entries outside that window. Check the evidence head and input digest when handing off a replay.",
+        "responses": {
+          "200": {
+            "description": "Verified replay or live checkpoint projection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendSeries"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credential required for a private source"
+          },
+          "404": {
+            "description": "No recorded observation source or unknown series"
+          },
+          "400": {
+            "description": "Missing or invalid channel selection"
+          }
+        },
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asset",
+                "connection"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/flex/register": {
+      "servers": [
+        {
+          "url": "https://{listen}",
+          "description": "fmsd serve-register, a listener of its own",
+          "variables": {
+            "listen": {
+              "default": "0.0.0.0:8443"
+            }
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getFlexRegister",
+        "summary": "The flex-register@1 document as the caller may see it",
+        "description": "A provider receives its own entry and its own units, the operator the whole register. Personal data (`confidential`, `GDPR`, `standard`); served with `Cache-Control: no-store`, never over the desk or a webhook, and not an MCP tool.",
+        "security": [
+          {
+            "clientCertificate": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A flex-register@1 document (urn:open-utility-stack:flex-register:1).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "profile",
+                    "operator",
+                    "as_of",
+                    "providers",
+                    "units"
+                  ],
+                  "properties": {
+                    "profile": {
+                      "const": "flex-register@1"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The pinned provider is no longer listed."
+          }
+        }
+      }
+    }
+  }
+}

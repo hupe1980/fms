@@ -1,0 +1,90 @@
+{
+  "id": "hafen-charge",
+  "origin": "synthetic",
+  "profile": "individual-active-power-2026-v2",
+  "purpose": "annual_check",
+  "test_year": 2026,
+  "sign_convention": "positive_feed_in_kw",
+  "plant": {
+    "id": "BESS-04",
+    "name": "Hafen battery",
+    "kind": "storage",
+    "boundary": "BESS-04-POI",
+    "boundary_kind": "individual_plant",
+    "meter_source": "BESS-04-M1",
+    "control_path": "DSO-RTU-04"
+  },
+  "instruction": {
+    "id": "charge-04",
+    "kind": "injection_setpoint",
+    "plant_id": "BESS-04",
+    "control_path": "DSO-RTU-04",
+    "baseline_from": "2026-07-16T10:01:00Z",
+    "dispatched_at": "2026-07-16T10:03:00Z",
+    "acknowledgement_id": "receipt-04",
+    "acknowledged_at": "2026-07-16T10:03:03Z",
+    "target_kw": -80,
+    "tolerance_kw": 2,
+    "assess_from": "2026-07-16T10:05:00Z",
+    "ends_at": "2026-07-16T10:09:00Z"
+  },
+  "readings": [
+    {
+      "id": "bess-meter-1",
+      "at": "2026-07-16T10:01:30Z",
+      "source": "BESS-04-M1",
+      "boundary": "BESS-04-POI",
+      "injection_kw": 19.5
+    },
+    {
+      "id": "bess-meter-2",
+      "at": "2026-07-16T10:02:30Z",
+      "source": "BESS-04-M1",
+      "boundary": "BESS-04-POI",
+      "injection_kw": 20
+    },
+    {
+      "id": "bess-meter-3",
+      "at": "2026-07-16T10:03:30Z",
+      "source": "BESS-04-M1",
+      "boundary": "BESS-04-POI",
+      "injection_kw": -42
+    },
+    {
+      "id": "bess-meter-4",
+      "at": "2026-07-16T10:05:00Z",
+      "source": "BESS-04-M1",
+      "boundary": "BESS-04-POI",
+      "injection_kw": -79.5
+    },
+    {
+      "id": "bess-meter-5",
+      "at": "2026-07-16T10:07:00Z",
+      "source": "BESS-04-M1",
+      "boundary": "BESS-04-POI",
+      "injection_kw": -80.2
+    },
+    {
+      "id": "bess-meter-6",
+      "at": "2026-07-16T10:10:00Z",
+      "source": "BESS-04-M1",
+      "boundary": "BESS-04-POI",
+      "injection_kw": 19.8
+    }
+  ],
+  "retrieval": {
+    "id": "query-04",
+    "requested_at": "2026-07-16T10:06:59Z",
+    "reply": {
+      "id": "reply-04",
+      "at": "2026-07-16T10:07:02Z",
+      "reading_id": "bess-meter-5"
+    }
+  },
+  "determination": {
+    "outcome": "measured_response",
+    "reviewer": "Synthetic operator A",
+    "at": "2026-07-16T10:18:00Z",
+    "reason": "The battery switched from feeding in 20 kW to charging. Both settled readings reached the requested charging band."
+  }
+}

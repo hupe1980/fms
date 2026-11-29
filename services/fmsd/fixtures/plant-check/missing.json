@@ -1,0 +1,86 @@
+{
+  "id": "linden-missing",
+  "origin": "synthetic",
+  "profile": "individual-active-power-2026-v2",
+  "purpose": "annual_check",
+  "test_year": 2026,
+  "sign_convention": "positive_feed_in_kw",
+  "plant": {
+    "id": "PV-17",
+    "name": "Linden solar park",
+    "kind": "generation",
+    "boundary": "PV-17-POI",
+    "boundary_kind": "individual_plant",
+    "meter_source": "PV-17-M1",
+    "control_path": "DSO-RTU-17"
+  },
+  "instruction": {
+    "id": "setpoint-17",
+    "kind": "injection_setpoint",
+    "plant_id": "PV-17",
+    "control_path": "DSO-RTU-17",
+    "baseline_from": "2026-07-16T10:01:00Z",
+    "dispatched_at": "2026-07-16T10:03:00Z",
+    "acknowledgement_id": "receipt-17",
+    "acknowledged_at": "2026-07-16T10:03:03Z",
+    "target_kw": 60,
+    "tolerance_kw": 3,
+    "assess_from": "2026-07-16T10:05:00Z",
+    "ends_at": "2026-07-16T10:09:00Z"
+  },
+  "readings": [
+    {
+      "id": "meter-1",
+      "at": "2026-07-16T10:01:30Z",
+      "source": "PV-17-M1",
+      "boundary": "PV-17-POI",
+      "injection_kw": 118.4
+    },
+    {
+      "id": "meter-2",
+      "at": "2026-07-16T10:02:30Z",
+      "source": "PV-17-M1",
+      "boundary": "PV-17-POI",
+      "injection_kw": 120
+    },
+    {
+      "id": "meter-3",
+      "at": "2026-07-16T10:03:30Z",
+      "source": "PV-17-M1",
+      "boundary": "PV-17-POI",
+      "injection_kw": null
+    },
+    {
+      "id": "meter-4",
+      "at": "2026-07-16T10:05:00Z",
+      "source": "PV-17-M1",
+      "boundary": "PV-17-POI",
+      "injection_kw": null
+    },
+    {
+      "id": "meter-5",
+      "at": "2026-07-16T10:07:00Z",
+      "source": "PV-17-M1",
+      "boundary": "PV-17-POI",
+      "injection_kw": null
+    },
+    {
+      "id": "meter-6",
+      "at": "2026-07-16T10:10:00Z",
+      "source": "PV-17-M1",
+      "boundary": "PV-17-POI",
+      "injection_kw": 119.7
+    }
+  ],
+  "retrieval": {
+    "id": "query-17",
+    "requested_at": "2026-07-16T10:06:59Z",
+    "reply": null
+  },
+  "determination": {
+    "outcome": "incomplete",
+    "reviewer": "Synthetic operator A",
+    "at": "2026-07-16T10:18:00Z",
+    "reason": "The plant meter provided no usable sample during the settled response window. Reconcile the missing meter interval."
+  }
+}

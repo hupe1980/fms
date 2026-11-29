@@ -1,0 +1,14 @@
+**
+!Cargo.toml
+!Cargo.lock
+!LICENSE-MIT
+!LICENSE-APACHE
+!crates/
+!crates/**
+!services/
+!services/**
+!tools/
+!tools/**
+!desk/dist/
+!desk/dist/**
+**/target

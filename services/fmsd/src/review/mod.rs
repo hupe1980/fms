@@ -1,0 +1,286 @@
+//! Loopback workspaces for feeder replay, live telemetry and individual plant checks.
+mod demo;
+mod desk;
+mod directory;
+pub(crate) mod events;
+mod mcp;
+mod model;
+mod plants;
+mod webhook;
+
+use axum::{
+    Json, Router,
+    extract::{Path, Query, Request, State},
+    http::{HeaderValue, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use clap::{ArgGroup, Args};
+use fms::evidence::Log;
+pub(super) use model::Review;
+use rmcp::schemars;
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager};
+use serde::Deserialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{io::Read, path::PathBuf, sync::Arc};
+use subtle::ConstantTimeEq;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+#[derive(Args)]
+#[command(group(ArgGroup::new("source").required(true).args(["demo","log","bundle","plant_check","plant_check_dir"])))]
+pub struct Options {
+    /// Open a bundled synthetic replay. Omit the case name for the channel outage.
+    #[arg(long, value_enum, num_args = 0..=1, default_missing_value = "channel-outage")]
+    demo: Option<demo::Case>,
+    /// Review a local JSON Lines evidence file. Requires FMS_REVIEW_TOKEN.
+    #[arg(long)]
+    log: Option<PathBuf>,
+    /// Open a feeder model or replay its observations. Requires FMS_REVIEW_TOKEN.
+    #[arg(long, conflicts_with = "feeder")]
+    bundle: Option<PathBuf>,
+    /// Open synthetic plant checks, one file per attempt (up to 128 files). Requires FMS_REVIEW_TOKEN.
+    #[arg(long, num_args = 1.., value_name = "FILE", conflicts_with_all = ["feeder", "stations", "webhook", "cursor"])]
+    plant_check: Vec<PathBuf>,
+    /// Import up to 10,000 top-level .json files, with up to 64 attempts per plant. Requires FMS_REVIEW_TOKEN.
+    #[arg(long, value_name = "DIR", conflicts_with_all = ["feeder", "stations", "webhook", "cursor", "expect_sha256"])]
+    plant_check_dir: Option<PathBuf>,
+    /// Independently recorded SHA-256 of the input bundle or plant-check file.
+    #[arg(long, conflicts_with_all = ["demo", "log"])]
+    expect_sha256: Option<String>,
+    /// Independent head hash for the input file.
+    #[arg(long, requires = "log")]
+    expect_head: Option<String>,
+    /// Feeder identifier for an evidence log (default: Feeder 01). A bundle supplies its own identifier.
+    #[arg(long)]
+    feeder: Option<String>,
+    /// Load a protected station directory from a local JSON manifest. Requires FMS_REVIEW_TOKEN.
+    #[arg(long)]
+    stations: Option<PathBuf>,
+    /// Loopback port (0 chooses an available port).
+    #[arg(long, default_value_t = 8787)]
+    port: u16,
+    /// External HTTPS origin for incident links behind a DSO reverse proxy. Requires FMS_REVIEW_TOKEN.
+    #[arg(long)]
+    public_origin: Option<String>,
+    /// Administrator-configured webhook recipient. HTTPS or local loopback HTTP.
+    #[arg(long, requires = "cursor")]
+    webhook: Option<String>,
+    /// Persistent delivery checkpoint. Use a separate path per receiver and replay.
+    #[arg(long, requires = "webhook")]
+    cursor: Option<PathBuf>,
+}
+
+#[derive(Clone)]
+struct Access {
+    authority: String,
+    public: Option<reqwest::Url>,
+    token: Option<[u8; 32]>,
+}
+async fn gate(State(access): State<Access>, req: Request, next: Next) -> Response {
+    let host = req.headers().get(header::HOST).and_then(|x| x.to_str().ok()).unwrap_or("");
+    if host != access.authority && !access.public.as_ref().is_some_and(|u| u.authority() == host) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(origin) = req.headers().get(header::ORIGIN)
+        && !(origin.to_str().ok() == Some(&format!("http://{}", access.authority))
+            || access.public.as_ref().is_some_and(|u| Some(u.origin().ascii_serialization().as_str()) == origin.to_str().ok()))
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(wanted) = access.token {
+        let h = req.headers().get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()).unwrap_or("");
+        let basic = h.strip_prefix("Basic ").and_then(|v| STANDARD.decode(v).ok()).and_then(|v| String::from_utf8(v).ok());
+        let candidate = h.strip_prefix("Bearer ").or_else(|| basic.as_deref().and_then(|s| s.strip_prefix("operator:")));
+        if !candidate.is_some_and(|c| bool::from(wanted.ct_eq(&Sha256::digest(c)))) {
+            return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Basic realm=\"FMS review\"")]).into_response();
+        }
+    }
+    let mut res = next.run(req).await;
+    res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+        ),
+    );
+    res.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    res
+}
+async fn openapi() -> impl axum::response::IntoResponse {
+    ([(header::CONTENT_TYPE, "application/json")], include_str!("../../openapi.json"))
+}
+
+pub(super) fn telemetry_router(addr: std::net::SocketAddr, token: &str, state: tokio::sync::watch::Receiver<crate::monitor::Snapshot>) -> Router {
+    let auth = Access { authority: addr.to_string(), public: None, token: Some(Sha256::digest(token).into()) };
+    let directory = state.clone();
+    let series = state.clone();
+    Router::new()
+        .route("/api/v1/trends", get(async move || Json(directory.borrow().trend_directory())))
+        .route(
+            "/api/v1/trends/series",
+            get(async move |Query(channel): Query<crate::trends::Channel>| series.borrow().trend_series(&channel).map(Json).ok_or(StatusCode::NOT_FOUND)),
+        )
+        .route("/", get(|| async { axum::response::Redirect::temporary("/telemetry") }))
+        .route("/telemetry", get(desk::shell))
+        .route("/openapi.json", get(openapi))
+        .route("/api/v1/telemetry", get(async move || Json(state.borrow().clone())))
+        .route("/assets/{file}", get(desk::asset))
+        .layer(middleware::from_fn_with_state(auth, gate))
+}
+
+#[derive(Deserialize, Default)]
+struct Page {
+    #[serde(default)]
+    offset: usize,
+    #[serde(default)]
+    q: String,
+}
+async fn list(State(s): State<Arc<Review>>, Query(p): Query<Page>) -> Json<Value> {
+    Json(s.list(p.offset, &p.q))
+}
+#[derive(Deserialize, rmcp::schemars::JsonSchema)]
+pub(super) struct PremisesQuery {
+    /// Exact, case-sensitive premises ID in the loaded register.
+    premises: Option<String>,
+    #[serde(default)]
+    q: String,
+    node: Option<String>,
+    #[serde(default)]
+    offset: usize,
+}
+async fn premises(State(s): State<Arc<Review>>, Query(p): Query<PremisesQuery>) -> std::result::Result<Json<Value>, StatusCode> {
+    s.premises(&p).map(Json).ok_or(StatusCode::NOT_FOUND)
+}
+async fn coverage(State(s): State<Arc<Review>>) -> std::result::Result<Json<Value>, StatusCode> {
+    s.coverage.as_ref().map(|c| Json(serde_json::json!(c))).ok_or(StatusCode::NOT_FOUND)
+}
+async fn trend_directory(State(s): State<Arc<Review>>) -> std::result::Result<Json<Value>, StatusCode> {
+    let trends = s.trends.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+    Ok(Json(trends.directory(&s.feeder, s.log.head(), s.input_sha256.as_deref())))
+}
+async fn trend_series(State(s): State<Arc<Review>>, Query(channel): Query<crate::trends::Channel>) -> std::result::Result<Json<Value>, StatusCode> {
+    let trends = s.trends.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+    trends.series(&channel, &s.feeder, s.log.head(), s.input_sha256.as_deref()).map(Json).ok_or(StatusCode::NOT_FOUND)
+}
+async fn detail(State(s): State<Arc<Review>>, Path(id): Path<String>, Query(p): Query<Page>) -> std::result::Result<Json<Value>, StatusCode> {
+    s.find(&id).map(|i| Json(s.detail(i, p.offset))).ok_or(StatusCode::NOT_FOUND)
+}
+fn default_feeder() -> String {
+    "Feeder 01".into()
+}
+
+pub async fn serve(opt: Options) -> Result<()> {
+    let token = std::env::var("FMS_REVIEW_TOKEN").ok().filter(|s| !s.trim().is_empty());
+    if (opt.demo.is_none() || opt.public_origin.is_some() || opt.stations.is_some()) && token.is_none() {
+        return Err("Set FMS_REVIEW_TOKEN before serving private data or a public origin".into());
+    }
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", opt.port)).await?;
+    let addr = listener.local_addr()?;
+    let public = opt.public_origin.as_deref().map(reqwest::Url::parse).transpose()?;
+    if public.as_ref().is_some_and(|u| {
+        u.scheme() != "https" || !u.username().is_empty() || u.password().is_some() || u.path() != "/" || u.query().is_some() || u.fragment().is_some()
+    }) {
+        return Err("Public origin must be a bare HTTPS origin".into());
+    }
+    let base = public.as_ref().map(|u| u.origin().ascii_serialization()).unwrap_or_else(|| format!("http://{addr}"));
+    let auth = Access { public, authority: addr.to_string(), token: token.map(|t| Sha256::digest(t).into()) };
+    let initial_demo = opt.demo.and_then(demo::Case::plant);
+    let plant_workspace = !opt.plant_check.is_empty() || opt.plant_check_dir.is_some() || initial_demo.is_some();
+    let plant_entry = if opt.plant_check_dir.is_some() { "/plants" } else { "/plant-check" };
+    let (app, investigation) = if plant_workspace {
+        if opt.feeder.is_some() || opt.stations.is_some() || opt.webhook.is_some() {
+            return Err("Feeder labels, station directories and incident webhooks require a feeder workspace".into());
+        }
+        (
+            plants::routes(&opt.plant_check, opt.plant_check_dir.as_deref(), initial_demo, opt.expect_sha256.as_deref(), None)?
+                .route("/", get(move || async move { axum::response::Redirect::temporary(plant_entry) })),
+            None,
+        )
+    } else {
+        feeder_router(opt, &format!("http://{addr}"), &base)?
+    };
+    let app = app.route("/openapi.json", get(openapi)).route("/assets/{file}", get(desk::asset)).layer(middleware::from_fn_with_state(auth, gate));
+    eprintln!("FMS operator workspace at http://{addr}/");
+    if plant_workspace {
+        eprintln!("Open the plant workspace at {base}{plant_entry}");
+    } else if let Some(url) = investigation {
+        eprintln!("Investigate partial delivery at {url}");
+    }
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+fn feeder_router(opt: Options, local: &str, base: &str) -> Result<(Router, Option<String>)> {
+    let mut review = if let Some(path) = &opt.bundle {
+        crate::intake::review_bundle(path, opt.expect_sha256.as_deref()).map_err(|e| format!("{}: {e}", path.display()))?
+    } else if let Some(case) = opt.demo {
+        case.load(opt.feeder)?
+    } else {
+        let path = opt.log.as_ref().ok_or("missing replay source")?;
+        let mut text = String::new();
+        const MAX: u64 = 128 * 1024 * 1024;
+        std::fs::File::open(path)?.take(MAX + 1).read_to_string(&mut text)?;
+        if text.len() as u64 > MAX {
+            return Err("Replay exceeds 128 MiB".into());
+        }
+        let log = Log::from_jsonl(&text)?;
+        if opt.expect_head.as_ref().is_some_and(|h| h != log.head()) {
+            return Err("Expected head differs from the replay head; verify the input file".into());
+        }
+        Review::build(log, opt.feeder.unwrap_or_else(default_feeder), false, opt.expect_head.is_some())
+    };
+    if opt.expect_sha256.is_some() {
+        review.integrity = "Expected input digest matched";
+    }
+    if let Some(path) = &opt.stations {
+        review.directory = Some(directory::Directory::load(path, &review.feeder).map_err(|err| format!("{}: {err}", path.display()))?);
+    }
+    if let Some(directory) = &review.directory {
+        directory.check_local_origin(local, base)?;
+    }
+    review.has_plant_reviews = opt.demo.is_some();
+    let s = Arc::new(review);
+    let tools = s.clone();
+    let mcp = StreamableHttpService::new(
+        move || Ok(mcp::Tools::new(tools.clone())),
+        Arc::new(LocalSessionManager::default()),
+        StreamableHttpServerConfig::default().with_json_response(true).disable_allowed_hosts().disable_allowed_origins(),
+    );
+    let app = Router::new()
+        .route("/", get(desk::shell))
+        .route(
+            "/stations",
+            get(async |State(s): State<Arc<Review>>| {
+                s.directory.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+                Ok::<_, StatusCode>(desk::shell().await)
+            }),
+        )
+        .route(
+            "/api/v1/stations",
+            get(async |State(s): State<Arc<Review>>| s.directory.as_ref().map(|d| Json(serde_json::json!(d))).ok_or(StatusCode::NOT_FOUND)),
+        )
+        .route("/master-data", get(desk::shell))
+        .route("/configuration", get(desk::shell))
+        .route("/control-profile", get(desk::shell))
+        .route("/incidents", get(desk::shell))
+        .route("/api/v1/feeder", get(async |State(s): State<Arc<Review>>| Json(s.feeder_view())))
+        .route("/api/v1/premises", get(premises))
+        .route("/incidents/{id}", get(desk::incident))
+        .route("/api/v1/incidents", get(list))
+        .route("/api/v1/replay/coverage", get(coverage))
+        .route("/api/v1/trends", get(trend_directory))
+        .route("/api/v1/trends/series", get(trend_series))
+        .route("/api/v1/incidents/{id}", get(detail))
+        .route_service("/mcp", mcp)
+        .with_state(s.clone());
+    let app =
+        if s.has_plant_reviews { app.merge(plants::routes(&[], None, Some(crate::plant_check::PlantCase::Response), None, Some(&s.feeder))?) } else { app };
+    let investigation = s.featured_incident.as_ref().map(|id| format!("{base}/incidents/{id}?head={}&input=log", s.log.head()));
+    if let (Some(url), Some(cursor)) = (opt.webhook, opt.cursor) {
+        webhook::start(s, url, cursor, base.to_owned())?;
+    }
+    Ok((app, investigation))
+}

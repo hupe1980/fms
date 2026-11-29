@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Launch standalone EEBUS development peers, or run the LPC interoperability check."""
+
+import argparse
+import hashlib
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / "target/mock-hems"
+REV = "33fc86a375f65bfbe8b8dc541564e3a6a0987709"  # upstream v0.13.1
+PATCH = ROOT / "scripts/eebus-session-bindings.patch"
+VERSION = "0.13.1+fms." + hashlib.sha256(PATCH.read_bytes()).hexdigest()[:12]
+
+
+def watts(text):
+    value = float(text)
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(
+            "expected a finite, nonnegative value in watts"
+        )
+    return text
+
+
+def endpoint(text):
+    host, colon, port = text.rpartition(":")
+    if not colon or not re.fullmatch(
+        r"(?:[A-Za-z0-9][A-Za-z0-9.\-]*|\[[0-9a-fA-F:]+\])", host
+    ):
+        raise argparse.ArgumentTypeError("expected host:port or [IPv6]:port")
+    if not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
+        raise argparse.ArgumentTypeError("expected a port between 1 and 65535")
+    return text
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    roles = parser.add_subparsers(dest="role")
+    roles.add_parser(
+        "demo", help="exercise SHIP, SPINE, LPC and heartbeat loss on a virtual clock"
+    )
+    check = roles.add_parser(
+        "check", help="compare independently implemented receivers"
+    )
+    check.add_argument("--peer", choices=["rust", "go", "both"], default="both")
+    check.add_argument("--json", action="store_true")
+    for role in ["household", "steuerbox"]:
+        sub = roles.add_parser(
+            role,
+            description="This development peer listens on all interfaces and advertises via mDNS.",
+        )
+        sub.add_argument(
+            "--state",
+            type=Path,
+            default=CACHE / role,
+            help="directory for identity and trust",
+        )
+        sub.add_argument("--name", help="SHIP device name")
+        sub.add_argument(
+            "--port",
+            type=int,
+            default=4712 if role == "household" else 4713,
+            help="TCP listener (0 requests a free port)",
+        )
+        sub.add_argument(
+            "--trust", help="expected peer certificate SKI (40 hex digits)"
+        )
+        if role == "household":
+            sub.add_argument(
+                "--floor",
+                type=watts,
+                default="4200",
+                help="refuse active limits below this power in W",
+            )
+            sub.add_argument(
+                "--failsafe", type=watts, default="4200", help="fallback power in W"
+            )
+            sub.add_argument(
+                "--nominal-max",
+                type=watts,
+                default="11000",
+                help="nominal maximum in W",
+            )
+        else:
+            sub.add_argument(
+                "--dial", type=endpoint, help="peer host:port; otherwise use mDNS"
+            )
+            request = sub.add_mutually_exclusive_group()
+            request.add_argument("--limit", type=watts, help="active limit in W")
+            request.add_argument(
+                "--release", action="store_true", help="send explicit deactivation"
+            )
+            sub.add_argument(
+                "--for",
+                type=int,
+                dest="seconds",
+                help="active limit duration in whole seconds",
+            )
+    args = parser.parse_args()
+    if args.role == "check":
+        from hems_check import run_check
+
+        return run_check(args.peer, args.json, VERSION)
+    options = []
+    if args.role in ("household", "steuerbox"):
+        if not 0 <= args.port <= 65535:
+            parser.error("--port must be between 0 and 65535")
+        options.extend(["--state", str(args.state.resolve()), "--port", str(args.port)])
+        if args.name is not None:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.name):
+                parser.error(
+                    "--name must start with a letter or digit and contain only letters, digits, dots, underscores or hyphens"
+                )
+            options.extend(["--name", args.name])
+        if args.trust is not None:
+            ski = args.trust.replace(" ", "")
+            if not re.fullmatch(r"[0-9A-Fa-f]{40}", ski):
+                parser.error("--trust requires the peer's 40-digit hexadecimal SKI")
+            options.extend(["--trust", ski])
+        if args.role == "household":
+            if not float(args.floor) <= float(args.failsafe) <= float(args.nominal_max):
+                parser.error("expected floor ≤ failsafe ≤ nominal maximum")
+            options.extend(
+                [
+                    "--floor",
+                    args.floor,
+                    "--failsafe",
+                    args.failsafe,
+                    "--nominal-max",
+                    args.nominal_max,
+                ]
+            )
+        else:
+            if args.seconds is not None and (
+                args.limit is None or not 1 <= args.seconds < 2**64
+            ):
+                parser.error(
+                    "--for requires --limit and a positive whole number of seconds within u64 range"
+                )
+            if args.seconds is not None:
+                options.extend(["--for", str(args.seconds)])
+            if args.limit is not None:
+                options.extend(["--limit", args.limit])
+            if args.release:
+                options.append("--release")
+            if args.dial:
+                options.extend(["--dial", args.dial])
+
+    names = {"household": "heat_pump", "steuerbox": "steuerbox"}
+    install = CACHE / "tools" / VERSION
+    exe = install / "bin" / names.get(args.role, "grid_limit")
+    if not exe.is_file():
+        with tempfile.TemporaryDirectory(prefix="fms-eebus-build-") as source:
+
+            def build(*cmd):
+                subprocess.run(cmd, cwd=source, check=True, stdout=sys.stderr)
+
+            build("git", "init", "--quiet")
+            build(
+                "git",
+                "fetch",
+                "--quiet",
+                "--depth=1",
+                "https://github.com/hupe1980/eebus.git",
+                REV,
+            )
+            build("git", "checkout", "--quiet", "--detach", REV)
+            build("git", "apply", PATCH)
+            build(
+                "cargo",
+                "install",
+                "--locked",
+                "--path",
+                ".",
+                "--root",
+                install,
+                "--features",
+                "runtime,mdns,ring",
+                "--example",
+                "grid_limit",
+                "--example",
+                "heat_pump",
+                "--example",
+                "steuerbox",
+            )
+    os.execv(exe, [str(exe), *options])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

@@ -1,0 +1,34 @@
+{
+  "schema_version": 2,
+  "feeder": "West",
+  "topology_revision": "west-v1",
+  "assignments_revision": "west-ems-v1",
+  "power_unit": "kW",
+  "rule_set": "bk6-22-300/netzorientiert",
+  "grid": {
+    "v_nom_kv": 0.4,
+    "transformer": {"id": "T1", "node": "bus", "rating": 160},
+    "lines": [
+      {"id": "L-west", "from": "bus", "to": "west-end", "rating": 80, "r_ohm": 0.56},
+      {"id": "L-east", "from": "bus", "to": "east-end", "rating": 80, "r_ohm": 0.12}
+    ]
+  },
+  "connections": [{
+    "id": "H1", "node": "west-end", "area": "West", "postcode": "34117", "fuse": 44,
+    "devices": [{
+      "id": "EV-west", "kind": "charging-point", "nominal": 22,
+      "commissioned": "2025-01-01", "operator": "customer-west", "participation": {"basis": "standard"}
+    }],
+    "targets": [{"id": "ems-west", "mode": "ems", "members": ["EV-west"], "resource": "C1137355923"}]
+  }],
+  "rows": [
+    {"id": "initial-reading", "feeder": "West", "arrived_at": "2026-01-15T17:00:00Z",
+     "event": {"kind": "measurement", "source": "rtu-west", "at": "2026-01-15T17:00:00Z",
+               "reading": {"kind": "connection", "connection": "H1", "total": 8}}},
+    {"id": "initial-tick", "feeder": "West", "arrived_at": "2026-01-15T17:00:01Z", "event": {"kind": "tick"}},
+    {"id": "load-rise", "feeder": "West", "arrived_at": "2026-01-15T17:00:02Z",
+     "event": {"kind": "measurement", "source": "rtu-west", "at": "2026-01-15T17:00:02Z",
+               "reading": {"kind": "connection", "connection": "H1", "total": 25}}},
+    {"id": "decision", "feeder": "West", "arrived_at": "2026-01-15T17:00:03Z", "event": {"kind": "tick"}}
+  ]
+}

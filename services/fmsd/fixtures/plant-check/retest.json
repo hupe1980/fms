@@ -1,0 +1,91 @@
+{
+  "id": "linden-retest",
+  "origin": "synthetic",
+  "profile": "individual-active-power-2026-v2",
+  "purpose": "retest",
+  "work_order": "WO-2026-017",
+  "test_year": 2026,
+  "sign_convention": "positive_feed_in_kw",
+  "plant": {
+    "id": "PV-17",
+    "name": "Linden solar park",
+    "kind": "generation",
+    "boundary": "PV-17-POI",
+    "boundary_kind": "individual_plant",
+    "meter_source": "PV-17-M1",
+    "control_path": "DSO-RTU-17"
+  },
+  "instruction": {
+    "id": "retest-setpoint-17",
+    "kind": "injection_setpoint",
+    "plant_id": "PV-17",
+    "control_path": "DSO-RTU-17",
+    "baseline_from": "2026-07-23T10:01:00Z",
+    "dispatched_at": "2026-07-23T10:03:00Z",
+    "acknowledgement_id": "retest-receipt-17",
+    "acknowledged_at": "2026-07-23T10:03:03Z",
+    "target_kw": 60,
+    "tolerance_kw": 3,
+    "assess_from": "2026-07-23T10:05:00Z",
+    "ends_at": "2026-07-23T10:09:00Z"
+  },
+  "readings": [
+    {
+      "id": "retest-meter-1",
+      "at": "2026-07-23T10:01:30Z",
+      "source": "PV-17-M1",
+      "boundary": "PV-17-POI",
+      "injection_kw": 118.4
+    },
+    {
+      "id": "retest-meter-2",
+      "at": "2026-07-23T10:02:30Z",
+      "source": "PV-17-M1",
+      "boundary": "PV-17-POI",
+      "injection_kw": 120
+    },
+    {
+      "id": "retest-meter-3",
+      "at": "2026-07-23T10:03:30Z",
+      "source": "PV-17-M1",
+      "boundary": "PV-17-POI",
+      "injection_kw": 94
+    },
+    {
+      "id": "retest-meter-4",
+      "at": "2026-07-23T10:05:00Z",
+      "source": "PV-17-M1",
+      "boundary": "PV-17-POI",
+      "injection_kw": 60.5
+    },
+    {
+      "id": "retest-meter-5",
+      "at": "2026-07-23T10:07:00Z",
+      "source": "PV-17-M1",
+      "boundary": "PV-17-POI",
+      "injection_kw": 59.8
+    },
+    {
+      "id": "retest-meter-6",
+      "at": "2026-07-23T10:10:00Z",
+      "source": "PV-17-M1",
+      "boundary": "PV-17-POI",
+      "injection_kw": 119.7
+    }
+  ],
+  "retrieval": {
+    "id": "retest-query-17",
+    "requested_at": "2026-07-23T10:06:59Z",
+    "reply": {
+      "id": "retest-reply-17",
+      "at": "2026-07-23T10:07:02Z",
+      "reading_id": "retest-meter-5"
+    }
+  },
+  "determination": {
+    "outcome": "measured_response",
+    "reviewer": "Synthetic operator A",
+    "at": "2026-07-23T10:18:00Z",
+    "reason": "The 23 July retest reached the 60 kW band at both settled readings. The separate retrieval returned the second reading."
+  }
+}

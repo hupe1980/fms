@@ -1,0 +1,71 @@
+[
+  {
+    "id": "H1",
+    "node": "bus",
+    "area": "North",
+    "postcode": "34117",
+    "fuse": 44,
+    "devices": [
+      {
+        "id": "WB-a",
+        "kind": "charging-point",
+        "nominal": 7,
+        "commissioned": "2025-01-01",
+        "operator": "customer-01",
+        "participation": {
+          "basis": "standard"
+        }
+      },
+      {
+        "id": "WB-b",
+        "kind": "charging-point",
+        "nominal": 7,
+        "commissioned": "2025-01-01",
+        "operator": "customer-01",
+        "participation": {
+          "basis": "standard"
+        }
+      }
+    ],
+    "targets": [
+      {
+        "id": "ems-1",
+        "mode": "ems",
+        "members": [
+          "WB-a",
+          "WB-b"
+        ],
+        "resource": "C1137355923"
+      }
+    ]
+  },
+  {
+    "id": "H2",
+    "node": "bus",
+    "area": "North",
+    "postcode": "34117",
+    "fuse": 35,
+    "devices": [
+      {
+        "id": "WB-c",
+        "kind": "charging-point",
+        "nominal": 9,
+        "commissioned": "2025-01-01",
+        "operator": "customer-02",
+        "participation": {
+          "basis": "standard"
+        }
+      }
+    ],
+    "targets": [
+      {
+        "id": "ems-2",
+        "mode": "ems",
+        "members": [
+          "WB-c"
+        ],
+        "resource": "C1137355949"
+      }
+    ]
+  }
+]

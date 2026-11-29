@@ -1,0 +1,97 @@
+{
+  "schema_version": 2,
+  "feeder": "North",
+  "topology_revision": "north-v1",
+  "assignments_revision": "winter-v1",
+  "power_unit": "kW",
+  "rule_set": "bk6-22-300/netzorientiert",
+  "grid": {
+    "v_nom_kv": 0.4,
+    "transformer": {
+      "id": "T1",
+      "node": "bus",
+      "rating": 10
+    },
+    "lines": []
+  },
+  "connections": [
+    {
+      "id": "H1",
+      "node": "bus",
+      "area": "North",
+      "postcode": "34117",
+      "fuse": 44,
+      "devices": [
+        {
+          "id": "EV1",
+          "kind": "charging-point",
+          "nominal": 11,
+          "commissioned": "2025-01-01",
+          "operator": "customer-01",
+          "participation": {
+            "basis": "standard"
+          }
+        }
+      ],
+      "targets": [
+        {
+          "id": "H1",
+          "mode": "ems",
+          "members": [
+            "EV1"
+          ]
+        }
+      ]
+    }
+  ],
+  "rows": [
+    {
+      "id": "m-001",
+      "feeder": "North",
+      "arrived_at": "2026-01-15T17:00:01Z",
+      "event": {
+        "kind": "measurement",
+        "source": "smgw-H1",
+        "at": "2026-01-15T17:00:00Z",
+        "reading": {
+          "kind": "connection",
+          "connection": "H1",
+          "total": 11,
+          "steuve": 11
+        }
+      }
+    },
+    {
+      "id": "m-001",
+      "feeder": "North",
+      "arrived_at": "2026-01-15T17:00:02Z",
+      "event": {
+        "kind": "measurement",
+        "source": "smgw-H1",
+        "at": "2026-01-15T17:00:00Z",
+        "reading": {
+          "kind": "connection",
+          "connection": "H1",
+          "total": 11,
+          "steuve": 11
+        }
+      }
+    },
+    {
+      "id": "cycle-1",
+      "feeder": "North",
+      "arrived_at": "2026-01-15T17:00:02Z",
+      "event": {
+        "kind": "tick"
+      }
+    },
+    {
+      "id": "cycle-2",
+      "feeder": "North",
+      "arrived_at": "2026-01-15T17:06:00Z",
+      "event": {
+        "kind": "tick"
+      }
+    }
+  ]
+}

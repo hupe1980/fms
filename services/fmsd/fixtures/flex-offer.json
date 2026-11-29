@@ -1,0 +1,65 @@
+{
+  "specversion": "1.0",
+  "id": "agr-offer-2026-12-01-elm",
+  "source": "https://agr.example/flexpool",
+  "type": "de.flexpool.flex-offer.made",
+  "dataschema": "urn:open-utility-stack:flex-offer:1",
+  "dataclassification": "confidential",
+  "time": "2026-11-30T10:00:00Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "profile": "flex-offer@1",
+    "market": {
+      "congestion_point": "ea1.2026-11.dso.example:cp-elm",
+      "period": {
+        "date": "2026-12-01",
+        "zone": "Europe/Berlin"
+      },
+      "isp_duration": "PT15M",
+      "sender": "agr.example",
+      "recipient": "dso.example",
+      "message_id": "5b1f0c2e-8a4d-4e6f-9b3a-1c2d3e4f5a6b",
+      "conversation_id": "c3de3c6e-66bd-5ff2-ae35-9232914f7f62"
+    },
+    "expiration": "2026-11-30T14:00:00Z",
+    "unsolicited": false,
+    "flex_request": "c3de3c6e-66bd-5ff2-ae35-9232914f7f62",
+    "baseline": {
+      "d_prognosis": "9e8d7c6b-5a49-4382-b1a0-f9e8d7c6b5a4"
+    },
+    "options": [
+      {
+        "option_reference": "heat-pumps",
+        "price": {
+          "currency": "EUR",
+          "value": "3.00",
+          "scale": 2
+        },
+        "min_activation_factor": "0.5",
+        "isps": [
+          {
+            "start": 69,
+            "duration": 8,
+            "power": -1000
+          }
+        ]
+      },
+      {
+        "option_reference": "wallboxes",
+        "price": {
+          "currency": "EUR",
+          "value": "10.00",
+          "scale": 2
+        },
+        "min_activation_factor": "0.1",
+        "isps": [
+          {
+            "start": 69,
+            "duration": 8,
+            "power": -2000
+          }
+        ]
+      }
+    ]
+  }
+}

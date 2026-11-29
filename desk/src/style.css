@@ -1,0 +1,95 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "./plant-check.css" layer(components);
+@import "./workspace.css" layer(components);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source "./*.tsx";
+
+@theme {
+  --font-sans: Geist, system-ui, sans-serif;
+  --color-ink: #123933;
+  --color-accent: #116754;
+  --color-muted: #455e56;
+  --color-line: #cddbd5;
+  --color-canvas: #f4f7f5;
+  --color-wash: #e4f2ea;
+  --color-mint: #9defc2;
+}
+
+@font-face {
+  font-family: Geist;
+  src: url("@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@utility desk-gutter {
+  padding-inline: max(1rem, calc((100% - 78rem) / 2));
+}
+
+@layer base {
+  :root {
+    @apply bg-canvas font-sans text-base leading-normal text-ink tabular-nums;
+  }
+  *,
+  ::before,
+  ::after {
+    box-sizing: border-box;
+  }
+  body,
+  h1,
+  h2,
+  h3,
+  p,
+  dl,
+  dd,
+  ul,
+  ol {
+    margin: 0;
+  }
+  main,
+  footer {
+    @apply desk-gutter;
+  }
+  main {
+    @apply pb-12;
+  }
+  h1 {
+    @apply mt-1 mb-2 text-3xl leading-tight font-semibold tracking-tight sm:text-4xl lg:text-5xl;
+  }
+  h2 {
+    @apply text-2xl leading-tight font-semibold tracking-tight;
+  }
+  h3 {
+    @apply text-lg leading-snug font-semibold;
+  }
+  button,
+  input,
+  select {
+    font: inherit;
+  }
+  a,
+  summary {
+    @apply text-accent underline-offset-4;
+  }
+  button,
+  summary {
+    @apply cursor-pointer;
+  }
+  button {
+    @apply rounded-lg border border-line bg-white px-3 py-2 text-sm font-semibold text-accent shadow-xs hover:bg-wash;
+  }
+  input:not([type="range"]):not([type="file"]),
+  select {
+    @apply min-w-0 rounded-lg border border-solid border-line bg-white px-3 py-2 text-ink;
+  }
+  :focus-visible {
+    outline: 3px solid #a95109;
+    outline-offset: 2px;
+  }
+  @media (forced-colors: active) {
+    :focus-visible {
+      outline-color: Highlight;
+    }
+  }
+}
