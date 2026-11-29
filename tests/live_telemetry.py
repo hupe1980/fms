@@ -52,7 +52,7 @@ def running(args, log):
 
 def address(proc, log, pattern):
     def scan():
-        text = log.read_text()
+        text = log.read_text(encoding="utf-8")
         assert proc.poll() is None, text
         return re.search(pattern, text)
     return wait_for(scan, f"listener in {log.name}").group(1)
@@ -91,7 +91,7 @@ def reject(args, env=ENV):
 
 def check_proposal_evidence(snapshot, report, evidence_file, capture, config):
     records = {record["seq"]: record["event"] for record in
-               (json.loads(line) for line in evidence_file.read_text().splitlines())}
+               (json.loads(line) for line in evidence_file.read_text(encoding="utf-8").splitlines())}
     limits = {limit["seq"]: limit for limit in report["proposed_limits"]}
     rows = {row["id"]: row for row in json.loads(capture.read_bytes())["rows"]}
     addresses = {(kind, target): (point["ca"], point["ioa"]) for point in config["points"]
@@ -159,7 +159,7 @@ def verify(folder):
         {**config, "points": config["points"] * 2},
         {**config, "points": [{**config["points"][0], "target": {"asset": "uncommissioned"}}]},
     ]:
-        bad.write_text(json.dumps(invalid))
+        bad.write_text(json.dumps(invalid), encoding="utf-8")
         reject(monitor("127.0.0.1:1", unused, bad))
         assert not unused.exists()
     reject(monitor("192.0.2.1:2404", unused))
@@ -186,7 +186,7 @@ def verify(folder):
             assert 0 < first["floor_kw"] <= first["limit_kw"]
             assert {point["target"] for point in first["inputs"]} == target_names
             assert {point["kw"] for point in first["inputs"]} == {25.0}
-            assert rtu.wait(timeout=6) == 0, rtu_log.read_text()
+            assert rtu.wait(timeout=6) == 0, rtu_log.read_text(encoding="utf-8")
             stale = until(base, "both samples stale after station loss", lambda s: s["connection"] == "disconnected"
                           and all(p["freshness"] == "stale" for p in s["points"]))
             after = until(base, "a further quiet decision tick", lambda s: s["last_tick_at"] > stale["last_tick_at"])
@@ -238,7 +238,7 @@ def verify(folder):
         base = address(edge, edge_log, r"FMS telemetry desk at (http://127\.0\.0\.1:\d+)/telemetry")
         until(base, "offline station detected on initial connection", lambda s: s["connection"] == "disconnected" and s["last_tick_at"] is not None)
         edge.send_signal(signal.SIGINT)
-        assert edge.wait(timeout=6) == 0, edge_log.read_text()
+        assert edge.wait(timeout=6) == 0, edge_log.read_text(encoding="utf-8")
     assert json.loads(output("replay-input", interrupted))["proposed_limits"] == []
 
 
@@ -252,7 +252,7 @@ def verify_voltage(folder):
     assert (expected["tick"], expected["voltage_node"], expected["input_rows"]) == (
         "decision", "west-end", ["load-rise"])
     del example["rows"]
-    model.write_text(json.dumps(example))
+    model.write_text(json.dumps(example), encoding="utf-8")
 
     station_log, monitor_log = folder / "west-rtu.log", folder / "west-monitor.log"
     with running([LAB, "iec104-station", "--port", "0"], station_log) as station:
@@ -282,7 +282,7 @@ def verify_tls(folder):
     output("example", "voltage-map", "--out", mapping)
     example = json.loads(export.read_bytes())
     del example["rows"]
-    model.write_text(json.dumps(example))
+    model.write_text(json.dumps(example), encoding="utf-8")
     ids, foreign = folder / "ids", folder / "foreign"
     subprocess.run([LAB, "iec104-identities", "--out", ids], check=True, capture_output=True)
     subprocess.run([LAB, "iec104-identities", "--out", foreign], check=True, capture_output=True)

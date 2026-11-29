@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use uftp::rust_decimal::{Decimal, RoundingStrategy};
-use uftp::{ActivationFactor, Currency, FlexHeader, FlexOffer, FlexOrder, FlexRequest, FlexRequestIsp, IspSpan, MessageUuid, Metadata, OfferOption};
+use uftp::{ActivationFactor, Currency, FlexHeader, FlexOffer, FlexOrder, FlexRequest, FlexRequestIsp, IspSpan, MessageUuid, OfferOption};
 
 use super::{Error, Result};
 
@@ -164,31 +164,15 @@ pub fn select(request: &FlexRequest, needs: &[Need], offers: &[FlexOffer], curre
                 *r = if left.is_sign_negative() == r.is_negative() { left.try_into().unwrap_or(0) } else { 0 };
             }
         }
-        orders.push(order(request, offer, option, factor, at));
+        // uftp copies the option as UFTP 3.1 § 4.2.24 requires and replies in the offer's
+        // conversation; the reference and message id are derived from what is ordered.
+        let offer_id = offer.header.meta.message_id.to_string();
+        let id = derived_id(&["flex-order", &offer_id, &option.option_reference, &factor.to_string()]);
+        match offer.order(Some(&option.option_reference), factor, id, at, format!("fms-{id}")) {
+            Ok(order) => orders.push(order),
+            Err(e) => skipped.push(skip(e.to_string())),
+        }
     }
     let shortfall = remaining.into_iter().filter(|(_, w)| *w != 0).map(|(isp, watts)| Need { isp, watts }).collect();
     Selection { orders, shortfall, skipped }
-}
-
-fn order(request: &FlexRequest, offer: &FlexOffer, option: &OfferOption, factor: ActivationFactor, at: Timestamp) -> FlexOrder {
-    let offer_id = offer.header.meta.message_id.to_string();
-    let id = derived_id(&["flex-order", &offer_id, &option.option_reference, &factor.to_string()]);
-    let rh = &request.header;
-    let meta = Metadata::new(rh.meta.sender_domain.clone(), offer.header.meta.sender_domain.clone(), at, id).in_conversation(offer.header.meta.conversation_id);
-    let header = FlexHeader::new(meta, rh.time_zone.clone(), rh.period, rh.congestion_point.clone()).with_isp_duration(rh.isp_duration);
-    FlexOrder {
-        header,
-        isps: option.isps.clone(),
-        unsolicited: Some(false),
-        flex_offer_message_id: Some(offer.header.meta.message_id),
-        service_type: None,
-        contract_id: offer.contract_id.clone(),
-        d_prognosis_message_id: offer.d_prognosis_message_id,
-        baseline_reference: offer.baseline_reference.clone(),
-        price: option.price,
-        currency: offer.currency,
-        order_reference: format!("fms-{id}"),
-        option_reference: Some(option.option_reference.clone()),
-        activation_factor: factor,
-    }
 }

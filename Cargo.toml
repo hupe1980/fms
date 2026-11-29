@@ -4,7 +4,7 @@ members = ["crates/fms", "crates/fms-adapters", "services/fmsd", "tools/fms-lab"
 default-members = ["crates/fms"]
 
 [workspace.package]
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
@@ -13,7 +13,7 @@ homepage = "https://hupe1980.github.io/fms/"
 
 [workspace.dependencies]
 iec60870 = { version = "0.2", default-features = false, features = ["cs104", "tokio"] }
-openadr = { version = "0.11", default-features = false, features = ["jiff"] }
+openadr = { version = "0.11.1", default-features = false, features = ["jiff"] }
 energy-api = { version = "0.48", default-features = false }
 form_urlencoded = "1"
 uuid = { version = "1", features = ["v4"] }

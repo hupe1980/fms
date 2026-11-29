@@ -85,19 +85,19 @@ def check_reads(base, source=None):
     path = "/incidents/" + item["id"]
     assert b"/assets/desk.js" in fetch(base + path)[1]
     if source:
-        records = [json.loads(line) for line in source.read_text().splitlines()]
+        records = [json.loads(line) for line in source.read_text(encoding="utf-8").splitlines()]
         assert page["source"]["head"] == records[-1]["hash"]
         original = records[item["opened"] - 1]
         assert original["hash"] == item["id"]
         assert original == get("/api/v1" + path)["records"][0]
-    assert get("/openapi.json") == json.loads((SERVICE / "openapi.json").read_text())
+    assert get("/openapi.json") == json.loads((SERVICE / "openapi.json").read_text(encoding="utf-8"))
     traced, _ = fetch(base + "/api/v1/feeder", {**AUTH, "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"})
     response = traced["traceresponse"].split("-")
     assert response[1] == "4bf92f3577b34da6a3ce929d0e0e4736" and response[2] != "00f067aa0ba902b7", traced["traceresponse"]
     assert "traceresponse" not in fetch(base + "/api/v1/feeder")[0], "no trace, none started"
     # AUT-1: every MCP tool has an operation that declares its autonomy level; D3 keeps fms below `act`.
     levels = {op["x-mcp"]["tool"]: op["x-mcp"]["level"] for ops in get("/openapi.json")["paths"].values() for op in ops.values() if "x-mcp" in op}
-    tools = json.loads((SERVICE / "contracts/mcp-tools.json").read_text())["tools"]
+    tools = json.loads((SERVICE / "contracts/mcp-tools.json").read_text(encoding="utf-8"))["tools"]
     assert sorted(levels) == sorted(t["name"] for t in tools) and set(levels.values()) <= {"read", "propose"}, levels
     assert all(t["annotations"]["readOnlyHint"] for t in tools if levels[t["name"]] == "read")
     for private in ["/", "/incidents", "/master-data", "/configuration", "/control-profile", "/api/v1/feeder", "/api/v1/premises", path, "/api/v1/incidents", "/mcp", "/api/v1/replay/coverage", "/api/v1/trends", "/api/v1/trends/series", "/openapi.json", "/assets/desk.js", "/assets/desk.css"]:
@@ -124,7 +124,7 @@ def check_reads(base, source=None):
     rpc = mcp_client(base)
     unavailable = rpc("tools/call", {"name": "list_stations", "arguments": {}}, expect_error=True)
     assert "not configured" in unavailable["message"]
-    assert rpc("tools/list", {}) == json.loads((SERVICE / "contracts/mcp-tools.json").read_text())
+    assert rpc("tools/list", {}) == json.loads((SERVICE / "contracts/mcp-tools.json").read_text(encoding="utf-8"))
     feeder = get("/api/v1/feeder")
     assert feeder["source"]["head"] == page["source"]["head"]
     assert sum(feeder["activity"].values()) == page["source"]["incident_count"]
@@ -157,7 +157,7 @@ def check_reads(base, source=None):
 
 def check_trend_replay(folder):
     """A bounded per-channel query keeps late, missing and invalid data distinct from measured kW."""
-    bundle = json.loads(MIXED_FEEDER.read_text())
+    bundle = json.loads(MIXED_FEEDER.read_text(encoding="utf-8"))
     bundle["grid"]["transformer"]["id"] = "H1"  # Same label in two electrical namespaces.
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -179,7 +179,7 @@ def check_trend_replay(folder):
              {"id": "tick", "feeder": bundle["feeder"], "arrived_at": stamp(126), "event": {"kind": "tick"}}]
     bundle["rows"] = rows
     export = folder / "trend.json"
-    export.write_text(json.dumps(bundle))
+    export.write_text(json.dumps(bundle), encoding="utf-8")
     with serving("--bundle", export) as base:
         directory = json.loads(fetch(base + "/api/v1/trends")[1])
         assert directory["input_sha256"] == hashlib.sha256(export.read_bytes()).hexdigest()
@@ -203,14 +203,14 @@ def check_trend_replay(folder):
                 raise AssertionError("invalid series selection yielded a result")
 
     bundle["rows"] = [rows[-1]]  # Model and tick without an observation source.
-    export.write_text(json.dumps(bundle))
+    export.write_text(json.dumps(bundle), encoding="utf-8")
     with serving("--bundle", export) as base:
         assert json.loads(fetch(base + "/api/v1/trends")[1])["channels"] == []
 
 
 def check_replay_coverage(folder):
     """FR-004 / SR-002. Compare estimators' tick classifications across the public read interfaces."""
-    bundle = json.loads(MIXED_FEEDER.read_text())
+    bundle = json.loads(MIXED_FEEDER.read_text(encoding="utf-8"))
     site = bundle["connections"][0]
     book_only = {**site["devices"][0], "id": "Store-old", "kind":"night-storage", "commissioned":"2001-01-01",
                  "participation":{"basis":"legacy", "reduced_charge":True, "evidence":"private-register-ref"}}
@@ -225,7 +225,7 @@ def check_replay_coverage(folder):
         return {"id": id_, "feeder": bundle["feeder"], "arrived_at": at, "event": event}
 
     def run():
-        export.write_text(json.dumps(bundle))
+        export.write_text(json.dumps(bundle), encoding="utf-8")
         return json.loads(subprocess.check_output([BIN, "replay-input", export], timeout=30))
 
     bundle["rows"] = [
@@ -286,10 +286,10 @@ def check_replay_coverage(folder):
         row("bad-again", "02:03", {"kind": "asset", "asset": "L2", "total": 100000}),
         row("bad-cycle-two", "02:04"),
     ]
-    export.write_text(json.dumps(bundle))
+    export.write_text(json.dumps(bundle), encoding="utf-8")
     evidence = folder / "coverage.jsonl"
     subprocess.check_output([BIN, "replay-input", export, "--evidence", evidence], timeout=30)
-    alarms = [record for record in map(json.loads, evidence.read_text().splitlines())
+    alarms = [record for record in map(json.loads, evidence.read_text(encoding="utf-8").splitlines())
               if record["event"].get("alarm") == "inconsistent"]
     assert len(alarms) == 1 and alarms[0]["at"] == bundle["rows"][-1]["arrived_at"]
 
@@ -303,7 +303,7 @@ def check_replay_coverage(folder):
 
 def check_simultaneous_channels(folder):
     """An identical time and identifier can name a premises and a transformer on one gateway."""
-    bundle = json.loads(MIXED_FEEDER.read_text())
+    bundle = json.loads(MIXED_FEEDER.read_text(encoding="utf-8"))
     bundle["rows"] = [row for row in bundle["rows"] if row["id"] != "t-spike"]
     bundle["grid"]["transformer"]["id"] = "H1"
     meter, station = bundle["rows"][:2]
@@ -312,7 +312,7 @@ def check_simultaneous_channels(folder):
     evidence = folder / "channels.jsonl"
 
     def replay(*args):
-        path.write_text(json.dumps(bundle))
+        path.write_text(json.dumps(bundle), encoding="utf-8")
         return subprocess.run([BIN, "replay-input", path, *args], capture_output=True, text=True, encoding="utf-8", timeout=30)
 
     result = replay("--evidence", evidence)
@@ -321,7 +321,7 @@ def check_simultaneous_channels(folder):
     proposals = report["proposed_limits"]
     assert {p["attempt"] for p in proposals} == {1, 2}
     assert report["duplicate_rows"] == 1 and all(p["input_rows"] == ["m-001", "t-001"] for p in proposals)
-    records = [json.loads(line) for line in evidence.read_text().splitlines()]
+    records = [json.loads(line) for line in evidence.read_text(encoding="utf-8").splitlines()]
     expected = [{"source": "smgw-H1", "at": "2026-01-15T17:00:00Z", "target": {kind: "H1"}}
                 for kind in ["connection", "asset"]]
     for proposal in proposals:
@@ -377,7 +377,7 @@ def check_simultaneous_channels(folder):
 
 def check_export_bounds(folder):
     """Admission limits apply to the raw export, before replay and deduplication."""
-    bundle = json.loads((SERVICE / "fixtures/feeder-export.json").read_text())
+    bundle = json.loads((SERVICE / "fixtures/feeder-export.json").read_text(encoding="utf-8"))
     path = folder / "bounded.json"
     out = folder / "out-of-bounds.jsonl"
 
@@ -393,17 +393,17 @@ def check_export_bounds(folder):
         ("connections", [bundle["connections"][0]] * 129),
         ("rows", [bundle["rows"][-1]] * 10001),
     ]:
-        path.write_text(json.dumps({**bundle, key: values}))
+        path.write_text(json.dumps({**bundle, key: values}), encoding="utf-8")
         rejected("one export supports")
     line = {"id": "L1", "from": "bus", "to": "far", "rating": 100, "r_ohm": 0.01}
-    path.write_text(json.dumps({**bundle, "grid": {**bundle["grid"], "lines": [line] * 257}}))
+    path.write_text(json.dumps({**bundle, "grid": {**bundle["grid"], "lines": [line] * 257}}), encoding="utf-8")
     rejected("one export supports")
 
 
 def check_shadow_intake(folder):
     """FR-001–003, SR-001: exact export identity, virtual-clock replay and source drill-down."""
     export = SERVICE / "fixtures/feeder-export.json"
-    fixture = json.loads(export.read_text())
+    fixture = json.loads(export.read_text(encoding="utf-8"))
 
     def replay(path, *args):
         return subprocess.run([BIN, "replay-input", path, *args], text=True, encoding="utf-8", capture_output=True, timeout=30)
@@ -446,7 +446,7 @@ def check_shadow_intake(folder):
     path = folder / "changed.json"
     out = folder / "invalid.jsonl"
     for key, value in [("power_unit", "W"), ("topology_revision", ""), ("rule_set", "unknown")]:
-        path.write_text(json.dumps({**fixture, key: value}))
+        path.write_text(json.dumps({**fixture, key: value}), encoding="utf-8")
         run = replay(path, "--evidence", out)
         assert run.returncode != 0 and key in run.stderr and not out.exists(), run.stderr
 
@@ -460,21 +460,21 @@ def check_shadow_intake(folder):
     ]:
         changed = copy.deepcopy(fixture)
         mutate(changed["rows"])
-        path.write_text(json.dumps(changed))
+        path.write_text(json.dumps(changed), encoding="utf-8")
         run = replay(path, "--evidence", out)
         assert run.returncode != 0 and message in run.stderr and not out.exists(), run.stderr
 
     multiple = copy.deepcopy(fixture)
     multiple["rows"][0]["event"]["reading"]["kind"] = "unknown"
     multiple["rows"][-1]["feeder"] = "another-feeder"
-    path.write_text(json.dumps(multiple))
+    path.write_text(json.dumps(multiple), encoding="utf-8")
     run = replay(path, "--evidence", out)
     assert run.returncode != 0 and "row 1" in run.stderr and "row 4" in run.stderr and not out.exists()
 
     late = copy.deepcopy(fixture)
     late["rows"] = [late["rows"][0], late["rows"][-1]]
     late["rows"][0]["arrived_at"] = late["rows"][1]["arrived_at"]
-    path.write_text(json.dumps(late))
+    path.write_text(json.dumps(late), encoding="utf-8")
     late_report = json.loads(replay(path).stdout)
     assert late_report["stale_on_arrival"] == ["m-001"] and late_report["proposed_limits"] == []
 
@@ -482,7 +482,7 @@ def check_shadow_intake(folder):
         if changed["assignments_revision"] == fixture["assignments_revision"]:
             for row in changed["rows"][:2]:
                 row["event"]["reading"]["total"] = 10.9
-        path.write_text(json.dumps(changed))
+        path.write_text(json.dumps(changed), encoding="utf-8")
         run = replay(path, "--expect-sha256", digest, "--evidence", out)
         assert run.returncode != 0 and "SHA-256" in run.stderr and not out.exists()
         result = json.loads(replay(path).stdout)
@@ -502,7 +502,7 @@ class Peer(http.server.BaseHTTPRequestHandler):
         else:
             raise AssertionError("wrong secret accepted")
         # CE-3, CE-5, CE-6: every event names its published closed schema and its classification.
-        schema = json.loads((Path(__file__).resolve().parent.parent / "site/static/schemas/events" / (event["type"] + ".json")).read_text())
+        schema = json.loads((Path(__file__).resolve().parent.parent / "site/static/schemas/events" / (event["type"] + ".json")).read_text(encoding="utf-8"))
         assert event["dataschema"] == schema["$id"] and event["dataclassification"] == "internal", event
         assert event["partitionkey"] == event["subject"] and set(event["data"]) == set(schema["required"]), event
         self.server.events.append(event["id"])
@@ -568,13 +568,13 @@ def check_station_directory(folder):
                 "https://desk.example?token=x", "https://desk.example/#a", "//desk.example", "ftp://desk.example"):
         cases.append((changed(feeder={"origin": bad}), "bare HTTPS"))
     for data, reason in cases:
-        manifest.write_text(json.dumps(data))
+        manifest.write_text(json.dumps(data), encoding="utf-8")
         rejected(reason)
     doc = changed(feeder={"origin": "https://south.example"})
-    manifest.write_text(json.dumps(doc))
+    manifest.write_text(json.dumps(doc), encoding="utf-8")
     rejected("use /", extra=("--public-origin", "https://south.example"))
     doc["stations"][0]["feeders"][0]["origin"] = "https://SOUTH.example:443/"
-    manifest.write_text(json.dumps(doc))
+    manifest.write_text(json.dumps(doc), encoding="utf-8")
     rejected("repeated desk origin")
     manifest.write_bytes(b" " * (512 * 1024 + 1))
     rejected("512 KiB")
@@ -584,14 +584,14 @@ def check_station_directory(folder):
         {"id": f"{i}-{j}", "name": "Outgoing 1", "origin": f"https://desk-{i}-{j}.example"}
         for j in range(4)]} for i in range(256)]
     large = {"version": 1, "stations": stations}
-    manifest.write_text(json.dumps(large))
+    manifest.write_text(json.dumps(large), encoding="utf-8")
     with serving("--demo", "--stations", manifest) as base:
         assert json.loads(fetch(base + "/api/v1/stations")[1]) == large
     stations[0]["feeders"].append({"id": "extra", "name": "Extra", "origin": "https://extra.example"})
-    manifest.write_text(json.dumps(large))
+    manifest.write_text(json.dumps(large), encoding="utf-8")
     rejected("1024 feeders")
     stations.append(stations[0])
-    manifest.write_text(json.dumps(large))
+    manifest.write_text(json.dumps(large), encoding="utf-8")
     rejected("1–256")
 
 
@@ -603,7 +603,7 @@ def main():
         check_reads(url)
         feeder = json.loads(fetch(url + "/api/v1/feeder")[1])
         assert feeder["source"]["integrity"] == "Bundled evidence head and feeder model verified"
-        recorded = (SERVICE / "fixtures/channel-outage.jsonl").read_text().splitlines()
+        recorded = (SERVICE / "fixtures/channel-outage.jsonl").read_text(encoding="utf-8").splitlines()
         assert feeder["source"]["head"] == json.loads(recorded[-1])["hash"]
         assert (feeder["model"]["premises_count"], feeder["model"]["device_count"]) == (96, 76)
         first = json.loads(fetch(url + "/api/v1/incidents")[1])
@@ -638,7 +638,7 @@ def main():
             with serving("--log", folder / "evidence.jsonl") as base:
                 check_reads(base, folder / "evidence.jsonl")
         fixture.write_bytes((SERVICE / "fixtures/partial-delivery.jsonl").read_bytes())
-        head = json.loads(fixture.read_text().splitlines()[-1])["hash"]
+        head = json.loads(fixture.read_text(encoding="utf-8").splitlines()[-1])["hash"]
         args = ["--log", fixture, "--expect-head", head]
         with http.server.HTTPServer(("127.0.0.1", 0), Peer) as peer:
             peer.events, peer.available = [], False
@@ -668,7 +668,7 @@ def main():
                 wait_until(lambda: cursor.exists())
             assert json.loads(peer.last_delivery[1])["source"] == "urn:fms:input:" + digest
             other = folder / "another-export.json"
-            other.write_text(json.dumps({**json.loads(bundle.read_text()), "topology_revision": "north-v2"}))
+            other.write_text(json.dumps({**json.loads(bundle.read_text(encoding="utf-8")), "topology_revision": "north-v2"}))
             res = subprocess.run([BIN, "serve", "--bundle", other, *webhook_args], env=ENV, capture_output=True, text=True, encoding="utf-8", timeout=8)
             assert res.returncode != 0 and "different receiver or source" in res.stderr
             peer.shutdown()
@@ -683,11 +683,11 @@ def main():
                 assert fetch(target + "/")[1].count(b"<li>") == 1
                 receiver.shutdown()
                 receiver.db.close()
-        original = fixture.read_text()
+        original = fixture.read_text(encoding="utf-8")
         for bad in ["".join(original.splitlines(True)[:-1]), original + "broken\n"]:
-            fixture.write_text(bad)
+            fixture.write_text(bad, encoding="utf-8")
             assert subprocess.run([BIN, "serve", *args], env=ENV, capture_output=True, timeout=8).returncode
-        fixture.write_text("")
+        fixture.write_text("", encoding="utf-8")
         with serving("--log", fixture) as base:
             assert json.loads(fetch(base + "/api/v1/incidents")[1])["items"] == []
     print("Operator UI, scoped reads, MCP contracts, signed retry, restart and integrity checks passed")

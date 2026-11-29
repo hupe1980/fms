@@ -99,12 +99,12 @@ def check_review(path, rows, receipts, outcome):
 
 def check_field_block(path, head):
     directory = path.parent
-    (directory / "register.json").write_text("[]")
+    (directory / "register.json").write_text("[]", encoding="utf-8")
     manifest = dict(schema_version=1, month="2026-04", area="F0000000000", dso="development",
                     origin="field", expected_head=head, register="register.json", evidence=path.name,
                     register_complete=True, coverage=[], count_policy="bdew-2025-05-registered-peak",
                     execution_profile="partner")
-    (directory / "manifest.json").write_text(json.dumps(manifest))
+    (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     result = subprocess.run([CLI, "publish", "review", "--manifest", "manifest.json", "--json"],
                             cwd=directory, capture_output=True, encoding="utf-8", check=True, timeout=10)
     assert "development MSB evidence cannot be published as field execution" in json.loads(result.stdout)["blockers"]
@@ -147,7 +147,7 @@ def check_ingress(log, transcript, other):
 
     variant = log.parent / "changed-transcript.jsonl"
     def write(rows):
-        variant.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        variant.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     first, *rest = captured
     issued = datetime.fromisoformat(matched[0]["expected"]["issue_checked_at"].replace("Z", "+00:00"))
     just_before_issue = (issued - timedelta(microseconds=1)).isoformat()
@@ -320,11 +320,11 @@ def independent_receiver(directory):
                 assert checked < parse(cmd["valid_until"])
                 assert (checked - decided).total_seconds() >= age
                 transcript = directory / f"independent-{age}.jsonl"
-                transcript.write_text("".join(json.dumps(row) + "\n" for row in admissions[before:]))
+                transcript.write_text("".join(json.dumps(row) + "\n" for row in admissions[before:]), encoding="utf-8")
                 comparison = reconcile(replay, transcript, 0)
                 if expected:
                     assert [r["status"] for r in comparison] == ["withheld"]
-                    transcript.write_text(json.dumps({**admissions[0], "order_reference": limit_receipts[-1]["order_reference"]}) + "\n")
+                    transcript.write_text(json.dumps({**admissions[0], "order_reference": limit_receipts[-1]["order_reference"]}) + "\n", encoding="utf-8")
                     assert reconcile(replay, transcript, 1)[0]["status"] == "withheld-observed"
                     assert len(captured) == before and "fresh determination" in proc.stderr
                     assert [r["stage"] for r in limit_receipts] == ["submission", "withheld"]
@@ -374,7 +374,7 @@ def tls_exchange(directory):
     if os.name == "posix":
         assert all((p.stat().st_mode & 0o077) == 0 for p in [pair, msb, controller, *originals])
     assert originals[controller / "key.pem"] != originals[msb / "key.pem"]
-    pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert((msb / "cert.pem").read_text())).hexdigest()
+    pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert((msb / "cert.pem").read_text(encoding="utf-8"))).hexdigest()
 
     def request(port, host, identity, operation="initialZustand", query=None):
         ctx = ssl.create_default_context(cafile=str(controller / "ca.pem"))

@@ -101,7 +101,7 @@ fn receipt<'a>(reports: &'a [Report], event: &ObjectId) -> Result<&'a Report> {
 }
 
 // Both HTTP roles are built with the exact registry release pinned in the workspace manifest.
-const OPENADR_RELEASE: &str = "openadr 0.11.0";
+const OPENADR_RELEASE: &str = "openadr 0.11.1";
 /// The independent library the receiving peer decodes the cap with.
 const PEER_DECODER: &str = "flexibility 0.2.0";
 

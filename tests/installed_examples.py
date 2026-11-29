@@ -256,7 +256,7 @@ def plant_check_demo(binary, directory):
     alternate["plant"]["id"] = alternate["instruction"]["plant_id"] = alt_id
     alternate["plant"]["name"] = "Linden solar park"
     extra = directory / "alternate.json"
-    extra.write_text(json.dumps(alternate))
+    extra.write_text(json.dumps(alternate), encoding="utf-8")
     with serving("--plant-check", str(solar), str(extra)) as local:
         summaries = json.loads(fetch(local + "/api/v1/plants")[1])["plants"]
         assert len(summaries) == 2 and {p["name"] for p in summaries} == {"Linden solar park"}
@@ -274,11 +274,11 @@ def plant_check_demo(binary, directory):
         region = "South" if n % 2 == 0 else "North"
         small["plant"].update(id=site_id, name=f"{region} asset {55 - n:04d}")
         small["instruction"]["plant_id"] = site_id
-        (fleet / f"{site_id}.json").write_text(json.dumps(small))
+        (fleet / f"{site_id}.json").write_text(json.dumps(small), encoding="utf-8")
     nested = fleet / "nested"
     nested.mkdir()
-    (nested / "ignored.json").write_text("outside scope")
-    (fleet / "ignored.txt").write_text("outside scope")
+    (nested / "ignored.json").write_text("outside scope", encoding="utf-8")
+    (fleet / "ignored.txt").write_text("outside scope", encoding="utf-8")
     (fleet / "unadmitted.json").symlink_to(battery)
     expected = (fleet / "REG-0055.json").read_bytes()
     with serving("--plant-check-dir", str(fleet)) as local:
@@ -307,7 +307,7 @@ def plant_check_demo(binary, directory):
         assert selected["evidence"]["plant"]["name"] == "North asset 0000"
     refuse(["--plant-check-dir", str(fleet)], "FMS_REVIEW_TOKEN", "")
     refuse(["--plant-check-dir", str(fleet), "--plant-check", str(battery)], "cannot be used with", "test")
-    (fleet / "invalid.json").write_text("incomplete input")
+    (fleet / "invalid.json").write_text("incomplete input", encoding="utf-8")
     refuse(["--plant-check-dir", str(fleet)], "invalid.json", "test")
     refuse(["--plant-check", str(solar)] * 129, "128", "test")
     refuse(["--plant-check", str(solar), "--plant-check", str(case)], "PV-17", "test")
