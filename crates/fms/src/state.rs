@@ -23,7 +23,7 @@ pub const BAD_DATA_SIGMA: f64 = 5.0;
 
 /// What a meter reported.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Reading {
     /// A connection's net consumption from its smart meter gateway.
     Connection {
@@ -112,6 +112,19 @@ pub enum Rejection {
     },
 }
 
+impl std::fmt::Display for Rejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownConnection => f.write_str("Unknown electrical connection."),
+            Self::UnknownAsset => f.write_str("Unknown grid asset."),
+            Self::Implausible => f.write_str("Power is outside the accepted range."),
+            Self::InconsistentShare => f.write_str("The controlled load is inconsistent with the total power."),
+            Self::FromTheFuture => f.write_str("Measurement time is after receipt."),
+            Self::BadData { sigma } => write!(f, "The asset reading differs from the grid estimate by {} standard deviations.", sigma.abs()),
+        }
+    }
+}
+
 /// One connection's load in the snapshot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Load {
@@ -181,28 +194,30 @@ impl Snapshot {
     #[must_use]
     pub fn flow(&self, topo: &Topology, conns: &BTreeMap<ConnectionId, Connection>, a: AssetRef) -> Estimate {
         let involved = |id: &ConnectionId| conns.get(id).is_some_and(|c| topo.downstream(a, &c.node));
-        let (mean, sd) = self.functional(|id| f64::from(u8::from(involved(id))));
+        let weights = self.weights(|id| f64::from(involved(id)));
+        let (mean, var) = self.mean_var(&weights);
         let losses = match a {
             AssetRef::Transformer => topo.transformer_losses(&self.losses_below),
             AssetRef::Line(i) => self.losses_below.get(i).copied().unwrap_or(0.0),
         };
-        Estimate { mean: mean + losses, sd, quality: self.quality_of(involved) }
+        Estimate { mean: mean + losses, sd: var.sqrt(), quality: self.quality_of(&weights) }
     }
 
     /// The voltage at a node.
     #[must_use]
     pub fn voltage(&self, topo: &Topology, conns: &BTreeMap<ConnectionId, Connection>, node: &crate::model::NodeId) -> Estimate {
         let s = |id: &ConnectionId| conns.get(id).map_or(0.0, |c| topo.voltage_sensitivity(node, &c.node));
-        let (dv, sd) = self.functional(s);
+        let weights = self.weights(s);
+        let (dv, var) = self.mean_var(&weights);
         // The loss flow along the path drops voltage too.
         let dv_loss = topo.loss_voltage_drop(node, &self.losses_below);
-        Estimate { mean: 1.0 + dv - dv_loss, sd, quality: self.quality_of(|id| s(id) != 0.0) }
+        Estimate { mean: 1.0 + dv - dv_loss, sd: var.sqrt(), quality: self.quality_of(&weights) }
     }
 
-    fn quality_of(&self, involved: impl Fn(&ConnectionId) -> bool) -> Quality {
+    fn quality_of(&self, weights: &[f64]) -> Quality {
         let mut q = Quality::Measured;
-        for (i, id) in self.ids.iter().enumerate() {
-            if !involved(id) || self.loads.get(id).is_some_and(|l| l.source.is_some()) {
+        for (i, (id, weight)) in self.ids.iter().zip(weights).enumerate() {
+            if *weight == 0.0 || self.loads.get(id).is_some_and(|l| l.source.is_some()) {
                 continue;
             }
             q = q.min(if self.covered.get(i).copied().unwrap_or(false) { Quality::Reconciled } else { Quality::Pseudo });
@@ -210,15 +225,15 @@ impl Snapshot {
         q
     }
 
-    /// Fold in one linear observation `y = w·P + ε`, `ε ~ N(0, r)`. With `test`, `Err` with the
+    /// Fold in one linear observation `y = w·P + ε`, `ε ~ N(0, r)`. Returns `Err` with the
     /// normalised innovation if it fails the bad-data test.
-    fn observe(&mut self, w: &[f64], y: f64, r: f64, test: bool) -> Result<(), f64> {
+    fn observe(&mut self, w: &[f64], y: f64, r: f64) -> Result<(), f64> {
         let n = self.ids.len();
         let (pred, var) = self.mean_var(w);
         let s = var + r;
         let innovation = y - pred;
         let z = innovation / s.sqrt();
-        if test && z.abs() > BAD_DATA_SIGMA {
+        if z.abs() > BAD_DATA_SIGMA {
             return Err(z);
         }
         // k = Σw / s;  μ += k·innovation;  Σ −= k (Σw)ᵀ
@@ -284,9 +299,22 @@ pub struct Inputs<'a> {
     pub rules: &'a RuleSet,
 }
 
-/// Estimate the state at `now`. Returns the snapshot and the measurements refused as bad data.
+/// An asset observation excluded from the posterior. One source can report several assets.
+#[derive(Debug)]
+pub struct RejectedAsset {
+    /// Grid asset whose retained sample was rejected.
+    pub asset: String,
+    /// Metering source for the evidence record.
+    pub source: String,
+    /// Measurement time of the rejected asset sample.
+    pub at: Timestamp,
+    /// Why the observation was excluded.
+    pub reason: Rejection,
+}
+
+/// Estimate the state at `now`. Returns the snapshot and the observations excluded from it.
 #[must_use]
-pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<(String, Rejection)>) {
+pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<RejectedAsset>) {
     let fresh = |m: &&Measurement| now.duration_since(m.at) <= i.rules.max_data_age;
     let on = crate::time::local_date(now);
     let ids: Vec<ConnectionId> = i.connections.keys().cloned().collect();
@@ -323,19 +351,13 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<(String, Rejec
     for (k, id) in ids.iter().enumerate() {
         let Some(m) = i.meters.get(id).filter(fresh) else { continue };
         let Reading::Connection { total, .. } = &m.reading else { continue };
-        let mut w = vec![0.0; n];
-        if let Some(x) = w.get_mut(k) {
-            *x = 1.0;
-        }
-        // A meter is the only direct observation of its connection: there is nothing redundant to
-        // test it against but a forecast, so only the plausibility checks apply to it.
-        match snap.observe(&w, total.0, meter_sigma(*total).powi(2), false) {
-            Ok(()) => {
-                if let Some(x) = metered.get_mut(k) {
-                    *x = Some(m);
-                }
-            }
-            Err(z) => rejected.push((m.source.clone(), Rejection::BadData { sigma: (z * 10.0).round() / 10.0 })),
+        // Before the first asset observation the covariance is diagonal. A direct meter
+        // conditions just its own connection, with exactly the same scalar Kalman update.
+        if let (Some(mean), Some(var), Some(source)) = (snap.mean.get_mut(k), snap.cov.get_mut(k * n + k), metered.get_mut(k)) {
+            let s = *var + meter_sigma(*total).powi(2);
+            *mean += *var / s * (total.0 - *mean);
+            *var -= *var * *var / s;
+            *source = Some(m);
         }
     }
     // A measurement at the sending end of an asset includes the losses beyond it; the loads are
@@ -344,7 +366,7 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<(String, Rejec
     for m in i.assets.values().filter(fresh) {
         let Reading::Asset { asset, total } = &m.reading else { continue };
         let Some(a) = i.topology.assets().find(|a| i.topology.asset_id(*a) == asset) else {
-            rejected.push((m.source.clone(), Rejection::UnknownAsset));
+            rejected.push(RejectedAsset { asset: asset.clone(), source: m.source.clone(), at: m.at, reason: Rejection::UnknownAsset });
             continue;
         };
         let w: Vec<f64> = ids.iter().map(|id| f64::from(u8::from(i.connections.get(id).is_some_and(|c| i.topology.downstream(a, &c.node))))).collect();
@@ -352,7 +374,7 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<(String, Rejec
             AssetRef::Transformer => i.topology.transformer_losses(&pre_losses),
             AssetRef::Line(k) => pre_losses.get(k).copied().unwrap_or(0.0),
         };
-        match snap.observe(&w, total.0 - loss, meter_sigma(*total).powi(2), true) {
+        match snap.observe(&w, total.0 - loss, meter_sigma(*total).powi(2)) {
             Ok(()) => {
                 for (k, wk) in w.iter().enumerate() {
                     if *wk > 0.0
@@ -363,7 +385,12 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<(String, Rejec
                 }
                 snap.assets.push((m.source.clone(), m.at, asset.clone()));
             }
-            Err(z) => rejected.push((m.source.clone(), Rejection::BadData { sigma: (z * 10.0).round() / 10.0 })),
+            Err(z) => rejected.push(RejectedAsset {
+                asset: asset.clone(),
+                source: m.source.clone(),
+                at: m.at,
+                reason: Rejection::BadData { sigma: (z * 10.0).round() / 10.0 },
+            }),
         }
     }
 
@@ -409,11 +436,9 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<(String, Rejec
 /// The second-order loss correction at the posterior mean flows.
 fn losses(topo: &Topology, conns: &BTreeMap<ConnectionId, Connection>, snap: &Snapshot) -> Vec<f64> {
     let spec = topo.spec();
-    let loads: Vec<f64> = (0..spec.lines.len())
-        .map(|i| snap.functional(|id| f64::from(u8::from(conns.get(id).is_some_and(|c| topo.downstream(AssetRef::Line(i), &c.node))))).0)
-        .collect();
-    let vm: Vec<f64> =
-        spec.lines.iter().map(|l| 1.0 + snap.functional(|id| conns.get(id).map_or(0.0, |c| topo.voltage_sensitivity(&l.to, &c.node))).0).collect();
+    let mean = |weight: &dyn Fn(&Connection) -> f64| -> f64 { conns.values().zip(&snap.mean).map(|(c, value)| weight(c) * value).sum() };
+    let loads: Vec<f64> = (0..spec.lines.len()).map(|i| mean(&|c| f64::from(topo.downstream(AssetRef::Line(i), &c.node)))).collect();
+    let vm: Vec<f64> = spec.lines.iter().map(|l| 1.0 + mean(&|c| topo.voltage_sensitivity(&l.to, &c.node))).collect();
     topo.losses_below(&loads, &vm)
 }
 
@@ -424,6 +449,9 @@ pub struct Congestion {
     pub asset: String,
     /// Thermal or voltage.
     pub kind: CongestionKind,
+    /// Topology node selected by the voltage controller, when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voltage_node: Option<crate::model::NodeId>,
     /// The limit (kW, or p.u. for voltage).
     pub limit: f64,
     /// The estimate that violates it.

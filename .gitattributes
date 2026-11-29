@@ -1,0 +1,2 @@
+# Embed identical example bytes in native binaries on every release platform.
+crates/fms-adapters/fixtures/mixed-feeder*.json text eol=lf

@@ -4,7 +4,7 @@
 //! subset with noise, an RTU at the Ortsnetzstation where there is one — and profiles for the
 //! rest. Simulated Steuerboxen apply the FMS's commands, acknowledge them, lose some, and fall
 //! back to their failsafe on a lost channel. Behind each one a household guard applies the limit
-//! the way an EMS such as hems does, and counts every limit below its own computed floor. Each
+//! in the simulated household, and counts every limit below its own computed floor. Each
 //! day runs twice — with the FMS and without — on the same seed.
 
 // The simulator walks parallel vectors built together from one feeder (households, boxes,
@@ -311,9 +311,35 @@ pub struct TruthRow {
     pub intensity_percent: f64,
 }
 
+/// Feeder-wide physical truth for a five-minute simulation step.
+#[derive(Debug, Clone)]
+pub struct FeederSample {
+    /// Signed transformer power as a percentage of its rating.
+    pub loading_percent: f64,
+    /// Lowest node voltage in per unit.
+    pub min_voltage_pu: f64,
+    /// Any asset over its import limit or node below the voltage floor.
+    pub congested: bool,
+    /// Command outputs issued during this step, including retries.
+    pub commands: usize,
+}
+
+/// One paired observation on the simulator's virtual clock.
+#[derive(Debug, Clone)]
+pub struct ReplayPoint {
+    /// Start of the five-minute interval.
+    pub at: Timestamp,
+    /// Uncontrolled baseline.
+    pub baseline: FeederSample,
+    /// Controlled physical trajectory.
+    pub controlled: FeederSample,
+}
+
 /// A finished run: the report, the evidence log and the master data it refers to.
 #[derive(Debug, Clone)]
 pub struct Run {
+    /// Five-minute aggregate telemetry for replay.
+    pub replay: Vec<ReplayPoint>,
     /// The report.
     pub report: Report,
     /// The evidence log.
@@ -389,10 +415,12 @@ pub fn run_with(day: &Day, seed: u64, selection: Selection) -> Result<Run, Setup
     let mut report = with.report.take().unwrap_or_default();
     report.without = base.outcome;
     report.series = with.series.iter().zip(base.series.iter()).map(|(w, b)| Point { without: b.without, ..w.clone() }).collect();
-    Ok(Run { report, log: with.log, connections: feeder.connections })
+    let replay = with.samples.into_iter().zip(base.samples).map(|((at, controlled), (_, baseline))| ReplayPoint { at, controlled, baseline }).collect();
+    Ok(Run { replay, report, log: with.log, connections: feeder.connections })
 }
 
 struct Sim {
+    samples: Vec<(Timestamp, FeederSample)>,
     outcome: Outcome,
     series: Vec<Point>,
     log: Log,
@@ -407,7 +435,7 @@ fn simulate(day: &Day, feeder: &Feeder, seed: u64, fms: bool, selection: Selecti
     let mut engine = Engine::new(topo.clone(), feeder.connections.clone(), rules.clone())?;
     let conns: BTreeMap<ConnectionId, Connection> = feeder.connections.iter().map(|c| (c.id.clone(), c.clone())).collect();
     let n = feeder.households.len();
-    let start = day.date.to_zoned(berlin()).map(|z| z.timestamp()).unwrap_or(Timestamp::UNIX_EPOCH);
+    let start = day.date.to_zoned_datetime(berlin()).map(|z| z.timestamp()).unwrap_or(Timestamp::UNIX_EPOCH);
     let step = SignedDuration::from_mins(STEP_MIN);
     let dt_h = STEP_MIN as f64 / 60.0;
 
@@ -437,6 +465,7 @@ fn simulate(day: &Day, feeder: &Feeder, seed: u64, fms: bool, selection: Selecti
     let mut last_lines: Vec<f64> = warm.line;
     let mut outcome = Outcome { min_voltage: 1.0, ..Outcome::default() };
     let mut series = Vec::new();
+    let mut samples = Vec::with_capacity(STEPS);
     let mut curtailed = vec![0.0; n];
     let mut below_minimum = 0;
     let mut est_err = (0.0, 0usize);
@@ -534,6 +563,7 @@ fn simulate(day: &Day, feeder: &Feeder, seed: u64, fms: bool, selection: Selecti
         inputs.push(Input::Profiles(profiles));
         inputs.push(Input::Tick);
 
+        let mut commands = 0;
         // 4. The FMS decides; the Steuerboxen receive.
         if fms {
             for input in inputs {
@@ -541,6 +571,7 @@ fn simulate(day: &Day, feeder: &Feeder, seed: u64, fms: bool, selection: Selecti
                 for o in &outs {
                     match o {
                         Output::Command(c) => {
+                            commands += 1;
                             let Some(&i) = idx.get(&c.connection) else { continue };
                             if boxes[i].channel_up && rng.uniform() >= day.loss {
                                 boxes[i].limit = Some((c.limit, c.valid_until, c.msg));
@@ -604,10 +635,18 @@ fn simulate(day: &Day, feeder: &Feeder, seed: u64, fms: bool, selection: Selecti
             }
             over |= flow > topo.rating(a).0;
         }
-        for v in truth.voltage.values() {
-            outcome.min_voltage = outcome.min_voltage.min(*v);
-            over |= *v < rules.v_min.0;
-        }
+        let min_voltage = truth.voltage.values().copied().fold(1.0, f64::min);
+        outcome.min_voltage = outcome.min_voltage.min(min_voltage);
+        over |= min_voltage < rules.v_min.0;
+        samples.push((
+            now,
+            FeederSample {
+                loading_percent: truth.transformer / topo.rating(AssetRef::Transformer).0 * 100.0,
+                min_voltage_pu: min_voltage,
+                congested: over,
+                commands,
+            },
+        ));
         if over {
             outcome.congested_minutes += STEP_MIN as f64;
         }
@@ -724,7 +763,7 @@ fn simulate(day: &Day, feeder: &Feeder, seed: u64, fms: bool, selection: Selecti
             series: Vec::new(),
         }
     });
-    Ok(Sim { outcome, series, log, report })
+    Ok(Sim { samples, outcome, series, log, report })
 }
 
 fn round1(x: f64) -> f64 {
@@ -735,6 +774,8 @@ fn alarm_name(a: &Alarm) -> &'static str {
     match a {
         Alarm::Shortfall { .. } => "shortfall",
         Alarm::ShortfallCleared { .. } => "shortfall-cleared",
+        Alarm::VoltageShortfall { .. } => "voltage-shortfall",
+        Alarm::VoltageShortfallCleared { .. } => "voltage-shortfall-cleared",
         Alarm::StaleData => "stale-data",
         Alarm::DataRestored => "data-restored",
         Alarm::Deferred { .. } => "deferred",

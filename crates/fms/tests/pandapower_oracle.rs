@@ -22,7 +22,7 @@ use std::process::{Command, Stdio};
 
 fn python() -> Option<PathBuf> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let candidates = [std::env::var_os("FMS_PYTHON").map(PathBuf::from), Some(root.join(".venv/bin/python")), Some(PathBuf::from("python3"))];
+    let candidates = [std::env::var_os("FMS_PYTHON").map(PathBuf::from), Some(root.join("../../.venv/bin/python")), Some(PathBuf::from("python3"))];
     candidates
         .into_iter()
         .flatten()

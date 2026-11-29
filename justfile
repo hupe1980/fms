@@ -5,7 +5,7 @@
 set shell := ["bash", "-uc"]
 
 # Keep in sync with `rust-version` in Cargo.toml and the msrv job in .github/workflows/ci.yml.
-msrv := "1.88"
+msrv := "1.96"
 
 version := `sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1`
 
@@ -14,7 +14,7 @@ default:
     @just --list
 
 # ✅ Everything CI runs, in CI order (the oracle needs `just venv` once)
-ci: fmt-check lint purity test oracle msrv deny doc site-check
+ci: fmt-check lint purity desk-check test oracle msrv deny doc site-check
     @echo "✅ all checks passed"
 
 # 🎨 Format
@@ -27,23 +27,19 @@ fmt-check:
 
 # 🔍 Clippy, warnings as errors
 lint:
-    cargo clippy --all-targets --all-features -- -D warnings
+    cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-# The engine takes time as an input and owns no socket, file or clock — that is what makes a
-# reduction replayable from its inputs and the simulator the same program as production. Only
-# the simulator and the CLI may touch the outside world.
-#
 # 🧊 Enforce "no I/O, no clock, no unsafe" in the core
 purity:
     #!/usr/bin/env bash
     set -uo pipefail
-    core="units time model rules grid state command engine dispatch evidence"
+    core="units time model commission rules grid state command engine dispatch evidence congestion"
     fail=0
     for m in $core; do
-        hits="$(grep -n -E 'SystemTime::now|Instant::now|Timestamp::now|Zoned::now|std::(fs|env|net|process|thread)|\bunsafe\b' "src/$m.rs" \
+        hits="$(grep -n -E 'SystemTime::now|Instant::now|Timestamp::now|Zoned::now|std::(fs|env|net|process|thread)|\bunsafe\b' "crates/fms/src/$m.rs" \
             | grep -vE ':[[:space:]]*(///|//!|//)' || true)"
         if [ -n "$hits" ]; then
-            echo "❌ src/$m.rs reached for ambient state:" >&2
+            echo "❌ crates/fms/src/$m.rs reached for ambient state:" >&2
             echo "$hits" >&2
             fail=1
         fi
@@ -53,7 +49,14 @@ purity:
 
 # 🧪 Every test, release mode (the reference days run several seeds), never stopping at the first failure
 test:
-    cargo test --release --all-features --no-fail-fast
+    cargo test --workspace --release --all-features --no-fail-fast
+    cargo test --release --locked -p fmsd --test replay_numbers
+    python3 tests/edge_build.py
+    cargo build --release --locked -p fms-lab
+    python3 tests/review_service.py target/release/fmsd
+    python3 tests/installed_examples.py target/release/fmsd
+    python3 tests/msb_exchange.py target/release/fmsd target/release/fms-lab target/release/fms
+    python3 tests/live_telemetry.py target/release/fmsd target/release/fms-lab
 
 # 🐍 A local Python with pandapower for the oracle (gitignored .venv)
 venv:
@@ -67,7 +70,7 @@ oracle:
 # 🦀 Build on the minimum supported Rust version
 msrv:
     rustup toolchain install {{msrv}} --profile minimal --no-self-update >/dev/null
-    cargo +{{msrv}} check --all-features
+    cargo +{{msrv}} check --workspace --all-features
 
 # 📜 Licences, advisories, sources
 deny:
@@ -75,7 +78,7 @@ deny:
 
 # 📚 API docs, warnings as errors
 doc:
-    RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 
 # 🌐 Regenerate the site's data from the library (chart, reference days, floor vectors)
 site-data:
@@ -92,8 +95,8 @@ site:
 
 # 📦 The crate as crates.io would get it: its file list, then a build from only those files
 publishable:
-    cargo package --list --allow-dirty
-    cargo publish --dry-run --allow-dirty
+    cargo package -p fms --list --allow-dirty
+    cargo publish -p fms --dry-run --allow-dirty
 
 # 🍺 Render the Homebrew formula from fake checksums and syntax-check it — the tap job's rehearsal
 formula:
@@ -114,12 +117,14 @@ sim day="all" seed="1":
 threatspec:
     #!/usr/bin/env bash
     set -uo pipefail
+    status=0
     for m in specs/*/threat-model.yaml; do
         [ -e "$m" ] || continue
         d="$(dirname "$m")"
         echo "== $d"
-        .specify/extensions/threatspec/scripts/bash/threatspec.sh --feature-dir "$d" check | tail -12
+        .specify/extensions/threatspec/scripts/bash/threatspec.sh --feature-dir "$d" check | tail -12 || status=1
     done
+    exit "$status"
 
 # 🏷  Check that a release of the current version can be cut, then print the tag command
 release-check: ci publishable formula
@@ -128,3 +133,30 @@ release-check: ci publishable formula
     grep -q "^## \[{{version}}\]" CHANGELOG.md || { echo "❌ CHANGELOG.md has no entry for {{version}}" >&2; exit 1; }
     if git rev-parse "v{{version}}" >/dev/null 2>&1; then echo "❌ tag v{{version}} exists" >&2; exit 1; fi
     echo "✅ ready: git tag -a v{{version}} -m 'v{{version}}' && git push origin v{{version}}"
+
+# Start the operator desk with hot reload for a bundled demo.
+desk $demo="feeder-trends":
+    cd desk && npm ci && node scripts/dev.mjs "$demo"
+
+# Measure authenticated plant search and evidence reads with a synthetic fleet.
+fleet-check $plants="10000":
+    cargo build --release --locked -p fmsd
+    python3 tests/plant_fleet.py target/release/fmsd --plants "$plants"
+
+# Reopen original annual checks by ticket after their retests, at the full file limit.
+fleet-retest-check $plants="5000":
+    cargo build --release --locked -p fmsd
+    python3 tests/plant_fleet.py target/release/fmsd --retests --plants "$plants"
+
+# Verify the API types, production bundle and keyboard investigation.
+desk-check:
+    cd desk && npm ci && npm run generate && npm run check && npm run build
+    cd desk && npx playwright install chromium && npm test
+
+# Trace an FMS order through the released CLS.EEDI peer.
+cls-eedi-check:
+    cargo test --locked --release -p fms-lab --test cls_eedi --test openadr -- --nocapture
+
+# Write the SimBench urban LV network as a topology-only desk example (requires just venv).
+simbench-example out:
+    .venv/bin/python scripts/simbench-feeder.py {{quote(out)}}

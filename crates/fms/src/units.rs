@@ -31,6 +31,13 @@ impl Kw {
         Kw(self.0.abs())
     }
 
+    /// Smallest whole-watt allowance covering a protected floor. One ULP at an integer
+    /// boundary accommodates binary representations of decimal inputs such as 7.56.
+    #[must_use]
+    pub fn ceil_w(self) -> Kw {
+        Kw((self.0 * 1000.0).next_down().ceil() / 1000.0)
+    }
+
     /// Rounded to watts, which is the resolution every record is written in.
     #[must_use]
     pub fn round_w(self) -> Kw {

@@ -13,6 +13,7 @@ use std::fmt;
 
 /// The transformer of the Ortsnetzstation, the root of the feeder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Transformer {
     /// Asset identifier.
     pub id: String,
@@ -24,6 +25,7 @@ pub struct Transformer {
 
 /// A line section between two nodes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Line {
     /// Asset identifier.
     pub id: String,
@@ -39,6 +41,7 @@ pub struct Line {
 
 /// A topology as imported (for example from CIM), before it is checked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GridSpec {
     /// Nominal line-to-line voltage in kV (0.4 in German LV).
     pub v_nom_kv: f64,
@@ -86,6 +89,8 @@ pub struct Topology {
     spec: GridSpec,
     /// For each node, the indices of the lines from the transformer to it, root first.
     paths: BTreeMap<NodeId, Vec<usize>>,
+    /// Descendant line indices in specification order, including the line itself.
+    below: Vec<Vec<usize>>,
 }
 
 impl Topology {
@@ -124,7 +129,15 @@ impl Topology {
         if let Some(l) = spec.lines.iter().find(|l| !paths.contains_key(&l.to)) {
             return Err(TopologyError::Unreachable(l.id.clone()));
         }
-        Ok(Topology { spec, paths })
+        let mut below = vec![Vec::new(); spec.lines.len()];
+        for (child, line) in spec.lines.iter().enumerate() {
+            for ancestor in paths.get(&line.to).into_iter().flatten() {
+                if let Some(descendants) = below.get_mut(*ancestor) {
+                    descendants.push(child);
+                }
+            }
+        }
+        Ok(Topology { spec, paths, below })
     }
 
     /// The specification it was built from.
@@ -198,8 +211,6 @@ impl Topology {
     pub fn losses_below(&self, line_loads: &[f64], vm: &[f64]) -> Vec<f64> {
         let lines = &self.spec.lines;
         let v2 = self.spec.v_nom_kv.powi(2) * 1000.0;
-        let below: Vec<Vec<usize>> =
-            (0..lines.len()).map(|i| lines.iter().enumerate().filter(|(_, l)| self.downstream(AssetRef::Line(i), &l.to)).map(|(k, _)| k).collect()).collect();
         let mut own = vec![0.0; lines.len()];
         let mut acc = vec![0.0; lines.len()];
         for _ in 0..4 {
@@ -213,7 +224,7 @@ impl Topology {
                     l.r_ohm * f * f / (v2 * v * v)
                 })
                 .collect();
-            acc = below.iter().map(|b| b.iter().map(|k| own.get(*k).copied().unwrap_or(0.0)).sum()).collect();
+            acc = self.below.iter().map(|b| b.iter().map(|k| own.get(*k).copied().unwrap_or(0.0)).sum()).collect();
         }
         acc
     }

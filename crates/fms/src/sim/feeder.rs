@@ -103,6 +103,8 @@ impl Feeder {
                         // Compressor plus Heizstab, as the Netzanschlussleistung the DSO registers.
                         let nominal = 5.0 + (rng.uniform() * 4.0).round();
                         devices.push(Device {
+                            participates_from: None,
+                            operator: String::new(),
                             id: "hp".into(),
                             kind: DeviceKind::HeatPump,
                             nominal: Kw(nominal),
@@ -115,6 +117,8 @@ impl Feeder {
                     let has_ev = rng.uniform() < ev_share;
                     if has_ev {
                         devices.push(Device {
+                            participates_from: None,
+                            operator: String::new(),
                             id: "wb".into(),
                             kind: DeviceKind::ChargingPoint,
                             nominal: Kw(11.0),
@@ -125,7 +129,16 @@ impl Feeder {
                     }
                     let pv = rng.uniform() < shape.pv;
                     if pv && rng.uniform() < 0.5 {
-                        devices.push(Device { id: "bat".into(), kind: DeviceKind::Storage, nominal: Kw(5.0), commissioned, opted_in: false, exempt: false });
+                        devices.push(Device {
+                            participates_from: None,
+                            operator: String::new(),
+                            id: "bat".into(),
+                            kind: DeviceKind::Storage,
+                            nominal: Kw(5.0),
+                            commissioned,
+                            opted_in: false,
+                            exempt: false,
+                        });
                     }
                     let roll = rng.uniform();
                     let mode = if roll < 0.7 { ControlMode::Ems } else { ControlMode::Direct };

@@ -109,6 +109,33 @@ fn a_shortfall_month_proposes_netzausbau() {
 }
 
 #[test]
+fn another_areas_shortfall_does_not_select_its_simulated_measure() {
+    let mut run = sim::run(&sim::day("beyond-14a").unwrap(), 1).unwrap();
+    let selected = run
+        .log
+        .records()
+        .iter()
+        .find_map(|r| match &r.event {
+            fms::engine::Output::Command(c) => Some(c.connection.clone()),
+            _ => None,
+        })
+        .unwrap();
+    run.connections.iter_mut().find(|c| c.id == selected).unwrap().area = "other-area".into();
+    let mut log = Log::new();
+    for record in run.log.records() {
+        let mut event = record.event.clone();
+        if let fms::engine::Output::Command(c) = &mut event
+            && c.connection == selected
+        {
+            c.reason.asset = "independent feeder asset".into();
+        }
+        log.append(record.at, event);
+    }
+    let p = publication(&log, &run.connections, date(2026, 1, 1), &BTreeMap::new());
+    assert_ne!(p.rows.iter().find(|r| r.area == "other-area").unwrap().measure, Measure::Netzausbau);
+}
+
+#[test]
 fn a_customer_sees_only_their_own_reductions() {
     let run = cold_snap();
     let end = run.log.records().last().unwrap().at;

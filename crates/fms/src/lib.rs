@@ -1,11 +1,7 @@
 //! # fms — a Flexibilitätsmanagementsystem
 //!
-//! The distribution system operator's side of grid-oriented control under § 14a EnWG and
-//! BNetzA BK6-22-300: determine the state of a low-voltage feeder, reduce steuerbare
-//! Verbrauchseinrichtungen (SteuVE) when — and only as far and as long as — the grid needs it,
-//! never below the Mindestleistung, track what is actually in effect at each Steuerbox, and keep
-//! a tamper-evident log from which the documentation and the monthly VNBdigital publication are
-//! computed.
+//! Estimates low-voltage feeder state, calculates § 14a limits at or above the protected
+//! minimum and records decisions and acknowledgements in a verifiable log.
 //!
 //! ```
 //! use fms::prelude::*;
@@ -17,8 +13,8 @@
 //!     area: "NB-1".into(), postcode: "34117".into(), relay_only: false, failsafe: None,
 //!     failsafe_for: jiff::SignedDuration::from_hours(2), fuse: Kw(44.0),
 //!     devices: vec![
-//!         Device { id: "hp".into(), kind: DeviceKind::HeatPump, nominal: Kw(9.0), commissioned: date(2025, 3, 1), opted_in: false, exempt: false },
-//!         Device { id: "wb".into(), kind: DeviceKind::ChargingPoint, nominal: Kw(11.0), commissioned: date(2025, 3, 1), opted_in: false, exempt: false },
+//!         Device { participates_from:None, operator: String::new(), id: "hp".into(), kind: DeviceKind::HeatPump, nominal: Kw(9.0), commissioned: date(2025, 3, 1), opted_in: false, exempt: false },
+//!         Device { participates_from:None, operator: String::new(), id: "wb".into(), kind: DeviceKind::ChargingPoint, nominal: Kw(11.0), commissioned: date(2025, 3, 1), opted_in: false, exempt: false },
 //!     ],
 //! };
 //! let floor = RuleSet::bk6_22_300().floor(&c, date(2026, 1, 15)).unwrap();
@@ -31,11 +27,14 @@
 #![forbid(unsafe_code)]
 
 pub mod command;
+pub mod commission;
+pub mod congestion;
 pub mod dispatch;
 pub mod engine;
 pub mod evidence;
 pub mod grid;
 pub mod model;
+pub mod replay_json;
 pub mod rules;
 #[cfg(feature = "sim")]
 pub mod sim;

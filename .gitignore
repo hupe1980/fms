@@ -25,7 +25,7 @@ rustc-ice-*.txt
 
 # Internal architecture notes (see concepts/README.md), anchored to the repository root.
 # ROADMAP.md is the spec of specs: every open item names its feature specification.
-# `tests/concepts.rs` guards them and skips when the directory is absent, which is what CI sees.
+# `crates/fms/tests/concepts.rs` guards them and skips when the directory is absent, which is what CI sees.
 #
 # The third-party corpus — BNetzA Festlegungen, statutes, BSI technical guidelines, VDE FNN
 # documents, BDEW formats, open-source reference implementations — lives at
@@ -41,8 +41,22 @@ rustc-ice-*.txt
 /specs/
 /.specify/
 /.claude/
+/.agents/skills/speckit-*/
 .DS_Store
 
-# The local Python environment with pandapower for the oracle test (tests/pandapower_oracle.rs).
+# The local Python environment with pandapower for the oracle test (crates/fms/tests/pandapower_oracle.rs).
 /.venv/
 /site/public/
+# Local reports for upstream maintainers.
+/FEEDBACK_*.md
+
+# Python bytecode from development tools.
+__pycache__/
+/leitstelle.sqlite
+/review.cursor*
+/desk/node_modules/
+/desk/test-results/
+/desk/playwright-report/
+
+# Private certificates for the documented local Control Measures rehearsal.
+/.fms-msb-lab/

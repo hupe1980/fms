@@ -1,13 +1,15 @@
 //! `fms` — run the reference days, compute floors, verify evidence, produce the publication.
 
+#[path = "fms/publication.rs"]
+mod publication;
+
 use clap::{Parser, Subcommand, ValueEnum};
-use fms::evidence::{AreaPlan, Log, documentation, publication, publication_csv};
+use fms::evidence::{Log, documentation};
 use fms::model::{Connection, ConnectionId, ControlMode, Device, DeviceKind, SrId};
 use fms::rules::RuleSet;
 use fms::sim::{self, Report};
 use fms::units::Kw;
-use jiff::civil::{Date, date};
-use std::collections::BTreeMap;
+use jiff::civil::date;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -34,7 +36,7 @@ enum Cmd {
         /// Print the report as JSON.
         #[arg(long)]
         json: bool,
-        /// Write `evidence.jsonl`, `connections.json` and `report.json` into this directory.
+        /// Write evidence, connections, report, telemetry, dated register and monthly review manifest here.
         #[arg(long)]
         out: Option<PathBuf>,
         /// Who is drawn on: every SteuVE of the Netzbereich (Ziff. 4.3) or only those behind the asset.
@@ -58,24 +60,10 @@ enum Cmd {
         #[arg(long)]
         expect_head: Option<String>,
     },
-    /// The month's VNBdigital publication from an evidence log (BDEW format v1.0).
-    Publish {
-        /// The `evidence.jsonl` file.
-        log: PathBuf,
-        /// The master data (`connections.json`).
-        #[arg(long)]
-        connections: PathBuf,
-        /// The month, `YYYY-MM`.
-        #[arg(long)]
-        month: String,
-        /// Per-area measures as JSON: `{"NB-1": {"measure": "netzausbau", "completion": "H2 2027"}}`.
-        #[arg(long)]
-        plans: Option<PathBuf>,
-        /// JSON instead of CSV.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Every reduction of one connection, with its reason — what its customer may see.
+    /// Review a single reporting month or export an approved field aggregate.
+    #[command(subcommand)]
+    Publish(publication::Command),
+    /// Explain a connection’s recorded limits and the intervals supported by the evidence.
     Explain {
         /// The `evidence.jsonl` file.
         log: PathBuf,
@@ -84,7 +72,7 @@ enum Cmd {
     },
     /// Check an SR-ID (steuerbare Ressource) and its check digit.
     SrId {
-        /// The ID, e.g. `C1137355925`, or ten characters to compute the check digit for.
+        /// The ID, e.g. `C1137355923`, or ten characters to compute the check digit for.
         id: String,
     },
 }
@@ -161,6 +149,9 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
         }
         Cmd::Sim { day, seed, json, out, selection } => {
             if day == "all" {
+                if out.is_some() {
+                    return Err("--out requires a single reference day".into());
+                }
                 let mut rows = Vec::new();
                 for d in sim::days() {
                     rows.push(sim::run_with(&d, seed, selection.into()).map_err(|e| e.to_string())?.report);
@@ -181,7 +172,25 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
                 std::fs::write(dir.join("connections.json"), serde_json::to_string_pretty(&run.connections).map_err(|e| e.to_string())?)
                     .map_err(|e| e.to_string())?;
                 std::fs::write(dir.join("report.json"), serde_json::to_string_pretty(&run.report).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-                eprintln!("{} wrote evidence.jsonl, connections.json and report.json to {}", st.good("✓"), dir.display());
+                publication::write_simulation_inputs(&dir, &run).map_err(|e| e.to_string())?;
+                let mut points = String::new();
+                let scope = match selection {
+                    Scope::Netzbereich => "netzbereich",
+                    Scope::Downstream => "downstream",
+                };
+                for point in &run.replay {
+                    use std::fmt::Write;
+                    let b = &point.baseline;
+                    let c = &point.controlled;
+                    writeln!(points, "fms_reference,day={},seed={},selection={} baseline_loading_pct={},controlled_loading_pct={},baseline_min_pu={},controlled_min_pu={},baseline_congested={}i,controlled_congested={}i,commands={}i {}",
+                        d.name, seed, scope, b.loading_percent, c.loading_percent, b.min_voltage_pu, c.min_voltage_pu, u8::from(b.congested), u8::from(c.congested), c.commands, point.at.as_nanosecond()).map_err(|e| e.to_string())?;
+                }
+                std::fs::write(dir.join("telemetry.lp"), points).map_err(|e| e.to_string())?;
+                eprintln!(
+                    "{} wrote evidence.jsonl, connections.json, report.json, telemetry.lp, register.json and reporting-month.json to {}",
+                    st.good("✓"),
+                    dir.display()
+                );
             }
             if json {
                 println!("{}", serde_json::to_string_pretty(&run.report).map_err(|e| e.to_string())?);
@@ -204,6 +213,8 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
                 };
                 let kw: f64 = kw.replace(',', ".").parse().map_err(|_| format!("{spec:?}: {kw:?} is not a number of kW"))?;
                 devs.push(Device {
+                    participates_from: None,
+                    operator: String::new(),
                     id: format!("{}{}", kind.label().replace(' ', "-"), i + 1),
                     kind,
                     nominal: Kw(kw),
@@ -274,49 +285,53 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
                 }
             }
         }
-        Cmd::Publish { log, connections, month, plans, json } => {
-            let l = Log::from_jsonl(&read(&log)?).map_err(|b| format!("evidence log broken at {b}"))?;
-            let cs: Vec<Connection> = serde_json::from_str(&read(&connections)?).map_err(|e| format!("{}: {e}", connections.display()))?;
-            let m: Date = format!("{month}-01").parse().map_err(|_| format!("{month:?}: expected YYYY-MM"))?;
-            let plans: BTreeMap<String, AreaPlan> = match plans {
-                Some(p) => serde_json::from_str(&read(&p)?).map_err(|e| format!("{}: {e}", p.display()))?,
-                None => BTreeMap::new(),
-            };
-            let p = publication(&l, &cs, m, &plans);
-            if json {
-                println!("{}", serde_json::to_string_pretty(&p).map_err(|e| e.to_string())?);
-            } else {
-                print!("{}", publication_csv(&p));
-            }
-            for w in &p.warnings {
-                eprintln!("{} {w}", st.paint("33", "warning:"));
-            }
-            Ok(ExitCode::SUCCESS)
-        }
+        Cmd::Publish(action) => publication::run(action).map_err(|e| e.to_string()),
         Cmd::Explain { log, connection } => {
             let l = Log::from_jsonl(&read(&log)?).map_err(|b| format!("evidence log broken at {b}"))?;
             let until = l.records().last().map_or(jiff::Timestamp::UNIX_EPOCH, |r| r.at);
             let ivs = documentation(&l, &ConnectionId(connection.clone()), until);
             if ivs.is_empty() {
-                println!("{} was never reduced.", st.bold(&connection));
+                let mut orders = l
+                    .records()
+                    .iter()
+                    .filter_map(|r| match &r.event {
+                        fms::engine::Output::Command(c) if c.connection.0 == connection && c.attempt == 1 => Some((r.seq, c)),
+                        _ => None,
+                    })
+                    .peekable();
+                if orders.peek().is_none() {
+                    println!("No original limit is recorded for {}.", st.bold(&connection));
+                } else {
+                    println!("Recorded limits for {}. The log establishes no positive-duration interval.", st.bold(&connection));
+                    for (seq, command) in orders {
+                        println!(
+                            "  Record #{seq} · {} · ceiling {:.3} kW · floor {:.3} kW · {}",
+                            command.decided_at,
+                            command.limit.0,
+                            command.floor.0,
+                            constraint_location(&command.reason)
+                        );
+                    }
+                }
                 return Ok(ExitCode::SUCCESS);
             }
             println!("{} — {} reductions\n", st.bold(&connection), ivs.len());
             let tz = fms::time::berlin();
             for iv in &ivs {
-                let (s, e) = (iv.start.to_zoned(tz.clone()), iv.end.to_zoned(tz.clone()));
-                let proof = iv
-                    .confirmed
-                    .map_or_else(|| st.paint("33", "not acknowledged"), |c| st.good(&format!("acknowledged {}", c.to_zoned(tz.clone()).strftime("%H:%M:%S"))));
+                let (s, e) = (iv.start.to_zoned_datetime(tz.clone()), iv.end.to_zoned_datetime(tz.clone()));
+                let proof = iv.confirmed.map_or_else(
+                    || st.paint("33", "not acknowledged"),
+                    |c| st.good(&format!("acknowledged {}", c.to_zoned_datetime(tz.clone()).strftime("%H:%M:%S"))),
+                );
                 println!(
-                    "  {} {}–{}  {}  floor {:.2} kW  {}  {}  {}",
+                    "  {} {}–{}  {}  floor {:.3} kW  {}  {}  {}",
                     s.strftime("%d.%m."),
                     s.strftime("%H:%M"),
                     e.strftime("%H:%M"),
-                    st.bold(&format!("≤ {:.2} kW", iv.limit.0)),
+                    st.bold(&format!("≤ {:.3} kW", iv.limit.0)),
                     iv.floor.0,
                     st.dim(&format!("{:?} · {}", iv.cause, iv.regime.label()).to_lowercase()),
-                    st.dim(&format!("on {} · {} measurements", iv.asset, iv.inputs)),
+                    st.dim(&format!("{} · {} measurements", constraint_location(&iv.reason), iv.inputs)),
                     proof,
                 );
             }
@@ -338,6 +353,15 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
                     Ok(ExitCode::FAILURE)
                 }
             }
+        }
+    }
+}
+
+fn constraint_location(reason: &fms::command::Reason) -> String {
+    match reason.kind {
+        fms::state::CongestionKind::Thermal => format!("on {}", reason.asset),
+        fms::state::CongestionKind::Voltage => {
+            reason.voltage_node.as_ref().map_or_else(|| "voltage at unrecorded node".to_owned(), |node| format!("voltage at node {node}"))
         }
     }
 }

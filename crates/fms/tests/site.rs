@@ -30,6 +30,8 @@ fn vectors() -> Value {
                 k += 1;
                 let devices: Vec<Device> = (0..n)
                     .map(|i| Device {
+                        participates_from: None,
+                        operator: String::new(),
                         id: format!("d{i}"),
                         kind: kinds[(k + i * 3) % 4],
                         nominal: Kw(powers[(start + i * 4 + k) % powers.len()]),
@@ -82,7 +84,7 @@ fn reports() -> (Value, Value) {
 
 #[test]
 fn the_site_data_is_what_the_library_says() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("site/static/data");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../site/static/data");
     let (cold, days) = reports();
     let files = [("cold-snap.json", cold), ("days.json", days), ("floor-vectors.json", vectors())];
     let update = std::env::var_os("FMS_UPDATE_SITE").is_some();

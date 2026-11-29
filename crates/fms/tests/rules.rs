@@ -11,7 +11,16 @@ use jiff::civil::{Date, date};
 const ON: Date = date(2026, 1, 15);
 
 fn dev(id: &str, kind: DeviceKind, kw: f64) -> Device {
-    Device { id: id.into(), kind, nominal: Kw(kw), commissioned: date(2025, 1, 1), opted_in: false, exempt: false }
+    Device {
+        participates_from: None,
+        operator: String::new(),
+        id: id.into(),
+        kind,
+        nominal: Kw(kw),
+        commissioned: date(2025, 1, 1),
+        opted_in: false,
+        exempt: false,
+    }
 }
 
 fn conn(mode: ControlMode, devices: Vec<Device>) -> Connection {

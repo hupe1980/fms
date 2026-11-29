@@ -80,7 +80,7 @@ pub struct RuleSet {
     pub accuracy_voltage: f64,
     /// Netzorientiert demands a determined state; präventiv rests on planning data.
     pub require_determined: bool,
-    /// Measurements older than this are not used (a result is valid for at most 5 minutes).
+    /// Maximum measurement age accepted by the estimator. The field adapter separately tracks result-to-issue delay.
     pub max_data_age: SignedDuration,
 
     /// Ziff. 4.3: return is stepwise — each cycle restores this share of the remaining reduction.
@@ -195,7 +195,7 @@ impl RuleSet {
             e.push("netzorientierte Steuerung requires a determined grid state (Ziff. 4.1, 2.6)".into());
         }
         if self.max_data_age > SignedDuration::from_mins(5) && self.regime == Regime::Netzorientiert {
-            e.push("a Netzzustandsermittlung is valid for at most 5 minutes (Ziff. 4.2, FNN 2g)".into());
+            e.push("netzorientiert measurement freshness must be at most 5 minutes under the FMS rule set".into());
         }
         if self.command_duration <= SignedDuration::ZERO {
             e.push("every command needs an end time (FNN Hinweis 2c)".into());
@@ -229,7 +229,7 @@ impl RuleSet {
     /// What one SteuVE is owed in Direktansteuerung (Ziff. 4.5.1).
     #[must_use]
     pub fn device_floor(&self, d: &SteuVe) -> Kw {
-        if d.kind.is_thermal() && d.nominal > self.large_thermal { d.nominal * self.large_thermal_share } else { self.min_per_device.min(d.nominal) }
+        (if d.kind.is_thermal() && d.nominal > self.large_thermal { d.nominal * self.large_thermal_share } else { self.min_per_device.min(d.nominal) }).ceil_w()
     }
 
     /// The Mindestleistung of a connection on `on`, with the explanation of how it was computed.
@@ -246,11 +246,12 @@ impl RuleSet {
             ControlMode::Direct => {
                 let per: Vec<(String, Kw)> = steuve.iter().map(|d| (d.id.clone(), self.device_floor(d))).collect();
                 let total = per.iter().map(|(_, k)| *k).sum();
-                let parts: Vec<String> = per.iter().map(|(id, k)| format!("{id} {:.2}", k.0)).collect();
+                let parts: Vec<String> = per.iter().map(|(id, k)| format!("{id} {}", k.0)).collect();
                 Some(Floor {
                     total,
+                    ems: None,
                     per_device: per,
-                    explanation: format!("Direktansteuerung: {} = {:.2} kW [Ziff. 4.5.1]", parts.join(" + "), Kw::round_w(total).0),
+                    explanation: format!("Direktansteuerung: {} = {} kW [Ziff. 4.5.1]", parts.join(" + "), Kw::round_w(total).0),
                 })
             }
             ControlMode::Ems => {
@@ -259,12 +260,17 @@ impl RuleSet {
                 let large = hp > self.large_thermal || cool > self.large_thermal;
                 let base = if large { (hp * self.large_thermal_share).max(cool * self.large_thermal_share) } else { self.min_per_device };
                 let g = self.gzf(n);
-                let total = base + self.min_per_device * (f64::from(n - 1) * g);
-                let base_txt = if large { format!("max(0,4 · {:.1}; 0,4 · {:.1})", hp.0, cool.0) } else { format!("{:.1}", base.0) };
+                let total = (base + self.min_per_device * (f64::from(n - 1) * g)).ceil_w();
+                let base_txt = if large {
+                    format!("max({} · {}, {} · {})", self.large_thermal_share, hp.0, self.large_thermal_share, cool.0)
+                } else {
+                    format!("{:.1}", base.0)
+                };
                 Some(Floor {
                     total,
+                    ems: Some(EmsFloor { base, units: n, simultaneity: g, additional_per_unit: self.min_per_device }),
                     per_device: Vec::new(),
-                    explanation: format!("EMS: {base_txt} + ({n} − 1) · {g} · {:.1} = {:.2} kW [Ziff. 4.5.2]", self.min_per_device.0, total.round_w().0),
+                    explanation: format!("EMS: {base_txt} + ({n} − 1) · {g} · {:.1} = {} kW [Ziff. 4.5.2]", self.min_per_device.0, total.round_w().0),
                 })
             }
         }
@@ -283,9 +289,25 @@ impl RuleSet {
     }
 }
 
+/// Numeric terms in the Annex 1 §4.5.2 EMS floor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EmsFloor {
+    /// Protected base allowance.
+    pub base: Kw,
+    /// Number of eligible legal units.
+    pub units: u32,
+    /// Simultaneity factor at this unit count.
+    pub simultaneity: f64,
+    /// Allowance for each additional unit before applying simultaneity.
+    pub additional_per_unit: Kw,
+}
+
 /// A connection's Mindestleistung and how it came about.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Floor {
+    /// EMS formula terms, when the target is an EMS group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ems: Option<EmsFloor>,
     /// The guaranteed minimum of the SteuVE consumption.
     pub total: Kw,
     /// In Direktansteuerung, each SteuVE's own minimum.

@@ -33,6 +33,8 @@ fn setup(n: usize, rules: RuleSet) -> (Engine, Vec<Connection>) {
             area: "NB-1".into(),
             postcode: "34117".into(),
             devices: vec![Device {
+                participates_from: None,
+                operator: String::new(),
                 id: "wb".into(),
                 kind: DeviceKind::ChargingPoint,
                 nominal: Kw(11.0),
@@ -163,7 +165,7 @@ fn an_implausible_transformer_reading_is_refused_and_does_nothing() {
     e.step(Input::Measurements(ms), at);
     e.step(Input::Profiles(conns.iter().map(|c| Profile { connection: c.id.clone(), total: Kw(3.0), sigma: Kw(0.5), steuve: Kw(3.0) }).collect()), at);
     let out = e.step(Input::Tick, at);
-    assert!(out.iter().any(|o| matches!(o, Output::Rejected { source, .. } if source == "rtu:T1")));
+    assert!(out.iter().any(|o| matches!(o, Output::Rejected { input, .. } if input.source == "rtu:T1")));
     assert!(commands(&out).is_empty());
     // The same contradiction next cycle is no longer a glitch: someone should look.
     let at = t(5);
@@ -204,7 +206,11 @@ fn acknowledgements_retries_and_unknown() {
     let mut retries = 0;
     for k in 1..=12 {
         let out = e.step(Input::Tick, t(k));
-        retries += commands(&out).iter().filter(|c| c.connection == b.connection && c.attempt > 1).count();
+        for retry in commands(&out).into_iter().filter(|c| c.connection == b.connection && c.attempt > 1) {
+            assert_eq!(retry.decided_at, b.decided_at);
+            assert_eq!(retry.valid_until, b.valid_until);
+            retries += 1;
+        }
     }
     assert_eq!(retries, 2);
     assert_eq!(e.state_of(&b.connection), State::Unknown);
@@ -403,4 +409,183 @@ fn the_same_inputs_give_the_same_outputs() {
             assert_eq!(a.step(input.clone(), now), b.step(input, now), "seed {seed}");
         }
     }
+}
+
+/// Both the left line and its end node have the legal identifier "voltage".
+fn voltage_feeder(left_rating: f64) -> Engine {
+    let rules = RuleSet { max_switch_share: 1.0, selection: fms::rules::Selection::Downstream, ..RuleSet::bk6_22_300() };
+    let (_, mut connections) = setup(2, rules.clone());
+    connections[0].node = "voltage".into();
+    connections[1].node = "west".into();
+    let grid = GridSpec {
+        v_nom_kv: 0.4,
+        transformer: Transformer { id: "T1".into(), node: "root".into(), rating: Kw(1000.0) },
+        lines: vec![
+            Line { id: "voltage".into(), from: "root".into(), to: "voltage".into(), rating: Kw(left_rating), r_ohm: 1.0 },
+            Line { id: "L-West".into(), from: "root".into(), to: "west".into(), rating: Kw(1000.0), r_ohm: 1.0 },
+        ],
+    };
+    Engine::new(Topology::new(grid).unwrap(), connections, rules).unwrap()
+}
+
+fn branch_tick(engine: &mut Engine, minute: i64, left_kw: f64, west_kw: f64) -> Vec<Output> {
+    let at = t(minute);
+    let meters = [("H00", left_kw), ("H01", west_kw)]
+        .into_iter()
+        .map(|(id, load)| Measurement {
+            source: id.into(),
+            at,
+            reading: Reading::Connection { connection: id.into(), total: Kw(load), steuve: Some(Kw(load.min(11.0))) },
+        })
+        .collect();
+    engine.step(Input::Measurements(meters), at);
+    engine.step(Input::Tick, at)
+}
+
+#[test]
+fn voltage_evidence_follows_the_selected_node_on_a_branched_feeder() {
+    use fms::evidence::Log;
+    use fms::state::CongestionKind;
+
+    let mut engine = voltage_feeder(1000.0);
+    // The branches are electrically identical: the stable node order breaks the initial tie.
+    let first = branch_tick(&mut engine, 0, 18.0, 18.0);
+    let command = commands(&first)[0];
+    assert_eq!(command.reason.kind, CongestionKind::Voltage);
+    // At first issue there is no load to restore. The voltage controller aims 0.005 p.u. above the trigger.
+    assert!((command.reason.needed - (command.reason.limit + 0.005 - command.reason.estimate.mean)).abs() < 1e-12);
+    assert_eq!(command.reason.asset, "voltage");
+    assert_eq!(command.reason.voltage_node, Some("voltage".into()));
+    assert_eq!(command.reason.inputs.len(), 1);
+    assert_eq!(command.reason.inputs[0].source, "H00");
+    let mut log = Log::new();
+    for event in first {
+        log.append(t(0), event);
+    }
+
+    let second = branch_tick(&mut engine, 1, 3.0, 20.0);
+    let west = commands(&second).into_iter().find(|c| c.attempt == 1 && c.connection.0 == "H01").unwrap();
+    assert_eq!(west.reason.voltage_node, Some("west".into()));
+    assert_eq!(west.reason.inputs.len(), 1);
+    assert_eq!(west.reason.inputs[0].source, "H01");
+    let congestion = engine.view().congestions.iter().find(|c| c.kind == CongestionKind::Voltage).unwrap();
+    assert_eq!(congestion.voltage_node, west.reason.voltage_node);
+    assert_eq!(congestion.estimate, west.reason.estimate);
+    let released = second
+        .iter()
+        .find_map(|o| match o {
+            Output::Release(r) if r.connection.0 == "H00" => Some(r),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(released.voltage_node, Some("voltage".into()), "release retains the location of the original order");
+    for event in second {
+        log.append(t(1), event);
+    }
+
+    // A later tie retains the active node, even though it sorts after the other branch.
+    for event in branch_tick(&mut engine, 2, 18.0, 18.0) {
+        log.append(t(2), event);
+    }
+    assert_eq!(engine.view().congestions.iter().find(|c| c.kind == CongestionKind::Voltage).unwrap().voltage_node, Some("west".into()));
+
+    let bytes = log.to_jsonl();
+    assert_eq!(Log::from_jsonl(&bytes).unwrap().head(), log.head());
+    assert!(Log::from_jsonl(&bytes.replacen(r#""voltage_node":"voltage""#, r#""voltage_node":"west""#, 1)).is_err());
+}
+
+#[test]
+fn a_thermal_asset_named_voltage_has_independent_controller_depth_and_shortfall() {
+    use fms::state::CongestionKind;
+
+    let mut engine = voltage_feeder(10.0);
+    // Only the western node is constrained. Its controller must not activate the left line next tick.
+    branch_tick(&mut engine, 0, 3.0, 20.0);
+    let repeat = branch_tick(&mut engine, 1, 3.0, 20.0);
+    assert!(commands(&repeat).iter().all(|c| c.connection.0 != "H00"));
+    assert!(engine.view().congestions.iter().all(|c| c.kind == CongestionKind::Voltage));
+
+    // New worst node on the left. Its line AND its end node now need more relief than is available.
+    let out = branch_tick(&mut engine, 2, 22.0, 3.0);
+    assert!(out.iter().any(|o| matches!(o, Output::Alarm(Alarm::Shortfall { asset, .. }) if asset == "voltage")));
+    assert!(out.iter().any(|o| matches!(o, Output::Alarm(Alarm::VoltageShortfall { node, .. }) if node.0 == "voltage")));
+    assert!(out.iter().any(|o| matches!(o, Output::Alarm(Alarm::VoltageShortfallCleared { node }) if node.0 == "west")));
+    let thermal = engine.view().congestions.iter().find(|c| c.kind == CongestionKind::Thermal).unwrap();
+    assert_eq!(thermal.asset, "voltage");
+    assert_eq!(thermal.voltage_node, None);
+
+    let recovered = branch_tick(&mut engine, 3, 3.0, 3.0);
+    assert!(recovered.iter().any(|o| matches!(o, Output::Alarm(Alarm::ShortfallCleared { asset }) if asset == "voltage")));
+    assert!(recovered.iter().any(|o| matches!(o, Output::Alarm(Alarm::VoltageShortfallCleared { node }) if node.0 == "voltage")));
+}
+
+#[test]
+fn a_voltage_shortfall_without_controllable_load_records_the_remaining_voltage_deficit() {
+    let feeder = voltage_feeder(1000.0);
+    let mut connections: Vec<_> = feeder.connections().values().cloned().collect();
+    for connection in &mut connections {
+        connection.devices.clear();
+    }
+    let rules = RuleSet::bk6_22_300();
+    let min_pu = rules.v_min.0;
+    let mut engine = Engine::new(feeder.topology().clone(), connections, rules).unwrap();
+    let out = branch_tick(&mut engine, 0, 4.0, 20.0);
+    assert!(commands(&out).is_empty());
+    let estimate = &engine.view().congestions[0].estimate;
+    let missing = out
+        .iter()
+        .find_map(|o| match o {
+            Output::Alarm(Alarm::VoltageShortfall { node, missing_pu }) if node.0 == "west" => Some(*missing_pu),
+            _ => None,
+        })
+        .unwrap();
+    assert!((missing.0 - (min_pu - estimate.mean)).abs() < 1e-12);
+}
+
+#[test]
+fn a_voltage_shortfall_is_only_reported_for_the_area_with_the_matching_voltage_decision() {
+    use fms::evidence::{Log, Measure, publication};
+    use fms::state::CongestionKind;
+    use fms::units::PerUnit;
+
+    let mut engine = voltage_feeder(1000.0);
+    let events = branch_tick(&mut engine, 0, 18.0, 18.0);
+    let voltage = commands(&events)[0].clone();
+    let mut thermal = voltage.clone();
+    thermal.connection = "H01".into();
+    thermal.reason.kind = CongestionKind::Thermal;
+    thermal.reason.voltage_node = None;
+    let mut log = Log::new();
+    log.append(t(0), Output::Command(voltage));
+    log.append(t(0), Output::Command(thermal));
+    log.append(t(0), Output::Alarm(Alarm::VoltageShortfall { node: "voltage".into(), missing_pu: PerUnit(0.012) }));
+    log.append(t(0), Output::Alarm(Alarm::Shortfall { asset: "voltage".into(), missing: Kw(5.0) }));
+    log.append(t(1), Output::Alarm(Alarm::ShortfallCleared { asset: "voltage".into() }));
+    log.append(t(70), Output::Alarm(Alarm::VoltageShortfallCleared { node: "voltage".into() }));
+    let mut connections: Vec<_> = engine.connections().values().cloned().collect();
+    connections[1].area = "thermal-area".into();
+    let p = publication(&log, &connections, date(2026, 1, 1), &Default::default());
+    assert_eq!(p.rows.len(), 2);
+    assert_eq!(p.rows.iter().find(|r| r.area == "NB-1").unwrap().measure, Measure::Netzausbau);
+    assert_eq!(p.rows.iter().find(|r| r.area == "thermal-area").unwrap().measure, Measure::KeineMassnahme);
+}
+
+#[test]
+fn a_historical_voltage_order_keeps_its_original_hash_and_has_no_recorded_node() {
+    use fms::evidence::Log;
+    // Canonical pre-node event and SHA-256 of its unsigned first record.
+    let original = concat!(
+        r#"{"type":"command","msg":1,"connection":"H00","limit":4.2,"floor":4.2,"at_floor":true,"#,
+        r#""decided_at":"2026-01-15T17:00:00Z","valid_until":"2026-01-15T18:00:00Z","regime":"netzorientiert","attempt":1,"#,
+        r#""reason":{"cause":"relieve","asset":"voltage","kind":"voltage","limit":0.928,"#,
+        r#""estimate":{"mean":0.91,"sd":0.001,"quality":"measured"},"needed":0.023,"#,
+        r#""inputs":[{"source":"H00","at":"2026-01-15T17:00:00Z","target":{"connection":"H00"}}],"rule_set":"historical"}}"#,
+    );
+    let event = Output::from_json(original).unwrap();
+    assert!(Output::from_json(&format!("{original} []")).is_err());
+    assert!(matches!(&event, Output::Command(c) if c.reason.voltage_node.is_none()));
+    let mut log = Log::new();
+    log.append(t(0), event);
+    assert_eq!(log.head(), "8060cd1b80b0337283154ff19c9e32f15a1291a0253579e225d7f39bb9458bc9");
+    assert_eq!(Log::from_jsonl(&log.to_jsonl()).unwrap().head(), log.head());
 }

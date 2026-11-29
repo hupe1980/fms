@@ -20,7 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn concepts() -> Option<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("concepts");
+    let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join("concepts");
     dir.is_dir().then_some(dir)
 }
 
@@ -187,7 +187,7 @@ fn stated_counts_match() {
 #[test]
 fn every_roadmap_item_names_its_specification() {
     let Some(dir) = concepts() else { return };
-    let specs = Path::new(env!("CARGO_MANIFEST_DIR")).join("specs");
+    let specs = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join("specs");
     if !specs.is_dir() {
         return;
     }
@@ -229,9 +229,9 @@ fn nothing_published_cites_the_internal_tree() {
         }
     }
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     let mut files = Vec::new();
-    for published in ["src", "examples", "tests", "fuzz/fuzz_targets", "site/content", "README.md", "CHANGELOG.md", "Cargo.toml"] {
+    for published in ["crates", "services", "examples", "tests", "fuzz/fuzz_targets", "site/content", "README.md", "CHANGELOG.md", "Cargo.toml"] {
         walk(&root.join(published), &mut files);
     }
     // This file is the guard, and has to name what it guards.

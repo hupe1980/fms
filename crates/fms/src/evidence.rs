@@ -2,11 +2,11 @@
 //!
 //! Each record carries the SHA-256 of its predecessor, so a changed, removed, inserted or
 //! reordered line is detected by anyone holding the log — the BNetzA, an auditor, a customer.
-//! The documentation of a connection and the monthly VNBdigital publication are computed from
-//! the log and the master data alone; no counter exists that could disagree with it.
+//! The connection history comes from this log. The reporting CLI reconciles issued intervals
+//! with a dated register, execution evidence and an area plan before owner review.
 
 use crate::command::Cause;
-use crate::engine::Output;
+use crate::engine::{Alarm, Output, ShortfallSite};
 use crate::model::{Connection, ConnectionId};
 use crate::rules::Regime;
 use crate::time::{berlin, local_date};
@@ -21,6 +21,118 @@ use std::fmt;
 /// The `prev` of the first record.
 pub const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
+/// One decision tick in the synthetic, single-transformer protocol rehearsal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DevelopmentFeederTick {
+    /// Time the engine evaluated the simulated meters.
+    pub tick_at: Timestamp,
+    /// Transformer meter and electrical asset.
+    pub source: String,
+    /// Transformer identifier.
+    pub asset: String,
+    /// Transformer nameplate rating.
+    pub rating_kw: Kw,
+    /// Fresh synthetic reading supplied at this tick, absent on a missed sample.
+    pub total_kw: Option<Kw>,
+    /// Per-target decisions for this shared transformer observation.
+    pub targets: Vec<FeederTarget>,
+}
+
+/// One commissioned target's contribution to a development feeder tick.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FeederTarget {
+    /// Commissioned engine target.
+    pub connection: ConnectionId,
+    /// Opening engine command for this target in the rehearsal.
+    pub first_limit: crate::command::MessageId,
+    /// Action actually emitted by the engine before protocol submission.
+    pub decision: FeederDecision,
+}
+
+/// Grid decision at the sampled tick.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum FeederDecision {
+    /// No new order was produced.
+    Hold,
+    /// Submit an original or adjusted ceiling.
+    Limit {
+        /// Order identity.
+        msg: crate::command::MessageId,
+        /// Aggregate ceiling in kW.
+        kw: Kw,
+    },
+    /// Restore normal operation.
+    Release {
+        /// Release order identity.
+        msg: crate::command::MessageId,
+    },
+}
+
+impl FeederTarget {
+    /// Associated wire order, when one was emitted.
+    pub fn order(&self) -> Option<crate::command::MessageId> {
+        match self.decision {
+            FeederDecision::Limit { msg, .. } | FeederDecision::Release { msg } => Some(msg),
+            FeederDecision::Hold => None,
+        }
+    }
+}
+
+/// A wire observation made by the local development controller. The peer is synthetic.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DevelopmentReceipt {
+    /// Commissioned control target.
+    pub connection: ConnectionId,
+    /// Identifier of the engine command or release.
+    pub msg: crate::command::MessageId,
+    /// Market resource addressed by this order.
+    pub resource: crate::model::SrId,
+    /// Original order transaction identifier.
+    pub order_reference: String,
+    /// Transaction identifier of the peer callback, when received.
+    pub callback_transaction: Option<String>,
+    /// SHA-256 of the configured TLS peer leaf for this local exchange, when selected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_certificate_sha256: Option<String>,
+    /// Reason code supplied in a negative business response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal_reason: Option<String>,
+    /// Controller clock read at the final pre-send check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_checked_at: Option<Timestamp>,
+    /// Local timing failure that prevented any HTTP request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withheld_reason: Option<String>,
+    /// Operator guidance based on the last observed stage when delivery is unresolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unresolved_reason: Option<String>,
+    /// The order closes a previous restriction.
+    pub release: bool,
+    /// Fact observed on the local wire.
+    pub stage: ReceiptStage,
+}
+
+/// Receipt stages for the synthetic MSB exchange.
+#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReceiptStage {
+    /// The controller is about to submit the order.
+    Submission,
+    /// The remote HTTP receiver returned 202.
+    Accepted,
+    /// The peer reported preliminary acceptance.
+    Preliminary,
+    /// The peer reported final success.
+    ReportedSuccess,
+    /// The peer reported final refusal.
+    ReportedFailure,
+    /// The controller withheld this limit before sending an HTTP request.
+    Withheld,
+    /// A terminal business outcome could not be established.
+    Unresolved,
+}
+
 /// One line of the log.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Record {
@@ -33,6 +145,7 @@ pub struct Record {
     /// Hash of this record (over `seq`, `at`, `prev` and `event`).
     pub hash: String,
     /// What happened.
+    #[serde(deserialize_with = "crate::replay_json::event")]
     pub event: Output,
 }
 
@@ -55,6 +168,32 @@ fn hex(bytes: &[u8]) -> String {
 fn digest(seq: u64, at: Timestamp, prev: &str, event: &Output) -> String {
     let body = serde_json::to_vec(&Unsigned { seq, at, prev, event }).unwrap_or_default();
     hex(&Sha256::digest(body))
+}
+
+/// Incrementally hash a replay without retaining its private event payloads.
+pub struct EvidenceHead {
+    seq: u64,
+    hash: String,
+}
+
+impl Default for EvidenceHead {
+    fn default() -> Self {
+        Self { seq: 0, hash: GENESIS.to_owned() }
+    }
+}
+
+impl EvidenceHead {
+    /// Advance the same chain used by the evidence log and return the record locator.
+    pub fn append(&mut self, at: Timestamp, event: &Output) -> u64 {
+        self.seq += 1;
+        self.hash = digest(self.seq, at, &self.hash, event);
+        self.seq
+    }
+
+    /// The current SHA-256 chain head.
+    pub fn hash(&self) -> &str {
+        &self.hash
+    }
 }
 
 /// An append-only, hash-chained log.
@@ -165,6 +304,8 @@ impl std::error::Error for Broken {}
 /// One reduction of one connection, reconstructed from the log.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Intervention {
+    /// Evidence sequence of the order opening this interval.
+    pub command_seq: u64,
     /// The resource.
     pub connection: ConnectionId,
     /// When the command was issued.
@@ -186,8 +327,7 @@ pub struct Intervention {
     /// The full reason of the command that started it: the estimate, the limit at stake, the
     /// relief needed and the measurements — what Ziff. 7.1 asks the DSO to document.
     pub reason: crate::command::Reason,
-    /// When the Steuerbox's acknowledgement of the first command arrived — the proof that it was
-    /// carried out (Ziff. 7.2). `None` if it never did.
+    /// When the first command was acknowledged. Its field meaning depends on the MSB profile.
     pub confirmed: Option<Timestamp>,
 }
 
@@ -202,7 +342,16 @@ impl Intervention {
 /// Every reduction in the log, per connection in time order. `until` closes reductions still
 /// running at the end of the log.
 #[must_use]
-pub fn interventions(log: &Log, until: Timestamp) -> Vec<Intervention> {
+pub fn issued_intervals(log: &Log, until: Timestamp) -> Vec<Intervention> {
+    // A known unsent proposal cannot open a restriction or supersede an earlier one.
+    let withheld: BTreeSet<_> = log
+        .records()
+        .iter()
+        .filter_map(|record| match &record.event {
+            Output::DevelopmentMsbReceipt(receipt) if !receipt.release && receipt.stage == ReceiptStage::Withheld => Some((&receipt.connection, receipt.msg)),
+            _ => None,
+        })
+        .collect();
     let mut open: BTreeMap<ConnectionId, (Intervention, Timestamp)> = BTreeMap::new();
     let mut msgs: BTreeMap<ConnectionId, crate::command::MessageId> = BTreeMap::new();
     let mut done = Vec::new();
@@ -214,11 +363,12 @@ pub fn interventions(log: &Log, until: Timestamp) -> Vec<Intervention> {
     };
     for r in log.records() {
         match &r.event {
-            Output::Command(c) if c.attempt == 1 => {
+            Output::Command(c) if c.attempt == 1 && !withheld.contains(&(&c.connection, c.msg)) => {
                 if let Some((iv, valid)) = open.remove(&c.connection) {
                     close(iv, r.at, valid, &mut done);
                 }
                 let iv = Intervention {
+                    command_seq: r.seq,
                     connection: c.connection.clone(),
                     start: r.at,
                     end: r.at,
@@ -259,6 +409,13 @@ pub fn interventions(log: &Log, until: Timestamp) -> Vec<Intervention> {
     for (_, (iv, valid)) in open {
         close(iv, until, valid, &mut done);
     }
+    done
+}
+
+/// Every reduction in time order for its target. Adjacent equal-limit renewals are combined.
+#[must_use]
+pub fn interventions(log: &Log, until: Timestamp) -> Vec<Intervention> {
+    let mut done = issued_intervals(log, until);
     // A renewal continues the reduction it renews: merge back-to-back intervals with equal limit.
     done.sort_by(|a, b| a.connection.cmp(&b.connection).then(a.start.cmp(&b.start)));
     let mut merged: Vec<Intervention> = Vec::new();
@@ -268,6 +425,9 @@ pub fn interventions(log: &Log, until: Timestamp) -> Vec<Intervention> {
             && last.end == iv.start
             && (last.limit.0 - iv.limit.0).abs() < 1e-9
             && last.regime == iv.regime
+            && last.reason.kind == iv.reason.kind
+            && last.asset == iv.asset
+            && last.reason.voltage_node == iv.reason.voltage_node
         {
             last.end = iv.end;
             last.confirmed = last.confirmed.or(iv.confirmed);
@@ -333,7 +493,7 @@ pub struct PublicationRow {
     pub postcodes: Vec<String>,
     /// Field 3: one per area and month; netzorientiert in a month that had both.
     pub regime: Regime,
-    /// Field 4: the month's maximum number of simultaneously reduced SteuVE.
+    /// Count under the caller's policy. The reviewed export uses the monthly registered peak.
     pub steuve: usize,
     /// Field 5: hours of the month with any reduction in the area.
     pub hours: f64,
@@ -357,14 +517,14 @@ pub struct Publication {
     pub warnings: Vec<String>,
 }
 
-/// The publication for the calendar month containing `month` (Europe/Berlin), from the log and
-/// the master data alone.
+/// Simulation preview for the Berlin month containing `month`. Its static master data support
+/// a peak concurrently reduced count. Field reporting requires the dated register and review CLI.
 #[must_use]
 pub fn publication(log: &Log, connections: &[Connection], month: Date, plans: &BTreeMap<String, AreaPlan>) -> Publication {
     let first = month.first_of_month();
     let next = first.last_of_month().tomorrow().unwrap_or(first);
-    let start = first.to_zoned(berlin()).map(|z| z.timestamp()).unwrap_or(Timestamp::UNIX_EPOCH);
-    let end = next.to_zoned(berlin()).map(|z| z.timestamp()).unwrap_or(start);
+    let start = first.to_zoned_datetime(berlin()).map(|z| z.timestamp()).unwrap_or(Timestamp::UNIX_EPOCH);
+    let end = next.to_zoned_datetime(berlin()).map(|z| z.timestamp()).unwrap_or(start);
     let days = f64::from(first.days_in_month());
     let by_id: BTreeMap<&ConnectionId, &Connection> = connections.iter().map(|c| (&c.id, c)).collect();
     let installed_area = |area: &str, on: Date| -> f64 { connections.iter().filter(|c| c.area == area).map(|c| c.steuve_nominal(on).0).sum() };
@@ -372,6 +532,7 @@ pub fn publication(log: &Log, connections: &[Connection], month: Date, plans: &B
     #[derive(Default)]
     struct Acc {
         regimes: BTreeSet<Regime>,
+        sites: BTreeSet<ShortfallSite>,
         events: Vec<(Timestamp, i64)>,
         spans: Vec<(Timestamp, Timestamp)>,
         reduced_kwh_days: f64,
@@ -390,6 +551,16 @@ pub fn publication(log: &Log, connections: &[Connection], month: Date, plans: &B
         let units = i64::try_from(c.steuve(on).len()).unwrap_or(0);
         let a = acc.entry(c.area.clone()).or_default();
         a.regimes.insert(iv.regime);
+        match iv.reason.kind {
+            crate::state::CongestionKind::Thermal => {
+                a.sites.insert(ShortfallSite::Thermal(iv.asset));
+            }
+            crate::state::CongestionKind::Voltage => {
+                if let Some(node) = iv.reason.voltage_node {
+                    a.sites.insert(ShortfallSite::Voltage(node));
+                }
+            }
+        }
         a.events.push((s, units));
         a.events.push((e, -units));
         a.spans.push((s, e));
@@ -401,25 +572,28 @@ pub fn publication(log: &Log, connections: &[Connection], month: Date, plans: &B
     }
     let mut warnings = Vec::new();
     // Assets the floors could not hold for at least an hour this month: a case for Netzausbau.
-    let mut short_open: BTreeMap<String, Timestamp> = BTreeMap::new();
-    let mut short_hours: BTreeMap<String, f64> = BTreeMap::new();
+    let mut short_open: BTreeMap<ShortfallSite, Timestamp> = BTreeMap::new();
+    let mut short_hours: BTreeMap<ShortfallSite, f64> = BTreeMap::new();
     for r in log.records().iter().filter(|r| r.at >= start && r.at < end) {
-        match &r.event {
-            Output::Alarm(crate::engine::Alarm::Shortfall { asset, .. }) => {
-                short_open.insert(asset.clone(), r.at);
+        let (site, cleared) = match &r.event {
+            Output::Alarm(Alarm::Shortfall { asset, .. }) => (ShortfallSite::Thermal(asset.clone()), false),
+            Output::Alarm(Alarm::ShortfallCleared { asset }) => (ShortfallSite::Thermal(asset.clone()), true),
+            Output::Alarm(Alarm::VoltageShortfall { node, .. }) => (ShortfallSite::Voltage(node.clone()), false),
+            Output::Alarm(Alarm::VoltageShortfallCleared { node }) => (ShortfallSite::Voltage(node.clone()), true),
+            _ => continue,
+        };
+        if cleared {
+            if let Some(s) = short_open.remove(&site) {
+                *short_hours.entry(site).or_default() += r.at.duration_since(s).as_secs_f64() / 3600.0;
             }
-            Output::Alarm(crate::engine::Alarm::ShortfallCleared { asset }) => {
-                if let Some(s) = short_open.remove(asset) {
-                    *short_hours.entry(asset.clone()).or_default() += r.at.duration_since(s).as_secs_f64() / 3600.0;
-                }
-            }
-            _ => {}
+        } else {
+            short_open.insert(site, r.at);
         }
     }
     for (asset, s) in short_open {
         *short_hours.entry(asset).or_default() += end.min(log.records().last().map_or(end, |r| r.at)).duration_since(s).as_secs_f64() / 3600.0;
     }
-    let shortfalls: BTreeSet<String> = short_hours.into_iter().filter(|(_, h)| *h >= 1.0).map(|(a, _)| a).collect();
+    let shortfalls: BTreeSet<ShortfallSite> = short_hours.into_iter().filter(|(_, h)| *h >= 1.0).map(|(a, _)| a).collect();
     let rows = acc
         .into_iter()
         .map(|(area, mut a)| {
@@ -437,6 +611,13 @@ pub fn publication(log: &Log, connections: &[Connection], month: Date, plans: &B
             }
             let plan = plans.get(&area).cloned().unwrap_or_else(|| {
                 // A month in which the floors could not hold an asset is a month that argues for Netzausbau.
+                let shortfalls: Vec<_> = shortfalls
+                    .intersection(&a.sites)
+                    .map(|site| match site {
+                        ShortfallSite::Thermal(id) => id.clone(),
+                        ShortfallSite::Voltage(node) => format!("voltage at node {node}"),
+                    })
+                    .collect();
                 let m = if !shortfalls.is_empty() {
                     Measure::Netzausbau
                 } else if regime == Regime::Praeventiv {
@@ -444,11 +625,7 @@ pub fn publication(log: &Log, connections: &[Connection], month: Date, plans: &B
                 } else {
                     Measure::KeineMassnahme
                 };
-                let why = if shortfalls.is_empty() {
-                    String::new()
-                } else {
-                    format!(" (shortfall on {})", shortfalls.iter().cloned().collect::<Vec<_>>().join(", "))
-                };
+                let why = if shortfalls.is_empty() { String::new() } else { format!(" (shortfall on {})", shortfalls.join(", ")) };
                 warnings.push(format!("{area}: no measure recorded — proposed \"{}\"{why}; confirm it and its completion", m.label()));
                 AreaPlan { measure: m, completion: None }
             });

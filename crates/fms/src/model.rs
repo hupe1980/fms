@@ -139,7 +139,14 @@ impl DeviceKind {
 
 /// A device behind a connection.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Device {
+    /// Verified participation start for commissioned inventory, including legacy transfers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub participates_from: Option<Date>,
+    /// Named operator for thermal grouping. Synthetic single-owner connections use the default.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub operator: String,
     /// Identifier, unique within the connection.
     pub id: String,
     /// What it is.
@@ -157,6 +164,15 @@ pub struct Device {
     pub exempt: bool,
 }
 
+impl Device {
+    pub(crate) fn active_from(&self) -> Option<Date> {
+        if self.exempt {
+            return None;
+        }
+        self.participates_from.map(|d| d.max(self.commissioned)).or_else(|| (self.opted_in || self.commissioned >= SCOPE_START).then_some(self.commissioned))
+    }
+}
+
 /// From this date new devices must participate (Ziff. 3.1.b: commissioned after 31.12.2023).
 pub const SCOPE_START: Date = date(2024, 1, 1);
 
@@ -167,6 +183,8 @@ pub const THRESHOLD: Kw = Kw(4.2);
 /// connection, which counts as one (Ziff. 2.4.2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SteuVe {
+    /// Exact physical member IDs. The display label may contain punctuation from the inventory.
+    pub members: Vec<String>,
     /// The device id, or the group's ids joined by `+`.
     pub id: String,
     /// The kind.
@@ -181,6 +199,7 @@ fn default_failsafe_for() -> SignedDuration {
 
 /// A Netzanschluss behind which SteuVE may sit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Connection {
     /// The connection.
     pub id: ConnectionId,
@@ -218,17 +237,24 @@ impl Connection {
     /// is above 4,2 kW is one SteuVE. Any other device above 4,2 kW is one SteuVE.
     #[must_use]
     pub fn steuve(&self, on: Date) -> Vec<SteuVe> {
-        let takes_part = |d: &&Device| !d.exempt && d.commissioned <= on && (d.opted_in || d.commissioned >= SCOPE_START);
+        let takes_part = |d: &&Device| d.active_from().is_some_and(|from| from <= on);
         let mut out = Vec::new();
         for kind in [DeviceKind::HeatPump, DeviceKind::Cooling] {
-            let group: Vec<&Device> = self.devices.iter().filter(takes_part).filter(|d| d.kind == kind).collect();
-            let nominal: Kw = group.iter().map(|d| d.nominal).sum();
-            if nominal > THRESHOLD {
-                out.push(SteuVe { id: group.iter().map(|d| d.id.as_str()).collect::<Vec<_>>().join("+"), kind, nominal });
+            let mut operators = std::collections::BTreeMap::<&str, Vec<&Device>>::new();
+            for d in self.devices.iter().filter(takes_part).filter(|d| d.kind == kind) {
+                operators.entry(&d.operator).or_default().push(d);
+            }
+            for group in operators.values_mut() {
+                group.sort_by(|a, b| a.id.cmp(&b.id));
+                let nominal: Kw = group.iter().map(|d| d.nominal).sum();
+                if nominal > THRESHOLD {
+                    let members: Vec<_> = group.iter().map(|d| d.id.clone()).collect();
+                    out.push(SteuVe { id: members.join("+"), members, kind, nominal });
+                }
             }
         }
         for d in self.devices.iter().filter(takes_part).filter(|d| !d.kind.is_thermal() && d.nominal > THRESHOLD) {
-            out.push(SteuVe { id: d.id.clone(), kind: d.kind, nominal: d.nominal });
+            out.push(SteuVe { id: d.id.clone(), members: vec![d.id.clone()], kind: d.kind, nominal: d.nominal });
         }
         out
     }

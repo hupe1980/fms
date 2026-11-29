@@ -13,14 +13,14 @@
 //! 4. `α` deepens at once and returns stepwise, one slot at a time, with hysteresis;
 //! 5. at most a rule-set share of a feeder's resources changes state per cycle.
 
-use crate::command::{Cause, Command, InputRef, MessageId, Reason, Release};
+use crate::command::{Cause, Command, InputRef, MessageId, ReadingTarget, Reason, Release};
 use crate::dispatch::{Delivery, State, Tracker, Transition};
 use crate::grid::{AssetRef, Topology};
 use crate::model::{Connection, ConnectionId, ControlMode, NodeId};
 use crate::rules::{Regime, RuleSet};
 use crate::state::{self, Congestion, CongestionKind, Estimate, Measurement, Profile, Quality, Reading, Rejection, Snapshot};
 use crate::time::local_date;
-use crate::units::Kw;
+use crate::units::{Kw, PerUnit};
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -84,6 +84,18 @@ pub enum Alarm {
         /// Asset.
         asset: String,
     },
+    /// Available relief cannot bring this node back inside the voltage band.
+    VoltageShortfall {
+        /// Node where voltage was estimated.
+        node: NodeId,
+        /// Remaining voltage deficit at this node, in per unit.
+        missing_pu: PerUnit,
+    },
+    /// The voltage shortfall at this node ended.
+    VoltageShortfallCleared {
+        /// Node identified by the original alarm.
+        node: NodeId,
+    },
     /// No fresh measurement: the grid state cannot be determined, no new reductions.
     StaleData,
     /// Fresh data again.
@@ -121,9 +133,14 @@ pub enum Alarm {
 }
 
 /// What comes out. Every variant is an evidence record.
+/// Use [`Output::from_json`] to read a standalone JSON event with the replay format's number handling.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Output {
+    /// Simulated transformer observation and decision produced by a development rehearsal.
+    DevelopmentFeederTick(crate::evidence::DevelopmentFeederTick),
+    /// Receipt appended to the evidence log by the development transport.
+    DevelopmentMsbReceipt(crate::evidence::DevelopmentReceipt),
     /// Send this limit.
     Command(Command),
     /// Send this release.
@@ -132,8 +149,8 @@ pub enum Output {
     Alarm(Alarm),
     /// A measurement was not used.
     Rejected {
-        /// Its source.
-        source: String,
+        /// The original measurement and its electrical target.
+        input: InputRef,
         /// Why.
         reason: Rejection,
     },
@@ -148,6 +165,16 @@ pub enum Output {
         /// Why.
         why: String,
     },
+}
+
+impl Output {
+    /// Read one complete event with the same numeric rules as [`crate::evidence::Log::from_jsonl`].
+    pub fn from_json(text: &str) -> serde_json::Result<Self> {
+        let mut reader = serde_json::Deserializer::from_str(text);
+        let output = crate::replay_json::event(&mut reader)?;
+        reader.end()?;
+        Ok(output)
+    }
 }
 
 /// Why the engine could not be built.
@@ -189,6 +216,11 @@ pub struct CycleView {
 pub struct Engine {
     topo: Topology,
     conns: BTreeMap<ConnectionId, Connection>,
+    // The grid estimator always sees physical connections. Commissioned orders use
+    // independent resource IDs for tracking, retries, limits and daily budgets.
+    controls: Option<BTreeMap<ConnectionId, Connection>>,
+    parents: BTreeMap<ConnectionId, ConnectionId>,
+    children: BTreeMap<ConnectionId, Vec<ConnectionId>>,
     rules: RuleSet,
     meters: BTreeMap<ConnectionId, Measurement>,
     assets: BTreeMap<String, Measurement>,
@@ -200,11 +232,11 @@ pub struct Engine {
     next_msg: u64,
     stale: bool,
     inactive: bool,
-    shortfall: BTreeSet<String>,
+    shortfall: BTreeSet<ShortfallSite>,
     /// Consecutive bad-data refusals per source.
     bad_data: BTreeMap<String, u32>,
-    /// Per controller: its depth `α` and when it last stepped back.
-    controllers: BTreeMap<String, (f64, Timestamp)>,
+    /// Depth and last restore step per thermal asset. `None` is the feeder-wide voltage controller.
+    controllers: BTreeMap<Option<AssetRef>, (f64, Timestamp)>,
     voltage_node: Option<NodeId>,
     view: CycleView,
 }
@@ -230,6 +262,9 @@ impl Engine {
         Ok(Engine {
             topo,
             conns,
+            controls: None,
+            parents: BTreeMap::new(),
+            children: BTreeMap::new(),
             rules,
             meters: BTreeMap::new(),
             assets: BTreeMap::new(),
@@ -247,6 +282,30 @@ impl Engine {
             voltage_node: None,
             view: CycleView::default(),
         })
+    }
+
+    /// Build a feeder with independent dispatch targets behind physical meter points.
+    ///
+    /// # Errors
+    /// Invalid topology bindings or rule parameters.
+    pub fn commissioned(topo: Topology, layout: crate::commission::Commissioning, rules: RuleSet) -> Result<Self, SetupError> {
+        let mut e = Self::new(topo, layout.electrical, rules)?;
+        let mut targets = BTreeMap::new();
+        e.tracker = Tracker::default();
+        for (parent, target) in layout.targets {
+            e.tracker.register(target.id.clone(), target.failsafe, target.failsafe_for);
+            e.children.entry(parent.clone()).or_default().push(target.id.clone());
+            e.parents.insert(target.id.clone(), parent);
+            targets.insert(target.id.clone(), target);
+        }
+        e.controls = Some(targets);
+        Ok(e)
+    }
+
+    /// Dispatch master data keyed by target. Meter readings use the electrical connections.
+    #[must_use]
+    pub fn targets(&self) -> &BTreeMap<ConnectionId, Connection> {
+        self.controls.as_ref().unwrap_or(&self.conns)
     }
 
     /// The rule set in force.
@@ -295,6 +354,21 @@ impl Engine {
         m
     }
 
+    /// Withdraw a cached measurement after the reporting station marks its channel unusable.
+    /// The identity includes the meter and its timestamp so an older withdrawal cannot erase a replacement.
+    pub fn withdraw_measurement(&mut self, input: &InputRef) {
+        let matches = |m: &Measurement| m.at == input.at && m.source == input.source;
+        match &input.target {
+            ReadingTarget::Connection(id) if self.meters.get(id).is_some_and(matches) => {
+                self.meters.remove(id);
+            }
+            ReadingTarget::Asset(id) if self.assets.get(id).is_some_and(matches) => {
+                self.assets.remove(id);
+            }
+            _ => {}
+        }
+    }
+
     /// Feed one input; collect what it caused.
     pub fn step(&mut self, input: Input, now: Timestamp) -> Vec<Output> {
         let mut out = Vec::new();
@@ -302,7 +376,7 @@ impl Engine {
             Input::Measurements(ms) => {
                 for m in ms {
                     if let Err(reason) = state::plausible(&m, &self.conns, now) {
-                        out.push(Output::Rejected { source: m.source.clone(), reason });
+                        out.push(Output::Rejected { input: InputRef::from_reading(&m.source, m.at, &m.reading), reason });
                         continue;
                     }
                     match &m.reading {
@@ -313,7 +387,7 @@ impl Engine {
                         }
                         Reading::Asset { asset, .. } => {
                             if !self.topo.assets().any(|a| self.topo.asset_id(a) == asset) {
-                                out.push(Output::Rejected { source: m.source.clone(), reason: Rejection::UnknownAsset });
+                                out.push(Output::Rejected { input: InputRef::from_reading(&m.source, m.at, &m.reading), reason: Rejection::UnknownAsset });
                                 continue;
                             }
                             if self.assets.get(asset).is_none_or(|old| old.at <= m.at) {
@@ -345,23 +419,28 @@ impl Engine {
             Input::ChannelLost(c) => out.extend(self.tracker.channel_lost(&c, now).map(Output::Transition)),
             Input::ChannelRestored(c) => out.extend(self.tracker.channel_restored(&c).map(Output::Transition)),
             Input::Operator { author, connection, limit, note } => self.operator(author, connection, limit, note, now, &mut out),
-            Input::Tick => self.cycle(now, &mut out),
+            Input::Tick => return self.tick_with_snapshot(now, |_| {}),
         }
         out
     }
 
+    fn emit_release(&mut self, connection: &ConnectionId, asset: String, projected: Estimate, out: &mut Vec<Output>) {
+        let Some(current) = self.tracker.current(connection) else { return };
+        let assignment = current.assignment.clone();
+        let voltage_node = current.reason.voltage_node.clone();
+        let msg = self.msg();
+        out.push(Output::Release(Release { assignment, msg, connection: connection.clone(), asset, voltage_node, projected }));
+        out.extend(self.tracker.release(connection, msg).map(Output::Transition));
+    }
+
     fn operator(&mut self, author: String, connection: ConnectionId, limit: Option<Kw>, note: String, now: Timestamp, out: &mut Vec<Output>) {
         let on = local_date(now);
-        let Some(c) = self.conns.get(&connection) else { return };
+        let Some(c) = self.targets().get(&connection) else { return };
         match limit {
             None => {
                 self.operator_held.remove(&connection);
-                if self.tracker.current(&connection).is_some() {
-                    let msg = self.msg();
-                    let projected = Estimate { mean: 0.0, sd: 0.0, quality: Quality::Pseudo };
-                    out.push(Output::Release(Release { msg, connection: connection.clone(), asset: format!("operator:{author}"), projected }));
-                    out.extend(self.tracker.release(&connection, msg).map(Output::Transition));
-                }
+                let projected = Estimate { mean: 0.0, sd: 0.0, quality: Quality::Pseudo };
+                self.emit_release(&connection, format!("operator:{author}"), projected, out);
             }
             Some(requested) => {
                 if !self.rules.valid_on(on) {
@@ -373,9 +452,10 @@ impl Engine {
                     cause: Cause::Operator,
                     asset: format!("operator:{author}"),
                     kind: CongestionKind::Thermal,
+                    voltage_node: None,
                     limit: requested.0,
                     estimate: Estimate { mean: 0.0, sd: 0.0, quality: Quality::Pseudo },
-                    needed: Kw::ZERO,
+                    needed: 0.0,
                     inputs: Vec::new(),
                     rule_set: self.rules.name.clone(),
                     author: Some(author),
@@ -401,14 +481,35 @@ impl Engine {
         } else {
             Vec::new()
         };
+        let assignment = self.parents.get(&c.id).and_then(|parent| {
+            self.rules
+                .floor(&c, on)
+                .map(|f| crate::command::Assignment {
+                    premises: parent.clone(),
+                    resource: c.resource.clone(),
+                    mode: c.mode,
+                    units: c.steuve(on),
+                    calculation: f.explanation,
+                })
+                .map(Box::new)
+        });
+        let mut valid_until = now.saturating_add(self.rules.command_duration).unwrap_or(now);
+        // An order can otherwise survive a dated transfer and undercut the new group floor.
+        if let Some(change) = c.devices.iter().filter_map(|d| d.active_from()).filter(|d| *d > on && *d <= local_date(valid_until)).min()
+            && let Ok(boundary) = change.at(0, 0, 0, 0).to_zoned_datetime(crate::time::berlin())
+        {
+            valid_until = boundary.timestamp();
+        }
         Command {
+            assignment,
             msg: self.msg(),
             connection: c.id.clone(),
             limit,
             floor,
             at_floor,
             per_device,
-            valid_until: now.saturating_add(self.rules.command_duration).unwrap_or(now),
+            decided_at: now,
+            valid_until,
             regime: self.rules.regime,
             attempt: 1,
             reason,
@@ -422,7 +523,10 @@ impl Engine {
         out.extend(t.map(Output::Transition));
     }
 
-    fn cycle(&mut self, now: Timestamp, out: &mut Vec<Output>) {
+    /// Run the same decision cycle as `Input::Tick` and inspect the estimator snapshot
+    /// used by that cycle. An inactive rule set skips estimation and supplies `None`.
+    pub fn tick_with_snapshot(&mut self, now: Timestamp, observe: impl FnOnce(Option<&Snapshot>)) -> Vec<Output> {
+        let mut out = Vec::new();
         let on = local_date(now);
         let d = self.delivery();
         let tick = self.tracker.tick(now, d);
@@ -435,7 +539,7 @@ impl Engine {
         // Präventiv budget: time each resource spent reduced today.
         if let Some(prev) = self.last_tick {
             let dt = now.duration_since(prev);
-            for id in self.conns.keys() {
+            for id in self.controls.as_ref().unwrap_or(&self.conns).keys() {
                 if self.tracker.effective(id).is_some() && self.tracker.current(id).is_some_and(|c| c.regime == Regime::Praeventiv) {
                     let e = self.budget.entry(id.clone()).or_insert((on, SignedDuration::ZERO));
                     if e.0 != on {
@@ -452,7 +556,8 @@ impl Engine {
                 out.push(Output::Alarm(Alarm::RuleSetInactive { rule_set: self.rules.name.clone() }));
             }
             self.inactive = true;
-            return;
+            observe(None);
+            return out;
         }
         self.inactive = false;
 
@@ -465,20 +570,19 @@ impl Engine {
             rules: &self.rules,
         };
         let (snap, rejected) = state::estimate(&inputs, now);
+        observe(Some(&snap));
         let mut refused_now = BTreeSet::new();
-        for (source, reason) in rejected {
+        for state::RejectedAsset { asset, source, at, reason } in rejected {
             // A refused value is dropped, so it is refused once, not on every cycle it stays fresh.
-            self.meters.retain(|_, m| m.source != source);
-            self.assets.retain(|_, m| m.source != source);
-            if matches!(reason, Rejection::BadData { .. }) {
+            self.assets.remove(&asset);
+            if matches!(reason, Rejection::BadData { .. }) && refused_now.insert(source.clone()) {
                 let n = self.bad_data.entry(source.clone()).or_insert(0);
                 *n += 1;
                 if *n == 2 {
                     out.push(Output::Alarm(Alarm::Inconsistent { source: source.clone(), cycles: *n }));
                 }
-                refused_now.insert(source.clone());
             }
-            out.push(Output::Rejected { source, reason });
+            out.push(Output::Rejected { input: InputRef { source, at, target: ReadingTarget::Asset(asset) }, reason });
         }
         self.bad_data.retain(|s, _| refused_now.contains(s));
 
@@ -490,20 +594,21 @@ impl Engine {
             }
             self.stale = true;
             self.view = CycleView { transformer: None, congestions: Vec::new(), reduced: self.reduced() };
-            return;
+            return out;
         }
         if self.stale {
             out.push(Output::Alarm(Alarm::DataRestored));
         }
         self.stale = false;
 
-        let (plan, congestions) = self.control(&snap, now, out);
-        self.apply(&snap, &plan, now, out);
+        let (plan, congestions) = self.control(&snap, now, &mut out);
+        self.apply(&snap, &plan, now, &mut out);
         self.view = CycleView { transformer: Some(snap.flow(&self.topo, &self.conns, AssetRef::Transformer)), congestions, reduced: self.reduced() };
+        out
     }
 
     fn reduced(&self) -> usize {
-        self.conns.keys().filter(|c| self.tracker.effective(c).is_some()).count()
+        self.targets().keys().filter(|c| self.tracker.effective(c).is_some()).count()
     }
 
     /// The voltage at which the trigger share of the permissible drop is used up.
@@ -516,7 +621,7 @@ impl Engine {
             .loads
             .iter()
             .filter(|(id, _)| self.conns.get(*id).is_some_and(|c| involved(&c.node)))
-            .filter_map(|(_, l)| l.source.as_ref().map(|(s, at)| InputRef { source: s.clone(), at: *at }))
+            .filter_map(|(id, l)| l.source.as_ref().map(|(s, at)| InputRef { source: s.clone(), at: *at, target: ReadingTarget::Connection(id.clone()) }))
             .collect();
         // An Ortsnetzstation measurement is an input only where it covers an involved connection.
         for (s, at, asset) in &snap.assets {
@@ -526,7 +631,7 @@ impl Engine {
                 .find(|a| self.topo.asset_id(*a) == asset)
                 .is_some_and(|a| self.conns.values().any(|c| involved(&c.node) && self.topo.downstream(a, &c.node)));
             if covers {
-                v.push(InputRef { source: s.clone(), at: *at });
+                v.push(InputRef { source: s.clone(), at: *at, target: ReadingTarget::Asset(asset.clone()) });
             }
         }
         v
@@ -541,8 +646,10 @@ impl Engine {
 
     /// What a reduced resource would draw back if released.
     fn restore(&self, snap: &Snapshot, c: &ConnectionId) -> f64 {
-        match (snap.loads.get(c), self.tracker.effective(c)) {
-            (Some(l), Some(_)) => (l.steuve_demand - l.steuve).0.max(0.0),
+        let reduced =
+            self.children.get(c).map_or_else(|| self.tracker.effective(c).is_some(), |targets| targets.iter().any(|t| self.tracker.effective(t).is_some()));
+        match (snap.loads.get(c), reduced) {
+            (Some(l), true) => (l.steuve_demand - l.steuve).0.max(0.0),
             _ => 0.0,
         }
     }
@@ -552,7 +659,7 @@ impl Engine {
     /// zero, so they share the depth without being counted as relief.
     fn members(&self, snap: &Snapshot, on: Date, weight: impl Fn(&Connection) -> f64) -> Vec<Member> {
         let areas: BTreeSet<&str> = self.conns.values().filter(|c| weight(c) > 0.0).map(|c| c.area.as_str()).collect();
-        self.conns
+        self.targets()
             .values()
             .filter_map(|c| {
                 let w = weight(c);
@@ -567,7 +674,12 @@ impl Engine {
             return None;
         }
         let floor = self.rules.floor(c, on)?.total;
-        let load = snap.loads.get(&c.id)?;
+        let parent = self.parents.get(&c.id).unwrap_or(&c.id);
+        let load = snap.loads.get(parent)?;
+        let installed = c.steuve_nominal(on);
+        // With a single aggregate meter, siblings can account for up to their full
+        // installed power. Only the remaining demand is attributable to this target.
+        let sibling_capacity = if parent == &c.id { 0.0 } else { (self.conns.get(parent)?.steuve_nominal(on) - installed).0.max(0.0) };
         // Präventiv: the depth tapers over the last half hour of the daily budget, so the end of
         // the budget is a step-down rather than a load step.
         let cap = match self.rules.daily_budget {
@@ -580,8 +692,8 @@ impl Engine {
         Some(Member {
             id: c.id.clone(),
             weight,
-            demand: load.steuve_demand.max(load.steuve).0,
-            installed: c.steuve_nominal(on).0,
+            demand: (load.steuve_demand.max(load.steuve).0 - sibling_capacity).max(0.0),
+            installed: installed.0,
             floor: floor.0,
             relay: c.relay_only,
             cap,
@@ -608,17 +720,15 @@ impl Engine {
             if determined && -e.mean - z * e.sd > rating {
                 out.push(Output::Alarm(Alarm::FeedIn { asset: self.topo.asset_id(a).to_owned() }));
             }
+            if !congested && !self.controllers.contains_key(&Some(a)) {
+                continue;
+            }
             let downstream = |c: &Connection| self.topo.downstream(a, &c.node);
             let restore: f64 = self.conns.values().filter(|c| downstream(c)).map(|c| self.restore(snap, &c.id)).sum();
             let members = self.members(snap, on, |c| f64::from(u8::from(downstream(c))));
-            let inputs = if congested || self.controllers.contains_key(self.topo.asset_id(a)) {
-                self.inputs_for(snap, |n| self.topo.downstream(a, n))
-            } else {
-                Vec::new()
-            };
+            let inputs = self.inputs_for(snap, |n| self.topo.downstream(a, n));
             let spec = Spec {
-                key: self.topo.asset_id(a).to_owned(),
-                kind: CongestionKind::Thermal,
+                controller: Controller::Thermal(a),
                 limit,
                 estimate: e,
                 unconstrained: e.mean + restore,
@@ -652,8 +762,7 @@ impl Engine {
             let members = self.members(snap, on, |c| sens(c).max(0.0));
             let inputs = self.inputs_for(snap, |m| self.topo.voltage_sensitivity(&n, m) != 0.0);
             let spec = Spec {
-                key: "voltage".into(),
-                kind: CongestionKind::Voltage,
+                controller: Controller::Voltage(n.clone()),
                 limit: v_trigger,
                 estimate: e,
                 unconstrained: e.mean - restore,
@@ -669,7 +778,10 @@ impl Engine {
         }
 
         for a in self.shortfall.difference(&acc.short) {
-            out.push(Output::Alarm(Alarm::ShortfallCleared { asset: a.clone() }));
+            out.push(Output::Alarm(match a {
+                ShortfallSite::Thermal(asset) => Alarm::ShortfallCleared { asset: asset.clone() },
+                ShortfallSite::Voltage(node) => Alarm::VoltageShortfallCleared { node: node.clone() },
+            }));
         }
         self.shortfall = acc.short;
         self.controllers = acc.next;
@@ -679,24 +791,28 @@ impl Engine {
     /// Advance one controller; `true` if it stays active.
     fn run_controller(&self, acc: &mut Acc, s: Spec, now: Timestamp, out: &mut Vec<Output>) -> bool {
         let r = &self.rules;
-        let (prev, last_back) = self.controllers.get(&s.key).copied().unwrap_or((0.0, now));
+        let (key, kind, asset, voltage_node) = match &s.controller {
+            Controller::Thermal(a) => (Some(*a), CongestionKind::Thermal, self.topo.asset_id(*a), None),
+            Controller::Voltage(node) => (None, CongestionKind::Voltage, "voltage", Some(node)),
+        };
+        let (prev, last_back) = self.controllers.get(&key).copied().unwrap_or((0.0, now));
         if !s.congested && prev == 0.0 {
             return false;
         }
-        let needed = match s.kind {
+        let needed = match kind {
             CongestionKind::Thermal => s.unconstrained - s.target,
             CongestionKind::Voltage => s.target - s.unconstrained,
         };
         let (star, _) = solve(&s.members, needed);
         // A shortfall is about the hard limit — the rating, the voltage band — not the trigger:
         // the floors may fail to reach the target and still hold the asset.
-        let hard = match s.kind {
+        let hard = match kind {
             CongestionKind::Thermal => s.unconstrained - s.limit / r.trigger.max(f64::EPSILON),
             CongestionKind::Voltage => r.v_min.0 - s.unconstrained,
         };
         let (_, missing) = solve(&s.members, hard);
         // Stepping back aims below the target by the hysteresis, so it does not invite the next step down.
-        let margin = match s.kind {
+        let margin = match kind {
             CongestionKind::Thermal => r.hysteresis * s.limit,
             CongestionKind::Voltage => 0.01,
         };
@@ -712,7 +828,7 @@ impl Engine {
             alpha = star_back.max(prev * (1.0 - r.release_step));
             stepped = now;
         }
-        let release_ok = match s.kind {
+        let release_ok = match kind {
             CongestionKind::Thermal => s.unconstrained + r.confidence_z * s.estimate.sd < s.limit * (1.0 - r.hysteresis),
             CongestionKind::Voltage => s.unconstrained - r.confidence_z * s.estimate.sd > s.limit + 0.01,
         };
@@ -720,25 +836,31 @@ impl Engine {
             alpha = if release_ok { 0.0 } else { 0.03 };
         }
         if missing > 0.0 && alpha >= 1.0 {
-            acc.short.insert(s.key.clone());
-            if !self.shortfall.contains(&s.key) {
-                let max_w = s.members.iter().map(|m| m.weight).fold(0.0, f64::max);
-                let kw = if max_w > 0.0 { missing / max_w } else { missing };
-                out.push(Output::Alarm(Alarm::Shortfall { asset: s.key.clone(), missing: Kw(kw).round_w() }));
+            let site = voltage_node.map_or_else(|| ShortfallSite::Thermal(asset.to_owned()), |node| ShortfallSite::Voltage(node.clone()));
+            if !self.shortfall.contains(&site) {
+                out.push(Output::Alarm(match &site {
+                    ShortfallSite::Thermal(id) => Alarm::Shortfall { asset: id.clone(), missing: Kw(missing).round_w() },
+                    ShortfallSite::Voltage(node) => Alarm::VoltageShortfall { node: node.clone(), missing_pu: PerUnit(missing) },
+                }));
             }
+            acc.short.insert(site);
         }
         if alpha <= 0.0 {
             return false;
         }
-        acc.next.insert(s.key.clone(), (alpha, stepped));
+        acc.next.insert(key, (alpha, stepped));
         let cause = if r.regime == Regime::Praeventiv { Cause::Plan } else { Cause::Relieve };
         let reason = Reason {
             cause,
-            asset: s.key.clone(),
-            kind: s.kind,
+            asset: asset.to_owned(),
+            kind,
+            voltage_node: voltage_node.cloned(),
             limit: s.limit,
             estimate: s.estimate,
-            needed: Kw(needed.max(0.0)).round_w(),
+            needed: match kind {
+                CongestionKind::Thermal => Kw(needed.max(0.0)).round_w().0,
+                CongestionKind::Voltage => needed.max(0.0),
+            },
             inputs: s.inputs,
             rule_set: r.name.clone(),
             author: None,
@@ -750,13 +872,13 @@ impl Engine {
                 acc.plan.insert(m.id.clone(), (a, reason.clone()));
             }
         }
-        acc.congestions.push(Congestion { asset: s.key, kind: s.kind, limit: s.limit, estimate: s.estimate });
+        acc.congestions.push(Congestion { asset: asset.to_owned(), kind, voltage_node: voltage_node.cloned(), limit: s.limit, estimate: s.estimate });
         true
     }
 
     fn apply(&mut self, snap: &Snapshot, plan: &BTreeMap<ConnectionId, (f64, Reason)>, now: Timestamp, out: &mut Vec<Output>) {
         let on = local_date(now);
-        let controllable = self.conns.values().filter(|c| !c.steuve(on).is_empty()).count();
+        let controllable = self.targets().values().filter(|c| !c.steuve(on).is_empty()).count();
         let mut cap = ((controllable as f64) * self.rules.max_switch_share).ceil().max(1.0) as usize;
 
         enum Change {
@@ -766,7 +888,7 @@ impl Engine {
         // Priority: deeper first (grid safety), then restores, then releases.
         let mut changes: Vec<(u8, f64, Change)> = Vec::new();
         let mut renewals = Vec::new();
-        for c in self.conns.values() {
+        for c in self.targets().values() {
             if self.operator_held.contains(&c.id) {
                 continue;
             }
@@ -776,7 +898,7 @@ impl Engine {
                     let Some(floor) = self.rules.floor(c, on) else { continue };
                     if c.relay_only && *alpha < 0.5 {
                         if let Some(cur) = cur {
-                            changes.push((2, 0.0, Change::Release(c.id.clone(), cur.reason.asset.clone())));
+                            changes.push((2, 0.0, Change::Release(c.id.clone(), cur.reason.asset)));
                         }
                         continue;
                     }
@@ -807,8 +929,8 @@ impl Engine {
                     }
                 }
                 // A präventiv budget that has run out is a legal limit: its release goes first and is never deferred.
-                (None, Some(cur)) if !self.budget_left(&c.id, on) => changes.push((0, f64::INFINITY, Change::Release(c.id.clone(), cur.reason.asset.clone()))),
-                (None, Some(cur)) => changes.push((2, 0.0, Change::Release(c.id.clone(), cur.reason.asset.clone()))),
+                (None, Some(cur)) if !self.budget_left(&c.id, on) => changes.push((0, f64::INFINITY, Change::Release(c.id.clone(), cur.reason.asset))),
+                (None, Some(cur)) => changes.push((2, 0.0, Change::Release(c.id.clone(), cur.reason.asset))),
                 (None, None) => {}
             }
         }
@@ -828,10 +950,8 @@ impl Engine {
                     self.emit(cmd, now, out);
                 }
                 Change::Release(id, asset) => {
-                    let msg = self.msg();
-                    let e = snap.loads.get(&id).map_or(Estimate { mean: 0.0, sd: 0.0, quality: Quality::Pseudo }, |l| l.total);
-                    out.push(Output::Release(Release { msg, connection: id.clone(), asset, projected: e }));
-                    out.extend(self.tracker.release(&id, msg).map(Output::Transition));
+                    let e = snap.loads.get(self.parents.get(&id).unwrap_or(&id)).map_or(Estimate { mean: 0.0, sd: 0.0, quality: Quality::Pseudo }, |l| l.total);
+                    self.emit_release(&id, asset, e, out);
                 }
             }
         }
@@ -845,19 +965,31 @@ impl Engine {
     }
 }
 
+/// The point at which this cycle's thermal or voltage estimate was calculated.
+enum Controller {
+    Thermal(AssetRef),
+    Voltage(NodeId),
+}
+
+/// An open shortfall is tied to a physical location for its entire lifetime.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ShortfallSite {
+    Thermal(String),
+    Voltage(NodeId),
+}
+
 /// What one cycle's controllers decided.
 #[derive(Default)]
 struct Acc {
     plan: BTreeMap<ConnectionId, (f64, Reason)>,
     congestions: Vec<Congestion>,
-    short: BTreeSet<String>,
-    next: BTreeMap<String, (f64, Timestamp)>,
+    short: BTreeSet<ShortfallSite>,
+    next: BTreeMap<Option<AssetRef>, (f64, Timestamp)>,
 }
 
 /// One controller's inputs this cycle.
 struct Spec {
-    key: String,
-    kind: CongestionKind,
+    controller: Controller,
     limit: f64,
     estimate: Estimate,
     unconstrained: f64,
