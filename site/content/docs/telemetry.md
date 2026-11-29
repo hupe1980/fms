@@ -118,6 +118,8 @@ target/release/fmsd monitor --model feeder.json --map map.json --station 127.0.0
   --tls-dir ids/master --tls-server-name station.localhost --capture capture.json --port 0
 ```
 
+![The North station's desk over IEC 62351-3. Below Recording · Station connected, the session reads TLSv1_3, TLS13_AES_256_GCM_SHA384 and CN=station; T1 and H1 show fresh 8 kW readings.](../../images/live-telemetry-tls.png)
+
 The desk's status names the session, for example `IEC 62351-3 · TLSv1_3 · TLS13_AES_256_GCM_SHA384 · CN=station`, or the refusal of the last handshake, which happens before any IEC 104 frame. Plain IEC 104 reaches only a numeric loopback address, such as the local end of a protected forward. The monitor receives only; it never sends a command. [Profile deviations](https://docs.rs/iec60870/0.2.0/iec60870/tls/index.html)
 
 ## Access the desk

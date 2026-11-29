@@ -1037,6 +1037,16 @@ footer {
   margin-top: 1rem;
   font-weight: 650;
 }
+.telemetry-transport {
+  margin: 0.15rem 0 0.35rem;
+  font-size: 0.82rem;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+.telemetry-transport-refused {
+  color: #583300;
+  font-weight: 650;
+}
 
 .trends {
   margin-block: 1.75rem;

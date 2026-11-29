@@ -1,6 +1,10 @@
 # FMS
 
-FMS is a standalone Flexibilitätsmanagementsystem for distribution grid operators. It estimates loading on a low-voltage feeder, calculates § 14a demand limits and records the inputs and decisions for review. The edge service can observe an IEC 104 station in shadow mode. Protocol dispatch to simulated counterparts runs in the development lab.
+FMS is a Flexibilitätsmanagementsystem for distribution grid operators. It estimates the loading of a low-voltage feeder, asks the local flexibility market first (UFTP), calculates § 14a limits when it must, and records every input and decision in a hash-chained evidence log. The edge service reads IEC 104 stations over IEC 62351-3 in shadow mode and serves an operator desk, REST, MCP and signed webhooks.
+
+![The operator desk with the incident register searched to H405c: a confirmed power limit of 10.5 kW at its protected floor, with the estimated load, the decision threshold and the rule set behind it.](site/static/images/operator-desk.png)
+
+![Live IEC 104 telemetry for the North station over IEC 62351-3: TLS 1.3 with the station's certificate subject, fresh 8 kW readings for T1 and H1, and the first sample in the active power trend.](site/static/images/live-telemetry-tls.png)
 
 ## Try it from source
 

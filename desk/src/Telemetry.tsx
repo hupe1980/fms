@@ -403,9 +403,16 @@ export function Telemetry() {
             <p className="telemetry-state" role="status">
               {paused ? "Display paused" : capture[data.capture]} · Station {data.connection}
             </p>
-            <small className="telemetry-transport" title="How the station is reached">
+            <p
+              className={
+                data.transport.includes("refused")
+                  ? "telemetry-transport telemetry-transport-refused"
+                  : "telemetry-transport"
+              }
+              title="How the station is reached"
+            >
               {data.transport}
-            </small>
+            </p>
             <small>
               Snapshot · <Stamp at={data.updated_at} />
             </small>
