@@ -1,0 +1,60 @@
+{
+  "profile": "flex-register@1",
+  "operator": "9900000000003",
+  "as_of": "2026-11-29",
+  "providers": [
+    {
+      "id": "9912345000007",
+      "name": "Beispiel Aggregator GmbH",
+      "uftp_domain": "agr.example",
+      "registered_on": "2026-10-01",
+      "products": [
+        {
+          "product": "uftp-flex",
+          "valid_from": "2026-10-01",
+          "by": "9900000000003"
+        }
+      ]
+    }
+  ],
+  "units": [
+    {
+      "id": "cu-0001",
+      "provider": "9912345000007",
+      "connection": {
+        "malo": "50000000000",
+        "congestion_point": "ea1.2026-11.dso.example:cp-17"
+      },
+      "technology": "battery",
+      "max_consumption": 11000000,
+      "max_feed_in": 11000000,
+      "baseline": "mbma@1",
+      "products": [
+        {
+          "product": "uftp-flex",
+          "valid_from": "2026-10-15",
+          "valid_until": "2027-10-14",
+          "by": "9900000000003"
+        }
+      ]
+    },
+    {
+      "id": "cu-0002",
+      "provider": "9912345000007",
+      "connection": {
+        "malo": "50000000001",
+        "congestion_point": "ea1.2026-11.dso.example:cp-17"
+      },
+      "technology": "heat-pump",
+      "max_consumption": 4200,
+      "max_feed_in": 0,
+      "baseline": "xofy@1",
+      "products": [
+        {
+          "product": "14a",
+          "valid_from": "2026-10-15"
+        }
+      ]
+    }
+  ]
+}

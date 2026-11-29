@@ -1,0 +1,164 @@
+{
+  "schema_version": 2,
+  "feeder": "North",
+  "topology_revision": "north-v1",
+  "assignments_revision": "mixed-v1",
+  "power_unit": "kW",
+  "rule_set": "bk6-22-300/netzorientiert",
+  "grid": {
+    "v_nom_kv": 0.4,
+    "transformer": {
+      "id": "T1",
+      "node": "bus",
+      "rating": 18
+    },
+    "lines": []
+  },
+  "connections": [
+    {
+      "id": "H1",
+      "node": "bus",
+      "area": "North",
+      "postcode": "34117",
+      "fuse": 44,
+      "devices": [
+        {
+          "id": "WB-direct",
+          "kind": "charging-point",
+          "nominal": 11,
+          "commissioned": "2025-01-01",
+          "operator": "customer-01",
+          "participation": {
+            "basis": "standard"
+          }
+        },
+        {
+          "id": "WB-a",
+          "kind": "charging-point",
+          "nominal": 7,
+          "commissioned": "2025-01-01",
+          "operator": "customer-01",
+          "participation": {
+            "basis": "standard"
+          }
+        },
+        {
+          "id": "WB-b",
+          "kind": "charging-point",
+          "nominal": 7,
+          "commissioned": "2025-01-01",
+          "operator": "customer-01",
+          "participation": {
+            "basis": "standard"
+          }
+        }
+      ],
+      "targets": [
+        {
+          "id": "bay-1",
+          "mode": "direct",
+          "members": [
+            "WB-direct"
+          ]
+        },
+        {
+          "id": "ems-1",
+          "mode": "ems",
+          "members": [
+            "WB-a",
+            "WB-b"
+          ],
+          "resource": "C1137355923"
+        }
+      ]
+    }
+  ],
+  "rows": [
+    {
+      "id": "m-001",
+      "feeder": "North",
+      "arrived_at": "2026-01-15T17:00:01Z",
+      "event": {
+        "kind": "measurement",
+        "source": "smgw-H1",
+        "at": "2026-01-15T17:00:00Z",
+        "reading": {
+          "kind": "connection",
+          "connection": "H1",
+          "total": 25,
+          "steuve": 25
+        }
+      }
+    },
+    {
+      "id": "t-001",
+      "feeder": "North",
+      "arrived_at": "2026-01-15T17:00:01Z",
+      "event": {
+        "kind": "measurement",
+        "source": "smgw-H1",
+        "at": "2026-01-15T17:00:00Z",
+        "reading": {
+          "kind": "asset",
+          "asset": "T1",
+          "total": 25
+        }
+      }
+    },
+    {
+      "id": "m-001",
+      "feeder": "North",
+      "arrived_at": "2026-01-15T17:00:02Z",
+      "event": {
+        "kind": "measurement",
+        "source": "smgw-H1",
+        "at": "2026-01-15T17:00:00Z",
+        "reading": {
+          "kind": "connection",
+          "connection": "H1",
+          "total": 25,
+          "steuve": 25
+        }
+      }
+    },
+    {
+      "id": "cycle-1",
+      "feeder": "North",
+      "arrived_at": "2026-01-15T17:00:02Z",
+      "event": {
+        "kind": "tick"
+      }
+    },
+    {
+      "id": "cycle-next",
+      "feeder": "North",
+      "arrived_at": "2026-01-15T17:00:03Z",
+      "event": {
+        "kind": "tick"
+      }
+    },
+    {
+      "id": "t-spike",
+      "feeder": "North",
+      "arrived_at": "2026-01-15T17:05:59Z",
+      "event": {
+        "kind": "measurement",
+        "source": "smgw-H1",
+        "at": "2026-01-15T17:05:59Z",
+        "reading": {
+          "kind": "asset",
+          "asset": "T1",
+          "total": 100000
+        }
+      }
+    },
+    {
+      "id": "cycle-2",
+      "feeder": "North",
+      "arrived_at": "2026-01-15T17:06:00Z",
+      "event": {
+        "kind": "tick"
+      }
+    }
+  ]
+}

@@ -1,0 +1,204 @@
+//! Translation at the Control Measures v1 boundary for one aggregate EMS resource.
+
+use energy_api::models::electricity::{CommandControl, CommandRegular, LocationId, MaximumPowerValue, ReasonNegative, SrId};
+use fms::prelude::{Connection, ConnectionId, ControlMode, Input, MessageId, Output};
+use jiff::{SignedDuration, Timestamp};
+use uuid::Uuid;
+
+/// One original order and the fields needed to match its asynchronous response.
+pub struct Order {
+    transaction: Uuid,
+    location: LocationId,
+    connection: ConnectionId,
+    msg: MessageId,
+    uri: String,
+    decided_at: Option<Timestamp>,
+    until: Option<Timestamp>,
+    started: Timestamp,
+    finished: bool,
+}
+
+/// The first limit submission failed its local timing check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueError {
+    /// The submission clock precedes the engine decision.
+    FutureDecision,
+    /// The decision is older than the five-minute maximum.
+    StaleDecision,
+    /// The command's own validity window has already ended.
+    Expired,
+}
+
+impl std::fmt::Display for IssueError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::FutureDecision => "The issue clock precedes the decision. Check the controller clock.",
+            Self::StaleDecision => "The decision is over five minutes old. Please obtain a fresh determination.",
+            Self::Expired => "The limit has expired. Please obtain a fresh determination.",
+        })
+    }
+}
+impl std::error::Error for IssueError {}
+
+/// Business outcome reported by the MSB. HTTP acceptance alone supplies no outcome.
+#[derive(Clone, Copy)]
+pub enum Reply {
+    /// Execution remains pending.
+    Preliminary,
+    /// The MSB reported successful execution.
+    Succeeded,
+    /// The MSB reported failure and its reason.
+    Failed(ReasonNegative),
+}
+
+/// Why a callback could not be applied to the engine.
+#[derive(Debug)]
+pub enum ReceiveError {
+    /// The callback identifies a different order or location.
+    Unrelated,
+    /// The callback is early or the order has expired.
+    OutsideWindow,
+    /// The peer reported a failed release. The engine has no corresponding acknowledgement input.
+    ReleaseRefused(ReasonNegative),
+}
+impl std::fmt::Display for ReceiveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unrelated => f.write_str("callback does not match the order reference and location"),
+            Self::OutsideWindow => f.write_str("callback outside command window"),
+            Self::ReleaseRefused(reason) => write!(f, "MSB refused release: {reason:?}"),
+        }
+    }
+}
+impl std::error::Error for ReceiveError {}
+
+fn wire_time(at: Timestamp) -> Result<String, String> {
+    let text = at.to_string();
+    if at.subsec_nanosecond() != 0 || !text.starts_with("20") || text.len() != 20 {
+        return Err("control window must use whole UTC seconds in 2000–2099".into());
+    }
+    Ok(text)
+}
+
+impl Order {
+    /// Prepare the first submission. Retry correlation requires the original transaction ID.
+    pub fn new(event: &Output, target: &Connection, at: Timestamp) -> Result<Self, String> {
+        if target.mode != ControlMode::Ems || target.relay_only {
+            return Err("an aggregate EMS power limit requires a continuously controllable EMS resource".into());
+        }
+        let sr = target.resource.as_ref().ok_or("connection has no SR-ID")?;
+        let location = LocationId::ControllableResource(SrId::new(sr.as_str()).map_err(|e| e.to_string())?);
+        let from = wire_time(at)?;
+        let (op, field, data, connection, msg, until, assignment) = match event {
+            Output::Command(c) => {
+                let kw = c.limit.0;
+                if !c.per_device.is_empty() || c.attempt != 1 {
+                    return Err("expected an original aggregate EMS command".into());
+                }
+                if kw.is_sign_negative()
+                    || !kw.is_finite()
+                    || !(0.0..1_000_000.0).contains(&kw)
+                    || !c.floor.0.is_finite()
+                    || c.floor.0 < 0.0
+                    || kw < c.floor.0
+                    || c.limit.round_w() != c.limit
+                {
+                    return Err("limit must respect the floor and fit six kW digits and three decimal places".into());
+                }
+                if c.valid_until <= at {
+                    return Err("command has expired".into());
+                }
+                let body = CommandControl {
+                    maximum_power_value: MaximumPowerValue(format!("{kw:.3}")),
+                    execution_time_from: from,
+                    execution_time_until: Some(wire_time(c.valid_until)?),
+                };
+                ("konfiguration", "commandControl", serde_json::to_string(&body), &c.connection, c.msg, Some(c.valid_until), c.assignment.as_deref())
+            }
+            Output::Release(r) => (
+                "initialZustand",
+                "commandRegular",
+                serde_json::to_string(&CommandRegular { execution_time_from: from }),
+                &r.connection,
+                r.msg,
+                None,
+                r.assignment.as_deref(),
+            ),
+            _ => return Err("expected a dispatch command or release".into()),
+        };
+        if connection != &target.id {
+            return Err("dispatch connection differs from the assigned resource".into());
+        }
+        if assignment.is_some_and(|a| a.mode != target.mode || a.resource.as_ref() != Some(sr)) {
+            return Err("dispatch registration differs from the recorded control assignment".into());
+        }
+        let query = form_urlencoded::Serializer::new(String::new())
+            .append_pair("locationId", &location.to_string())
+            .append_pair(field, &data.map_err(|e| e.to_string())?)
+            .finish();
+        Ok(Self {
+            transaction: Uuid::new_v4(),
+            location,
+            connection: connection.clone(),
+            msg,
+            uri: format!("/[Post]/steuerbefehl/{op}/?{query}"),
+            decided_at: match event {
+                Output::Command(c) => Some(c.decided_at),
+                _ => None,
+            },
+            until,
+            started: at,
+            finished: false,
+        })
+    }
+
+    /// Obtain the encoded target immediately before first submission, using the actual issue clock.
+    /// FNN 2g covers result availability to first issue. The local policy guards every first limit.
+    pub fn uri_at(&self, issue_at: Timestamp) -> Result<&str, IssueError> {
+        if let Some(decided_at) = self.decided_at {
+            if issue_at < decided_at {
+                return Err(IssueError::FutureDecision);
+            }
+            if self.until.is_some_and(|until| issue_at >= until) {
+                return Err(IssueError::Expired);
+            }
+            if issue_at.duration_since(decided_at) > SignedDuration::from_mins(5) {
+                return Err(IssueError::StaleDecision);
+            }
+        }
+        Ok(&self.uri)
+    }
+
+    /// Value of the transactionId request header.
+    pub fn transaction(&self) -> Uuid {
+        self.transaction
+    }
+
+    /// Apply a correlated response. Preliminary, duplicate and successful release responses need no engine input.
+    /// A failed release requires operator attention and is returned as an error.
+    pub fn receive(&mut self, reference: Uuid, location: &LocationId, reply: Reply, at: Timestamp) -> Result<Option<Input>, ReceiveError> {
+        if reference != self.transaction || location != &self.location {
+            return Err(ReceiveError::Unrelated);
+        }
+        if self.finished {
+            return Ok(None);
+        }
+        if at < self.started || self.until.is_some_and(|end| at >= end) {
+            return Err(ReceiveError::OutsideWindow);
+        }
+        let input = match reply {
+            Reply::Preliminary => return Ok(None),
+            Reply::Succeeded => self.until.map(|_| Input::Ack { connection: self.connection.clone(), msg: self.msg }),
+            Reply::Failed(reason) => {
+                let why = format!("MSB refusal: {reason:?}");
+                if self.until.is_none() {
+                    self.finished = true;
+                    return Err(ReceiveError::ReleaseRefused(reason));
+                }
+                Some(Input::Refused { connection: self.connection.clone(), msg: self.msg, why })
+            }
+        };
+        self.finished = true;
+        Ok(input)
+    }
+}

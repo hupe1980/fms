@@ -1,0 +1,372 @@
+//! Receive commissioned IEC 60870-5-104 active-power measurements for a shadow feeder, in
+//! plaintext from a protected local forward or over IEC 62351-3 mutual TLS. Receive only: this
+//! module never sends a command to a station.
+use fms::{
+    prelude::{Kw, Reading},
+    state::Measurement,
+};
+use iec60870::{
+    AsyncClient,
+    prelude::{Cause, Event, Point, Value},
+    station::Timestamp as WireTime,
+    tls::{TlsClientConfig, TlsError},
+};
+
+pub use iec60870::tls::SecurityEvent;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, net::SocketAddr, time::Duration};
+use tokio::sync::mpsc;
+
+/// Exact association of one RTU address table with a versioned feeder model.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointMap {
+    /// Feeder identifier in the model.
+    pub feeder: String,
+    /// Topology revision commissioned for this map.
+    pub topology_revision: String,
+    /// Stable RTU identity retained on engine measurements.
+    pub source: String,
+    /// Explicitly commissioned point addresses.
+    pub points: Vec<PointBinding>,
+}
+
+/// Commissioning metadata for one measurement.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointBinding {
+    /// ASDU common address.
+    pub ca: u16,
+    /// Information object address.
+    pub ioa: u32,
+    /// Addressed model entity.
+    pub target: Target,
+    /// Engineering unit reported by the RTU.
+    pub unit: Unit,
+    /// Sign convention reported by the RTU.
+    pub direction: Direction,
+}
+
+/// Where the meter observes net active power.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Target {
+    /// Transformer or line ID.
+    Asset(String),
+    /// Electrical premises ID.
+    Connection(String),
+}
+
+/// Active-power unit agreed at commissioning.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub enum Unit {
+    /// Watts.
+    W,
+    /// Kilowatts.
+    #[serde(rename = "kW")]
+    Kw,
+    /// Megawatts.
+    #[serde(rename = "MW")]
+    Mw,
+}
+
+/// Positive direction on the wire.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Direction {
+    /// Positive towards consumption.
+    ImportPositive,
+    /// Positive towards export to the grid.
+    ExportPositive,
+}
+
+impl PointMap {
+    /// Check address ranges and the one-to-one mapping before opening the session.
+    /// The caller must also resolve each target against the named feeder revision.
+    pub fn validate(&self) -> Result<(), String> {
+        let valid_name = |name: &str| !name.is_empty() && name.len() <= 128 && name.trim() == name && !name.chars().any(char::is_control);
+        if ![&self.feeder, &self.topology_revision, &self.source].into_iter().all(|s| valid_name(s)) || !(1..=512).contains(&self.points.len()) {
+            return Err("expected a named feeder, revision, source and 1–512 commissioned points".into());
+        }
+        let mut addresses = BTreeSet::new();
+        let mut targets = BTreeSet::new();
+        for p in &self.points {
+            let (Target::Asset(name) | Target::Connection(name)) = &p.target;
+            if p.ca == 0 || p.ca == u16::MAX || p.ioa > 0xff_ffff || !valid_name(name) {
+                return Err(format!("invalid commissioned point CA {} IOA {}", p.ca, p.ioa));
+            }
+            if !addresses.insert((p.ca, p.ioa)) || !targets.insert(&p.target) {
+                return Err(format!("duplicate address or target at CA {} IOA {}", p.ca, p.ioa));
+            }
+        }
+        Ok(())
+    }
+
+    fn observe(&self, point: Point, arrived_at: Timestamp) -> Observation {
+        let ca = point.common_address.0;
+        let ioa = point.ioa.0;
+        let binding = self.points.iter().find(|p| (p.ca, p.ioa) == (ca, ioa));
+        let time = match point.time {
+            Some(WireTime::Cp56(time)) => Some(time),
+            _ => None,
+        };
+        let at = time.and_then(|t| t.to_unix_millis()).and_then(|ms| i64::try_from(ms).ok()).and_then(|ms| Timestamp::from_millisecond(ms).ok());
+        let measured = match point.value {
+            Value::Float(m) => Some(m),
+            _ => None,
+        };
+        let kw = binding.zip(measured.as_ref()).and_then(|(p, m)| {
+            let factor = match p.unit {
+                Unit::W => 0.001,
+                Unit::Kw => 1.0,
+                Unit::Mw => 1000.0,
+            };
+            let v = f64::from(m.value) * factor;
+            v.is_finite().then_some(match p.direction {
+                Direction::ImportPositive => v,
+                Direction::ExportPositive => -v,
+            })
+        });
+        let quality = if binding.is_none() {
+            "unmapped"
+        } else if point.cause.test || point.cause.negative || !matches!(point.cause.cause, Cause::SPONTANEOUS | Cause::PERIODIC) {
+            "unsupported-cause"
+        } else if measured.is_none() {
+            "unsupported-value"
+        } else if time.is_none() {
+            "missing-cp56-time"
+        } else if at.is_none() || time.is_some_and(|t| t.is_invalid() || t.is_substituted() || t.is_summer_time()) {
+            "invalid-utc-time"
+        } else if at.is_some_and(|t| t > arrived_at) {
+            "future-time"
+        } else if kw.is_none() {
+            "nonfinite-value"
+        } else {
+            "good"
+        };
+        let mut quality = quality.to_owned();
+        if quality == "good"
+            && let Some(bad) = measured.filter(|m| m.quality.bits() != 0)
+        {
+            quality = format!("bad-quality 0x{:02X} ({})", bad.quality.bits(), bad.quality);
+        }
+        Observation { ca, ioa, at, arrived_at, kw, admitted: quality == "good", quality, target: binding.map(|p| p.target.clone()) }
+    }
+}
+
+/// One decoded monitoring point with quality and arrival evidence.
+#[derive(Clone, Debug, Serialize)]
+pub struct Observation {
+    /// ASDU common address.
+    pub ca: u16,
+    /// Information object address.
+    pub ioa: u32,
+    /// Source sample time when a calendar time was available.
+    pub at: Option<Timestamp>,
+    /// Local time when the receiver read the event.
+    pub arrived_at: Timestamp,
+    /// Net import in kW when the value could be mapped and converted.
+    pub kw: Option<f64>,
+    /// Wire quality or diagnostic explaining exclusion.
+    pub quality: String,
+    /// Commissioned destination for this address.
+    pub target: Option<Target>,
+    /// True for a finite, time-tagged, good mapped sample.
+    pub admitted: bool,
+}
+
+impl Observation {
+    /// Return a sample of net import suitable for the engine's independent plausibility and freshness checks.
+    pub fn measurement(&self, source: &str) -> Option<Measurement> {
+        if !self.admitted {
+            return None;
+        }
+        let total = Kw(self.kw?);
+        let reading = match self.target.as_ref()? {
+            Target::Asset(id) => Reading::Asset { asset: id.clone(), total },
+            Target::Connection(id) => Reading::Connection { connection: id.as_str().into(), total, steuve: None },
+        };
+        Some(Measurement { source: source.into(), at: self.at?, reading })
+    }
+}
+
+/// How the master reaches the station.
+#[derive(Clone)]
+pub enum Transport {
+    /// Plain IEC 104, for a station on loopback behind a protected local forward.
+    Plain,
+    /// IEC 62351-3: mutual TLS, the station's certificate verified against `server_name`.
+    Tls {
+        /// The trust anchors and the master's own identity.
+        config: TlsClientConfig,
+        /// The name (or IP address) the station's certificate must carry.
+        server_name: String,
+    },
+}
+
+impl Transport {
+    /// IEC 62351-3 from PEM files: the trust anchors, the master's certificate chain and its
+    /// key. Each handshake's outcome (version, suite and peer, or the named refusal) goes to
+    /// `on_event`.
+    ///
+    /// # Errors
+    /// A file that cannot be read or holds no usable certificate or key.
+    pub fn tls(
+        ca: &std::path::Path,
+        cert: &std::path::Path,
+        key: &std::path::Path,
+        server_name: String,
+        on_event: impl Fn(&SecurityEvent) + Send + Sync + 'static,
+    ) -> Result<Self, TlsError> {
+        Ok(Self::Tls { config: TlsClientConfig::from_pem_files(ca, cert, key)?.on_event(on_event), server_name })
+    }
+}
+
+/// RTU session state or monitoring input.
+pub enum Update {
+    /// Whether IEC 104 data transfer has started.
+    Link(bool),
+    /// One decoded monitoring point.
+    Sample(Observation),
+}
+
+/// Connect to the explicitly configured RTU, receive monitoring points and reconnect after link loss.
+/// The bounded sender applies backpressure. Dropping its receiver stops connection attempts and I/O.
+/// The caller validates the point map and commissions every target before starting this task.
+pub async fn run(endpoint: SocketAddr, transport: Transport, map: PointMap, tx: mpsc::Sender<Update>) {
+    let session = async {
+        let mut reported_down = false;
+        loop {
+            let connect = async {
+                let mut client = match &transport {
+                    Transport::Plain => AsyncClient::connect(endpoint).await?,
+                    Transport::Tls { config, server_name } => AsyncClient::connect_tls(endpoint, server_name, config).await?,
+                };
+                client.start().await?;
+                Ok::<_, iec60870::Error>(client)
+            };
+            if let Ok(Ok(mut client)) = tokio::time::timeout(Duration::from_secs(10), connect).await {
+                reported_down = false;
+                if tx.send(Update::Link(true)).await.is_err() {
+                    return;
+                }
+                while let Ok(Some(event)) = client.next_event().await {
+                    match event {
+                        Event::Stopped | Event::Disconnected(_) => break,
+                        Event::Point(point) => {
+                            let sample = map.observe(point, Timestamp::now());
+                            if tx.send(Update::Sample(sample)).await.is_err() {
+                                return;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if !reported_down {
+                if tx.send(Update::Link(false)).await.is_err() {
+                    return;
+                }
+                reported_down = true;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    tokio::select! { () = tx.closed() => {}, () = session => {} }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iec60870::prelude::{CommonAddress, Cot, Cp56Time2a, Ioa, MeasuredFloat, Quality};
+    use std::error::Error;
+
+    type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+    fn map() -> PointMap {
+        PointMap {
+            feeder: "North".into(),
+            topology_revision: "v1".into(),
+            source: "rtu-T1".into(),
+            points: vec![PointBinding { ca: 1, ioa: 100, target: Target::Asset("T1".into()), unit: Unit::W, direction: Direction::ExportPositive }],
+        }
+    }
+
+    fn point(at: Timestamp) -> Result<Point> {
+        Ok(Point {
+            common_address: CommonAddress(1),
+            ioa: Ioa(100),
+            cause: Cot::SPONTANEOUS,
+            value: Value::Float(MeasuredFloat::new(-7500.)),
+            time: Some(WireTime::Cp56(Cp56Time2a::from_unix_millis(at.as_millisecond().try_into()?).ok_or("invalid fixture date")?)),
+        })
+    }
+
+    #[test]
+    fn validates_address_and_target_partition() -> Result<()> {
+        let mut map = map();
+        assert!(map.validate().is_ok());
+        let mut same = map.points.first().cloned().ok_or("missing fixture point")?;
+        map.points.push(same.clone());
+        assert!(map.validate().is_err());
+        same.ioa = 101;
+        map.points = vec![same.clone(), PointBinding { ioa: 102, ..same.clone() }];
+        assert!(map.validate().is_err());
+        same.ioa = 0x100_0000;
+        map.points = vec![same];
+        assert!(map.validate().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn canonical_net_power_preserves_time_and_sign() -> Result<()> {
+        let map = map();
+        let at = "2026-05-01T12:00:04.567Z".parse()?;
+        let received = at + jiff::SignedDuration::from_secs(2);
+        let sample = map.observe(point(at)?, received);
+        assert_eq!(sample.quality, "good");
+        assert_eq!(sample.arrived_at, received);
+        let m = sample.measurement(&map.source).ok_or("admission missing")?;
+        assert_eq!(m.source, "rtu-T1");
+        assert_eq!(m.at, at);
+        assert_eq!(m.reading, Reading::Asset { asset: "T1".into(), total: Kw(7.5) });
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_bad_wire_measurements() -> Result<()> {
+        let at = "2026-05-01T12:00:04Z".parse()?;
+        let good = point(at)?;
+        let map = map();
+        let Some(WireTime::Cp56(time)) = good.time else { return Err("missing time".into()) };
+        let [l, h, min, hour, day, month, year] = time.octets();
+        let bad = [
+            Point { common_address: CommonAddress(2), ..good },
+            Point { ioa: Ioa(101), ..good },
+            Point { time: None, ..good },
+            Point { time: Some(WireTime::Cp56(Cp56Time2a::from_octets([l, h, min | 0x80, hour, day, month, year]))), ..good },
+            Point { time: Some(WireTime::Cp56(Cp56Time2a::from_octets([l, h, min | 0x40, hour, day, month, year]))), ..good },
+            Point { time: Some(WireTime::Cp56(Cp56Time2a::from_octets([l, h, min, hour | 0x80, day, month, year]))), ..good },
+            Point { time: Some(WireTime::Cp56(Cp56Time2a::from_octets([l, h, min, hour, day, 0, year]))), ..good },
+            Point { value: Value::Float(MeasuredFloat::new(f32::INFINITY)), ..good },
+            Point { value: true.into(), ..good },
+            Point { cause: Cot::SPONTANEOUS.test(), ..good },
+            Point { cause: Cot::SPONTANEOUS.negative(), ..good },
+            Point { cause: Cot::REQUEST, ..good },
+        ];
+        for bad_point in bad {
+            let observation = map.observe(bad_point, at);
+            assert!(!observation.admitted);
+            assert!(observation.measurement(&map.source).is_none());
+        }
+        for flag in [1, 2, 16, 32, 64, 128] {
+            let bad_point = Point { value: Value::Float(MeasuredFloat::new(1.).with_quality(Quality::from_bits(flag))), ..good };
+            let sample = map.observe(bad_point, at);
+            assert!(sample.quality.contains(&format!("0x{flag:02X}")));
+            assert!(sample.measurement(&map.source).is_none());
+        }
+        assert!(!map.observe(good, at - jiff::SignedDuration::from_millis(1)).admitted);
+        Ok(())
+    }
+}

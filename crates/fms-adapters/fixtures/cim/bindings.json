@@ -1,0 +1,23 @@
+{
+  "feeder": "Elm",
+  "topology_revision": "elm-eq-1",
+  "grid": {
+    "transformer_mrid": "f3e5e407-da87-429a-b673-000000000005",
+    "root_node_mrid": "f3e5e407-da87-429a-b673-000000000002",
+    "nominal_kv": 0.4,
+    "ratings_kw": [
+      {
+        "equipment_mrid": "f3e5e407-da87-429a-b673-000000000005",
+        "kw": 250
+      },
+      {
+        "equipment_mrid": "f3e5e407-da87-429a-b673-000000000006",
+        "kw": 90
+      },
+      {
+        "equipment_mrid": "f3e5e407-da87-429a-b673-000000000007",
+        "kw": 120
+      }
+    ]
+  }
+}

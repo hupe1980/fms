@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns:cim="http://iec.ch/TC57/CIM100#"
+         xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#">
+  <md:FullModel rdf:about="urn:uuid:f3e5e407-da87-429a-b673-000000000000">
+    <md:Model.profile>http://iec.ch/TC57/ns/CIM/CoreEquipment-EU/3.0</md:Model.profile>
+  </md:FullModel>
+  <cim:ConnectivityNode rdf:ID="_f3e5e407-da87-429a-b673-000000000001">
+    <cim:IdentifiedObject.name>Elm upstream</cim:IdentifiedObject.name>
+  </cim:ConnectivityNode>
+  <cim:ConnectivityNode rdf:ID="_f3e5e407-da87-429a-b673-000000000002">
+    <cim:IdentifiedObject.name>Elm LV bus</cim:IdentifiedObject.name>
+  </cim:ConnectivityNode>
+  <cim:ConnectivityNode rdf:ID="_f3e5e407-da87-429a-b673-000000000003">
+    <cim:IdentifiedObject.name>Orchard junction</cim:IdentifiedObject.name>
+  </cim:ConnectivityNode>
+  <cim:ConnectivityNode rdf:ID="_f3e5e407-da87-429a-b673-000000000004">
+    <cim:IdentifiedObject.name>Mill junction</cim:IdentifiedObject.name>
+  </cim:ConnectivityNode>
+  <cim:PowerTransformer rdf:ID="_f3e5e407-da87-429a-b673-000000000005">
+    <cim:IdentifiedObject.name>Elm transformer</cim:IdentifiedObject.name>
+  </cim:PowerTransformer>
+  <cim:ACLineSegment rdf:ID="_f3e5e407-da87-429a-b673-000000000006">
+    <cim:IdentifiedObject.name>Orchard cable</cim:IdentifiedObject.name>
+    <cim:ACLineSegment.r>0.04</cim:ACLineSegment.r>
+  </cim:ACLineSegment>
+  <cim:ACLineSegment rdf:ID="_f3e5e407-da87-429a-b673-000000000007">
+    <cim:IdentifiedObject.name>Mill cable</cim:IdentifiedObject.name>
+    <cim:ACLineSegment.r>0.06</cim:ACLineSegment.r>
+  </cim:ACLineSegment>
+  <cim:Terminal rdf:ID="_f3e5e407-da87-429a-b673-000000000008">
+    <cim:Terminal.ConductingEquipment rdf:resource="#_f3e5e407-da87-429a-b673-000000000005"/>
+    <cim:Terminal.ConnectivityNode rdf:resource="#_f3e5e407-da87-429a-b673-000000000001"/>
+  </cim:Terminal>
+  <cim:Terminal rdf:ID="_f3e5e407-da87-429a-b673-000000000009">
+    <cim:Terminal.ConductingEquipment rdf:resource="#_f3e5e407-da87-429a-b673-000000000005"/>
+    <cim:Terminal.ConnectivityNode rdf:resource="#_f3e5e407-da87-429a-b673-000000000002"/>
+  </cim:Terminal>
+  <cim:Terminal rdf:ID="_f3e5e407-da87-429a-b673-000000000010">
+    <cim:Terminal.ConductingEquipment rdf:resource="#_f3e5e407-da87-429a-b673-000000000006"/>
+    <cim:Terminal.ConnectivityNode rdf:resource="#_f3e5e407-da87-429a-b673-000000000003"/>
+  </cim:Terminal>
+  <cim:Terminal rdf:ID="_f3e5e407-da87-429a-b673-000000000011">
+    <cim:Terminal.ConductingEquipment rdf:resource="#_f3e5e407-da87-429a-b673-000000000006"/>
+    <cim:Terminal.ConnectivityNode rdf:resource="#_f3e5e407-da87-429a-b673-000000000002"/>
+  </cim:Terminal>
+  <cim:Terminal rdf:ID="_f3e5e407-da87-429a-b673-000000000012">
+    <cim:Terminal.ConductingEquipment rdf:resource="#_f3e5e407-da87-429a-b673-000000000007"/>
+    <cim:Terminal.ConnectivityNode rdf:resource="#_f3e5e407-da87-429a-b673-000000000002"/>
+  </cim:Terminal>
+  <cim:Terminal rdf:ID="_f3e5e407-da87-429a-b673-000000000013">
+    <cim:Terminal.ConductingEquipment rdf:resource="#_f3e5e407-da87-429a-b673-000000000007"/>
+    <cim:Terminal.ConnectivityNode rdf:resource="#_f3e5e407-da87-429a-b673-000000000004"/>
+  </cim:Terminal>
+</rdf:RDF>
