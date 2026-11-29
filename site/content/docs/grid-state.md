@@ -1,6 +1,6 @@
 +++
 title = "Grid state"
-description = "A Gaussian posterior over every connection, with losses — within 0.03 % of an AC power flow."
+description = "How FMS estimates load and voltage, accounts for losses and rejects implausible measurements."
 weight = 4
 +++
 

@@ -4,19 +4,17 @@
 {% set days = load_data(path="static/data/days.json") %}
 <section class="hero">
   <div>
-    <h1>The grid operator's side of <em>§ 14a</em>.</h1>
-    <p>fms decides when a heat pump or a wallbox may be curtailed — only when the grid state is
-      determined, never below the Mindestleistung, the same depth for everyone, stepwise back —
-      and keeps the proof. A Flexibilitätsmanagementsystem in Rust, open source.</p>
+    <h1>Flexibility management for <em>low-voltage grids</em></h1>
+    <p>FMS helps distribution grid operators forecast congestion, ask the flexibility market first, calculate § 14a limits when it must, and trace each decision to its meter readings.</p>
     <div class="cta">
-      <a class="btn" href="{{ get_url(path='@/docs/getting-started.md') }}">Run a day in one command</a>
-      <a class="btn ghost" href="{{ get_url(path='@/floor.md') }}">Compute a floor</a>
-      <span class="install">brew install hupe1980/tap/fms</span>
+      <a class="btn" href="{{ get_url(path='@/docs/operator.md') }}">Explore the operator desk</a>
+      <a class="btn ghost" href="{{ get_url(path='@/docs/getting-started.md') }}">Run a reference day</a>
+      <span class="install">brew install hupe1980/tap/fms &amp;&amp; fmsd serve --demo feeder-trends --port 0</span>
     </div>
   </div>
   <figure class="chart" aria-label="Transformer loading on the cold-snap reference day">
     <h2>{{ r.title }}</h2>
-    <p class="sub">Transformer loading, {{ r.households }} households, seed {{ r.seed }} — the same day with and without fms</p>
+    <p class="sub">Transformer loading, {{ r.households }} households, seed {{ r.seed }} — the same day with and without FMS</p>
     {% set top = 160 %}{% set h = 300 %}{% set dx = 6.2 %}
     {% set_global without = "0," ~ h %}{% set_global with = "" %}{% set_global believed = "" %}
     {% for p in r.series %}
@@ -26,7 +24,7 @@
       {% if p.believed %}{% set_global believed = believed ~ " " ~ x ~ "," ~ (h - p.believed / top * h) %}{% endif %}
     {% endfor %}
     {% set right = 95 * dx %}
-    <svg viewBox="-52 -10 676 340" role="img">
+    <svg viewBox="-52 -10 676 340" role="img" aria-label="Simulated transformer loading across 24 hours, relative to its rating">
       {% for pct in [0, 50, 100, 150] %}
         {% set y = h - pct / top * h %}
         <line class="axis" x1="0" x2="{{ right }}" y1="{{ y }}" y2="{{ y }}"/>
@@ -36,41 +34,38 @@
       <polygon class="area-with" points="0,{{ h }} {{ with }} {{ right }},{{ h }}"/>
       <polyline class="line-with" points="{{ with }}"/>
       <polyline class="line-believed" points="{{ believed }}"/>
-       <line class="limit" x1="0" x2="{{ right }}" y1="{{ h - 100 / top * h }}" y2="{{ h - 100 / top * h }}"/>
+      <line class="limit" x1="0" x2="{{ right }}" y1="{{ h - 100 / top * h }}" y2="{{ h - 100 / top * h }}"/>
       {% for hh in [0, 6, 12, 18, 24] %}<text class="axis-label" x="{{ hh * 4 * dx * 0.99 }}" y="{{ h + 20 }}" text-anchor="middle">{{ hh }}:00</text>{% endfor %}
     </svg>
     <div class="legend">
-      <span><i class="sw" style="background:var(--without)"></i>without fms</span>
-      <span><i class="sw" style="background:var(--with)"></i>with fms</span>
-      <span><i class="sw" style="background:var(--believed)"></i>what fms believed</span>
+      <span><i class="sw" style="background:var(--without)"></i>without FMS</span>
+      <span><i class="sw" style="background:var(--with)"></i>with FMS</span>
+      <span><i class="sw" style="background:var(--believed)"></i>estimated loading</span>
       <span><i class="sw" style="background:var(--bad)"></i>rating</span>
     </div>
+    <figcaption><a href="{{ get_url(path='@/docs/chronix.md') }}">Replay this feeder in Chronix →</a></figcaption>
   </figure>
 </section>
 
 <div class="stats">
-  <div class="stat"><b>{{ r.without.congested_minutes | int }} → <span class="ok">{{ r.with.congested_minutes | int }}</span></b><span>minutes above a rating</span></div>
-  <div class="stat"><b>{{ r.without.peak_loading_percent | round | int }} → {{ r.with.peak_loading_percent | round | int }} %</b><span>peak transformer loading</span></div>
-  <div class="stat"><b class="ok">{{ r.floor_violations + r.below_minimum }}</b><span>limits below a floor, on every day and seed</span></div>
+  <div class="stat"><b>{{ r.without.congested_minutes | int }} → <span class="ok">{{ r.with.congested_minutes | int }}</span></b><span>congested minutes</span></div>
+  <div class="stat"><b>{{ r.without.peak_loading_percent | round | int }} → {{ r.with.peak_loading_percent | round | int }} %</b><span>peak asset loading</span></div>
+  <div class="stat"><b class="ok">{{ r.floor_violations + r.below_minimum }}</b><span>limits below a floor on this run</span></div>
   <div class="stat"><b>{{ r.estimator_mae_kw }} kW</b><span>estimator error at {{ (r.metered_share * 100) | round | int }} % metering</span></div>
 </div>
 
 <section class="section">
-  <h2>What it does</h2>
-  <p>Four planes over one sans-IO core: the same engine runs in a service, inside an ADMS, or in the simulator at a hundred times real time.</p>
+  <h2>Work with a feeder</h2>
   <div class="grid3">
-    <div class="feature"><h3>Knows the grid</h3><p>A Gaussian posterior over every connection: smart meters, the transformer and LV feeders at the Ortsnetzstation, profiles for the rest — with losses, within 0.03 % of pandapower's AC flow.</p><span class="src">FNN Hinweis 2e</span></div>
-    <div class="feature"><h3>Acts only when sure</h3><p>A reduction starts when the estimate is determined — P99 error within 10 % of the rating — and crosses the trigger. A spoofed RTU is refused as bad data.</p><span class="src">Ziff. 2.6, 4.1 · FNN 2c</span></div>
-    <div class="feature"><h3>Never below the floor</h3><p>The Mindestleistung is in the type: no constructor makes a limit below it. When the floors are not enough, fms says how many kW are missing.</p><span class="src">Ziff. 4.5</span></div>
-    <div class="feature"><h3>The same for everyone</h3><p>Every SteuVE drawn on gets the same depth above its own floor, across the Netzbereich — and the depth comes back one 15-minute step at a time.</p><span class="src">Ziff. 4.3</span></div>
-    <div class="feature"><h3>Knows what is in effect</h3><p>Commanded, confirmed, failsafe, unknown: planning uses what the Steuerbox actually does, including its failsafe after a lost channel and its lapse.</p><span class="src">FNN Hinweis 2a</span></div>
-    <div class="feature"><h3>Proves it</h3><p>A SHA-256-chained log with a reason on every command. The customer's documentation and the monthly VNBdigital row are computed from it alone.</p><span class="src">Ziff. 7, 8.4 · BDEW v1.0</span></div>
+    <div class="feature"><h3><a href="{{ get_url(path='@/docs/feeder-import.md') }}">Commission the model</a></h3><p>Import a radial CGMES feeder, check its operating ratings and trace each branch by its source equipment ID.</p></div>
+    <div class="feature"><h3><a href="{{ get_url(path='@/docs/telemetry.md') }}">Inspect a proposed limit</a></h3><p>Follow an IEC 104 measurement, over IEC 62351-3, from the station to the shadow decision, protected floor and expiry.</p></div>
+    <div class="feature"><h3><a href="{{ get_url(path='@/docs/flexibility-market.md') }}">Ask the market first</a></h3><p>Turn a day-ahead congestion forecast into a UFTP request, order the cheapest offers that cover it and settle what was delivered.</p></div>
   </div>
 </section>
 
 <section class="section">
   <h2>Seven reference days</h2>
-  <p>Each runs twice on the same seed, against a hidden feeder the FMS only sees through its meters. <code>fms sim all</code> prints this table.</p>
+  <p>Each row compares the same synthetic day with and without control. <code>fms sim all</code> prints this table.</p>
   <table>
     <thead><tr><th>Day</th><th>What happens</th><th>Congested min</th><th>Peak %</th><th>Households reduced</th><th>Below floor</th></tr></thead>
     <tbody>
@@ -85,11 +80,4 @@
   </table>
 </section>
 
-<section class="section">
-  <h2>Where it sits</h2>
-  <p>fms decides; the Messstellenbetreiber carries; the Steuerbox applies; the household's energy manager distributes.</p>
-  <div class="chain">
-    <span>fms (DSO)</span><i>→ BDEW API →</i><span>MSB</span><i>→ IEC 61850 via SMGW →</i><span>Steuerbox</span><i>→ EEBUS LPC · relay →</i><span>EMS (e.g. hems)</span><i>→</i><span>heat pump · wallbox</span>
-  </div>
-</section>
 {% endblock content %}

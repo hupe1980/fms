@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}{{ config.title }} — the DSO side of § 14a{% endblock title %}</title>
+  <title>{% block title %}{{ config.title }} — Flexibility management for low-voltage grids{% endblock title %}</title>
   <meta name="description" content="{% block description %}{{ config.description }}{% endblock description %}">
   <link rel="icon" href="{{ get_url(path='favicon.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ get_url(path='css/site.css') }}">
@@ -17,14 +17,13 @@
       <a href="{{ get_url(path='@/docs/getting-started.md') }}">Get started</a>
       <a href="{{ get_url(path='@/docs/_index.md') }}">Docs</a>
       <a href="{{ get_url(path='@/floor.md') }}">Floor calculator</a>
-      <a href="{{ config.extra.docs }}">API</a>
+      <a href="{{ get_url(path='@/docs/library.md') }}">Library</a>
       <a href="{{ config.extra.repo }}">GitHub</a>
     </nav>
   </header>
   {% block content %}{% endblock content %}
   <footer>
-    <p>fms is MIT or Apache-2.0. It is software, not legal advice: the rules it executes are cited to
-      BNetzA BK6-22-300 and the VDE FNN Hinweise, and a DSO remains responsible for its grid.</p>
+    <p>FMS · <a href="{{ config.extra.repo }}/blob/main/LICENSE-MIT">MIT</a> or <a href="{{ config.extra.repo }}/blob/main/LICENSE-APACHE">Apache-2.0</a> · <a href="{{ get_url(path='@/docs/rules.md') }}">Control rules and sources</a></p>
   </footer>
 </body>
 </html>

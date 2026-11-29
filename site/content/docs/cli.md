@@ -1,19 +1,44 @@
 +++
 title = "CLI reference"
-description = "Every command of the fms binary."
+description = "Choose an FMS command for simulation, commissioning, replay or protocol development."
 weight = 8
 +++
 
-| Command | What it does |
-|---|---|
-| `fms days` | list the reference days |
-| `fms sim <day\|all> [--seed N] [--json] [--out DIR] [--selection netzbereich\|downstream]` | run a day with and without the FMS; `--out` writes `evidence.jsonl`, `connections.json`, `report.json` |
-| `fms floor [--mode ems\|direct] kind:kW…` | the Mindestleistung of one connection, with its clause; kinds are `heat-pump`, `wallbox`, `cooling`, `storage` |
-| `fms verify LOG [--expect-head HASH]` | verify the chain, and that nothing was cut from its end |
-| `fms explain LOG CONNECTION` | every reduction of one connection, with reason and acknowledgement |
-| `fms publish LOG --connections FILE --month YYYY-MM [--plans FILE] [--json]` | the VNBdigital publication |
-| `fms sr-id ID` | check an SR-ID, or complete ten characters with the check digit |
+## Decision engine and evidence
 
-Colour is used only on a terminal and never when `NO_COLOR` is set. The exit code is 0 on
-success, 1 when a check fails (a broken log, a floor violation in a simulation), and 2 on an
-error. Input files above 1 GiB are refused before they are read.
+| Command | Result |
+|---|---|
+| `fms days` | List the seven reference days. |
+| `fms sim cold-snap --seed 1 --out run` | Run one day with and without control and save its evidence, register and telemetry. |
+| `fms floor --mode ems heat-pump:9 wallbox:11` | Calculate the protected minimum import power for a connection. |
+| `fms verify LOG --expect-head HASH` | Verify the chain against an independently recorded head. |
+| `fms explain LOG CONNECTION` | Inspect a connection’s recorded limits, reasons and acknowledgements. |
+| `fms publish review --manifest FILE --json` | Review one reporting month. Check the returned status and blockers before export. |
+| `fms publish export --manifest FILE --approval NAME --out NEW.csv` | Export an approved, reconciled field month. |
+| `fms sr-id ID` | Validate or complete a market resource identifier. |
+
+[Reporting inputs and approval](@/docs/evidence.md#review-a-reporting-month) · [Reference days](@/docs/simulator.md)
+
+## Edge service
+
+| Command | Result |
+|---|---|
+| `fmsd serve --demo feeder-trends --port 0` | Start a local operator desk and print its address. |
+| `fmsd example baseline --out NEW.json` | Write a bundled example to a new file. Use `fmsd example --help` to list examples. |
+| `fmsd import-cim --model FILE --bindings FILE` | Preview a radial equipment extract. Add `--out NEW.json` to write the feeder. |
+| `fmsd commission BUNDLE --on YYYY-MM-DD` | Validate feeder inventory and show the target floors for a Berlin civil date. |
+| `fmsd monitor --help` | Show inputs for receiving IEC 104 measurements and capturing shadow decisions. |
+| `fmsd replay-input BUNDLE --evidence NEW.jsonl` | Reproduce decisions and write a JSON report to stdout. |
+| `fmsd compare BASELINE CANDIDATE --json` | Compare decisions and coverage. Exit 0 means equal, 1 means a material difference and 2 means invalid or incomparable inputs. |
+| `fmsd shadow LOG` | Select commands and releases from a verified log. |
+| `fmsd reconcile-ingress LOG TRANSCRIPT --json` | Match orders to receiver admissions. Exit 0 means reconciled, 1 means a discrepancy and 2 means invalid inputs. |
+| `fmsd flex request BUNDLE --forecast FILE --expiration TIME` | Assess a day-ahead congestion forecast and print the `flex-request@1` event, or nothing to ask. |
+| `fmsd flex order BUNDLE --forecast FILE --expiration TIME --offer FILE…` | Order the cheapest offers that cover the need; print the `flex-order@1` events, the shortfall and the skipped offers. |
+| `fmsd flex settle --order FILE --d-prognosis FILE --actual FILE` | Settle a D-Prognosis order from metered power and print the `flex-settlement@1` event. |
+| `fmsd erasure EVENT --export FILE --evidence FILE` | Answer an `erasure@1` event. Exit 0 with a confirmation, 3 when an export still holds the premises. |
+
+[Feeder import](@/docs/feeder-import.md) · [Commissioning and replay](@/docs/feeder-replay.md) · [Live telemetry](@/docs/telemetry.md) · [Flexibility market](@/docs/flexibility-market.md)
+
+## Development lab
+
+`fms-lab` provides an IEC 104 outstation, Control Measures controller and receiver, local TLS identities, and an OpenADR site-cap rehearsal. Use `fms-lab --help` for the subcommands. [Protocol lab walkthroughs](@/docs/protocol-lab.md)

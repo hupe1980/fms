@@ -25,19 +25,41 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Build and verify the embedded React desk
+        working-directory: desk
+        run: |
+          npm ci
+          npm run generate
+          npm run check
+          npm audit --audit-level=high
+          npm run build
+          git diff --exit-code -- dist src/schema.ts
+          npx playwright install --with-deps chromium
+          npm test
       # Release mode: the reference days run four seeds each.
-      - run: cargo test --release --all-features
+      - run: cargo test --workspace --release --all-features
+      - name: Verify recorded numbers with edge-only features
+        run: cargo test --release --locked -p fmsd --test replay_numbers
+      - run: python3 tests/edge_build.py
+      - run: cargo build --release --locked -p fms-lab
+      - run: python3 tests/review_service.py target/release/fmsd
+      - run: python3 tests/installed_examples.py target/release/fmsd
+      - run: python3 tests/msb_exchange.py target/release/fmsd target/release/fms-lab target/release/fms
+      - run: python3 tests/live_telemetry.py target/release/fmsd target/release/fms-lab
       - run: cargo test --release --no-default-features --lib
       - name: The core stays pure (no I/O, no clock, no unsafe)
         run: |
           for m in units time model rules grid state command engine dispatch evidence; do
-            if grep -n -E 'SystemTime::now|Instant::now|Timestamp::now|Zoned::now|std::(fs|env|net|process|thread)|\bunsafe\b' "src/$m.rs" | grep -vE ':[[:space:]]*(///|//!|//)'; then
-              echo "::error file=src/$m.rs::the core reached for ambient state"; exit 1
+            if grep -n -E 'SystemTime::now|Instant::now|Timestamp::now|Zoned::now|std::(fs|env|net|process|thread)|\bunsafe\b' "crates/fms/src/$m.rs" | grep -vE ':[[:space:]]*(///|//!|//)'; then
+              echo "::error file=crates/fms/src/$m.rs::the core reached for ambient state"; exit 1
             fi
           done
       - name: API docs build without warnings
-        run: cargo doc --no-deps --all-features
+        run: cargo doc --workspace --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -59,12 +81,12 @@ jobs:
           FMS_PYTHON: python
 
   msrv:
-    name: MSRV 1.88
+    name: MSRV 1.96
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.88
-      - run: cargo check --all-features
+      - uses: dtolnay/rust-toolchain@1.96
+      - run: cargo check --workspace --all-features
 
   deny:
     name: cargo deny
@@ -72,3 +94,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
+
+  hems-interop:
+    name: LPC interoperability · Rust household and Go EVSE
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 tests/mock_hems.py
+      - run: scripts/mock-hems check

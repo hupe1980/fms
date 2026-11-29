@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hupe1980.github.io/fms/schemas/events/de.fms.incident.resolved.json",
+  "title": "de.fms.incident.resolved",
+  "description": "The data of a de.fms.incident.resolved CloudEvent: a feeder incident was resolved. It names a feeder and an incident, never a person (dataclassification internal).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["incident_id", "feeder", "source_mode", "url"],
+  "properties": {
+    "incident_id": { "type": "string", "minLength": 1 },
+    "feeder": { "type": "string", "minLength": 1 },
+    "source_mode": { "description": "How the evidence was produced, as the review API reports it.", "type": "string", "minLength": 1 },
+    "url": { "description": "The incident in the operator desk.", "type": "string", "format": "uri" }
+  }
+}

@@ -1,57 +1,45 @@
 # Changelog
 
-All notable changes to this project are documented here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project follows semantic
-versioning, and before 1.0 a minor release may break the API. Entries marked ⚠ change what
-reaches a device.
-
-## [Unreleased]
-
-## [0.2.0] — 2026-11-22
-
-The first release with code: the core, a closed-loop simulator and the `fms` CLI.
+## [0.3.0] — 2026-11-29
 
 ### Added
 
-- **Rules** (`fms::model`, `fms::rules`). SteuVE classification per BK6-22-300 Ziff. 2.4 and 3.1:
-  - heat-pump and cooling groups behind one connection count as one SteuVE;
-  - devices commissioned before 2024 take part only if opted in;
-  - exempt devices are left out.
-
-  Also:
-  - the Mindestleistung for Direktansteuerung and EMS, with the Gleichzeitigkeitsfaktor and the
-    > 11 kW thermal rule;
-  - relay-only connections;
-  - dated `RuleSet`s for the netzorientiert and präventiv regimes, validated against the legal
-    bounds;
-  - `SrId` with the BDEW check digit.
-- **Grid state** (`fms::grid`, `fms::state`):
-  - a radial LV topology;
-  - a Gaussian estimator that folds smart-meter, transformer and LV-feeder measurements into
-    profile priors, with a second-order loss correction;
-  - bad-data refusal of Ortsnetzstation values, and fuse plausibility for meters;
-  - determination per VDE FNN Hinweis 2e, and its metering-share table.
-- **Decision** (`fms::engine`) ⚠:
-  - one controller per congested asset;
-  - the same depth above the floor for every SteuVE drawn on, across the Netzbereich by default;
-  - trigger, margin and hysteresis;
-  - stepwise return in 15-minute slots;
-  - a mass-switching limit;
-  - präventiv daily budgets that taper;
-  - shortfall alarms judged against the rating;
-  - operator instructions, floored and attributed.
-- **Dispatch** (`fms::dispatch`): a per-resource state machine with acknowledgement, retries,
-  `Unknown`, failsafe and its lapse, and expiry.
-- **Evidence** (`fms::evidence`):
-  - a SHA-256-chained log;
-  - documentation per connection, with the acknowledgement as proof of execution;
-  - the VNBdigital publication in the BDEW format v1.0, as CSV or JSON.
-- **Simulator** (`fms::sim`): a SimBench-like feeder with households, a simulated Steuerbox, a
-  household guard with EMS semantics, and seven reference days.
-- **CLI**: `fms days`, `sim`, `floor`, `verify`, `publish`, `explain` and `sr-id`.
-- **Distribution**: prebuilt binaries (Linux static, macOS, Windows) with checksums on every
-  release, and `brew install hupe1980/tap/fms`.
+- The `fmsd` edge service includes an operator desk, read-only REST and MCP interfaces, signed webhooks and offline feeder replay. Incident links identify the feeder, input and evidence record.
+- Commissioning supports separate direct and EMS targets, CGMES 3.0 radial feeder imports and topology-only review. Operators can search stations, equipment, premises and control assignments.
+- Receive-only IEC 104 telemetry produces replayable shadow proposals. The desk displays signed measurements, data gaps, decision thresholds and source readings.
+- Plant reviews support synthetic controllability checks, work-order search, dated retests and evidence handoff.
+- The development lab exercises Control Measures v1 over mutual TLS, per-target receipts, ingress reconciliation, CLS.EEDI and OpenADR 3.1 site caps. The household simulator exercises EEBUS LPC.
+- `fmsd flex request|order|settle` asks the local flexibility market before § 14a control acts. `fms::congestion::assess` gives each ISP's forecast flow through one asset with its P95 band; offers are ordered cheapest per watt-ISP first with the smallest sufficient activation factor, the shortfall is reported, and D-Prognosis orders are settled per UFTP § 2.6. The same files give the same documents.
+- The `flex` adapter maps UFTP to `flex-request@1`, `flex-order@1` (unscaled, as on the wire), `flex-settlement@1` and `flex-offer@1`; it returns documents, and reproduces UFTP § 2.6's settlement byte for byte.
+- `fmsd serve-register` serves `flex-register@1` over TLS 1.3 mutual TLS; each client certificate is pinned to the operator or one provider, who sees only its own units.
+- `fmsd monitor --tls-dir` reads a station over IEC 62351-3 mutual TLS; plain IEC 104 stays loopback-only. The desk shows the TLS session or the refused handshake.
+- `fmsd erasure` answers an `erasure@1` event with `none-held`, `anonymised` or `retained` (BK6-22-300 Anlage 1 Ziffer 7.3), or exits 3 while an export still holds the premises. Inputs are never changed.
+- Every event names its closed schema or profile URN and its classification, set in one table that builds every envelope; an inbound event with an unknown classification is refused. Every MCP tool declares its autonomy level (`x-mcp`, all `read`).
+- An `fmsd` image for linux/amd64 and linux/arm64 (distroless, non-root) with an SBOM and provenance at `ghcr.io/hupe1980/fmsd`. Each release attaches `openapi.json`. `platform.toml` declares fms to the Open Utility Stack.
+- `AGENTS.md` lists the build commands, the rules an agent works under and what it must never touch.
+- Reference-day runs export telemetry for Chronix. Paired feeder replay identifies the first changed decision or observation.
 
 ### Changed
 
-- 0.1.0 was a name reservation without an API.
+- The OpenADR site cap is written by `flexibility::openadr::event` in exact kW from whole watts. The lab's OpenADR and CLS.EEDI peers decode with `flexibility`.
+- Dependencies: jiff 1, openadr 0.11, flexibility 0.2, energy-api 0.48, cls-eedi 0.2, cim-kit 0.6, reqwest 0.13 and sha2 0.11, as caret requirements.
+- Webhooks are signed with `standardwebhooks`. `FMS_WEBHOOK_SECRET` takes up to four space-separated secrets for rotation, each 24 to 64 bytes.
+- The operator desk uses Tailwind CSS for navigation, forms and feeder summaries. Each view shows its operating mode when available.
+- Rust 1.96 is the minimum supported toolchain.
+- Feeder export v2 requires explicit device participation and target membership. Commissioned commands record their target floor and expire before a participation change. Fractional-watt floors round upwards.
+- Command evidence includes the original decision time and typed measurement references. Commissioned releases retain the original assignment. Regenerate incompatible development logs from their inputs.
+- The Control Measures adapter withholds future, expired or over-five-minute first submissions and rejects a changed resource or control mode.
+- Monthly reporting uses `fms publish review` and `fms publish export`. A field export requires a reconciled month and independent approval tied to the reviewed inputs.
+
+### Fixed
+
+- CIM feeder import refusals name the line and column. A cut-off file is `truncated`, a second description of one object `duplicate-mrid`, and an unbound namespace prefix is refused.
+- Voltage decisions identify the affected node, including on feeders with an asset named `voltage`. Voltage shortfalls report the remaining deficit in per unit.
+- Fractional evidence values replay correctly when another dependency enables arbitrary-precision JSON.
+- Exact premises lookup and feeder checks prevent a register from a different feeder appearing alongside incident evidence. Returning to a replay restores the selected trend row or incident search.
+
+## [0.2.0] — 2026-11-22
+
+- Introduced the radial grid model, estimator, § 14a floor calculation, dispatch state machine and SHA-256 evidence chain.
+- Added the closed-loop simulator, seven reference days, evidence and reporting CLI, and native packaging workflows.
+- Version 0.1.0 reserved the crate name.

@@ -1,69 +1,41 @@
 +++
 title = "Getting started"
-description = "Install the CLI, run a reference day, keep its evidence, publish the month."
+description = "Run the operator desk, simulate a feeder day and verify the evidence."
 weight = 1
 +++
 
-## Install
+## Build from source
 
-```console
-$ brew install hupe1980/tap/fms
+With Rust 1.96 or newer, run these commands from the workspace root. The desk includes a synthetic feeder and two recorded EMS responses.
+
+```sh
+cargo install --locked --path crates/fms
+cargo install --locked --path services/fmsd
+fmsd serve --demo partial-delivery --port 0
 ```
 
-Or with Rust 1.88 or newer, `cargo install fms`. Prebuilt binaries for Linux (static), macOS and
-Windows, with checksums, are on the [releases page](https://github.com/hupe1980/fms/releases). The library alone is `cargo add fms --no-default-features`.
+Open the printed investigation URL. Select each target’s reply, then inspect the next transformer reading. Press Ctrl-C to stop the service. [Partial-delivery walkthrough](@/docs/operator.md#inspect-a-recorded-partial-delivery)
 
 ## Run a day
 
-```console
-$ fms days
-$ fms sim cold-snap
+```sh
+fms days
+fms sim cold-snap
 ```
 
-The simulator builds a 400 kVA feeder with 96 households, gives some of them heat pumps,
-wallboxes, PV and batteries, and runs a January day twice: once without an FMS, once with one.
-The FMS sees what a DSO sees:
-
-- 30 % of the households through their smart meter gateways, one minute late;
-- the transformer measured at the Ortsnetzstation;
-- profiles for everyone else.
-
-It never sees the hidden truth it is judged against.
-
-Read the report from the top:
-
-1. **The chart.** The transformer over the day, with (solid) and without (light).
-2. **Congested.** Minutes any cable or the transformer spent above its rating, or a node below
-   the voltage limit.
-3. **FMS.** Every command by cause: relieve, restore, renew. Below it, how many households were
-   reduced, the energy curtailed, and two checks that must be zero. "Below the floor" is
-   recomputed from the log. "Below the EMS's own minimum" is what each household's energy
-   manager counted.
-4. **Grid state.** The metered share against what VDE FNN Hinweis 2e asks for this measurement
-   setup, and how far the FMS's belief was from the truth.
-5. **VNBdigital.** The row this day would add to the monthly publication.
-
-`fms sim all` runs all seven days as a table. `--seed` gives another feeder and other weather,
-and `--json` gives the full report.
+Compare the transformer loading and congestion minutes with and without control. The floor checks count limits below the guaranteed minimum. Use `fms sim all` for all seven reference days or `--seed` to try another simulated feeder. [Simulator inputs and scenarios](@/docs/simulator.md)
 
 ## Keep the evidence
 
-```console
-$ fms sim cold-snap --out day/
-$ fms verify day/evidence.jsonl
-✓ 1351 records, chain intact
-  head fb147b5f4f73…
-$ fms explain day/evidence.jsonl H101c
-$ fms publish day/evidence.jsonl --connections day/connections.json --month 2026-01
+```sh
+fms sim cold-snap --out day/
+fms verify day/evidence.jsonl
+fms explain day/evidence.jsonl H101c
+fms publish review --manifest day/reporting-month.json
 ```
 
-`evidence.jsonl` is the log a real deployment keeps: every command, release, refusal, alarm and
-state change, each record chained to the one before it. `explain` shows one customer what the
-Festlegung entitles them to see. `publish` writes the month's row in the BDEW format for
-VNBdigital.
+`verify` checks the recorded chain. `explain` shows one connection’s decisions. The reporting review identifies missing coverage because the simulation supplies one day of the month. [Reporting review and export](@/docs/evidence.md#review-a-reporting-month)
 
-## Next
+## Try a corrected feeder
 
-- [How it works](@/docs/how-it-works.md): the four planes.
-- [The rules](@/docs/rules.md): which clause each number comes from.
-- [Floor calculator](@/floor.md): what one connection is owed.
+Write the bundled exports with `fmsd example baseline --out baseline.json` and `fmsd example corrected --out corrected.json`. Run `fmsd compare baseline.json corrected.json` to find the first changed decision. This example returns exit code 1. [Open the changed decision in the desk](@/docs/feeder-replay.md#rehearse-a-handoff-with-the-installed-service)

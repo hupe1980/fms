@@ -1,6 +1,6 @@
 +++
 title = "How it works"
-description = "Four planes over one sans-IO core: grid state, decision, dispatch, evidence."
+description = "Follow a measurement through estimation, control, dispatch tracking and evidence."
 weight = 2
 +++
 
@@ -16,9 +16,7 @@ profiles     ─▶ (estimator)  mean + σ     (controllers) + reasons (tracker)
 
 `Engine::step(input, now)` takes one input and the time, and returns what it caused. It owns no
 socket, thread, database or clock. Measurements, profiles, acknowledgements, a lost channel and
-an operator's instruction are inputs. A `Tick` runs a control cycle. Because nothing hidden goes
-in, a reduction can be replayed from its log. The simulator runs the very same engine that a
-service would.
+an operator's instruction are inputs. A `Tick` runs a control cycle. Replay the original timestamped inputs to reproduce the decision. The simulator and edge service use the same engine.
 
 ## The cycle
 

@@ -9,11 +9,6 @@
   <article class="prose">
     <h1>{{ section.title }}</h1>
     {{ section.content | safe }}
-    <div class="cards">
-      {% for p in section.pages %}
-      <a class="card" href="{{ p.permalink }}"><strong>{{ p.title }}</strong><span>{{ p.description }}</span></a>
-      {% endfor %}
-    </div>
   </article>
 </div>
 {% endblock content %}

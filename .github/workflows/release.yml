@@ -1,13 +1,7 @@
 name: Release
 
-# Push an annotated tag to cut a release — crates.io, binaries, the release page, and the
-# Homebrew formula in hupe1980/homebrew-tap (`brew install hupe1980/tap/fms`):
-#
-#   just release-check
-#   git tag -a v0.2.0 -m 'v0.2.0' && git push origin v0.2.0
-#
-# `workflow_dispatch` runs everything except the irreversible steps (crates.io, the release
-# page), so the whole pipeline can be rehearsed on a branch before a tag exists.
+# Version tags publish the crate, native archives, the REST contract, the fmsd image and the Homebrew formula.
+# Manual runs rehearse the build and packaging steps.
 on:
   push:
     tags: ["v*"]
@@ -16,7 +10,6 @@ on:
 permissions:
   contents: read
 
-# One release at a time, and never cancelled: a half-finished publish is worse than a slow one.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -25,7 +18,6 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Everything that can say "no" cheaply, before six machines start building.
   guard:
     name: guard
     runs-on: ubuntu-latest
@@ -36,12 +28,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
 
-      # A crates.io version is immutable and a tag is not, so the tag is checked against the
-      # manifest rather than the other way round.
       - name: The tag and Cargo.toml must agree
         id: version
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "fms") | .version')
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [ "${{ github.event_name }}" = "push" ]; then
             tag="${GITHUB_REF_NAME}"
@@ -55,31 +45,23 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "releasing $tag"
 
-      # The release note is the changelog entry; a version without one is not ready.
       - name: CHANGELOG.md has an entry for this version
         run: grep -q "^## \[${{ steps.version.outputs.version }}\]" CHANGELOG.md
 
-      # The packaged crate is not the working tree: `include` keeps src/, the README, the
-      # changelog and the licences. A crate that only builds because of a file it does not ship
-      # fails here, not on crates.io — and the list shows that no internal note slipped in.
       - name: The published package builds from what it ships
-        run: cargo publish --dry-run --locked
+        run: cargo publish -p fms --dry-run --locked
       - name: Show what would be published
         run: |
-          cargo package --list --locked | tee files.txt
+          cargo package -p fms --list --locked | tee files.txt
           if grep -E '^(concepts|specs|\.specify|\.claude|site|tests)/' files.txt; then
             echo "::error::the package would ship internal or test files"; exit 1
           fi
 
-  # The release gate is CI itself — fmt, clippy, every test, the pandapower oracle, MSRV,
-  # cargo-deny — invoked rather than copied.
   ci:
     name: ci
     needs: guard
     uses: ./.github/workflows/ci.yml
 
-  # The `fms` binary for a DSO's laptop or a jump host without a Rust toolchain. No C
-  # dependencies, so every target builds natively.
   binaries:
     name: fms ${{ matrix.target }}
     needs: [guard, ci]
@@ -102,10 +84,10 @@ jobs:
           targets: ${{ matrix.target }}
       - if: matrix.packages
         run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
-      - run: cargo build --release --locked --bin fms --target ${{ matrix.target }}
+      - run: python tests/edge_build.py ${{ matrix.target }}
 
-      # Every target is built on its own architecture, so the binary in the archive is also the
-      # binary that runs a reference day here: an archive nobody ran is a guess.
+      - run: cargo build --release --locked -p fms-lab --target ${{ matrix.target }}
+
       - name: Package
         shell: bash
         run: |
@@ -113,16 +95,23 @@ jobs:
           mkdir -p "dist/$name"
           if [ "${{ runner.os }}" = "Windows" ]; then bin=fms.exe; else bin=fms; fi
           cp "target/${{ matrix.target }}/release/$bin" "dist/$name/$bin"
+          daemon="fmsd${bin#fms}"
+          cp "target/${{ matrix.target }}/release/$daemon" "dist/$name/$daemon"
           [ "$bin" = fms ] && strip "dist/$name/$bin" || true
+          cp services/fmsd/README.md "dist/$name/OPERATOR.md"
           cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
           "./dist/$name/$bin" --version
           "./dist/$name/$bin" sim pv-noon > /dev/null
           cd dist
           if [ "${{ runner.os }}" = "Windows" ]; then
-            7z a "$name.zip" "$name" > /dev/null
+            archive="$name.zip"
+            7z a "$archive" "$name" > /dev/null
           else
-            tar -czf "$name.tar.gz" "$name"
+            archive="$name.tar.gz"
+            COPYFILE_DISABLE=1 tar -czf "$archive" "$name"
           fi
+
+          python ../tests/edge_archive.py "$archive" "../target/${{ matrix.target }}/release/fms-lab${bin#fms}"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -132,16 +121,12 @@ jobs:
             dist/*.zip
           if-no-files-found: error
 
-  # The only step that cannot be taken back. It runs once the gate has passed, the dry run has
-  # succeeded, and every binary has been built and has run a day.
   crates-io:
     name: crates.io
     needs: [guard, ci, binaries]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    # crates.io Trusted Publishing: the job exchanges its OIDC identity for a short-lived token,
-    # so no registry secret is stored. Put a required reviewer on the environment if a publish
-    # should need a human.
+    # Use the job’s OIDC identity for crates.io Trusted Publishing.
     environment: crates-io
     permissions:
       contents: read
@@ -149,8 +134,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # A version already on crates.io — published by hand, or by an earlier run whose later
-      # jobs failed — is not published again; the release page still follows.
+      # Skip an existing crate version so a rerun can finish the remaining release steps.
       - name: Is this version already published?
         id: published
         run: |
@@ -163,12 +147,11 @@ jobs:
       - uses: rust-lang/crates-io-auth-action@v1
         if: steps.published.outputs.skip != 'true'
         id: auth
-      - run: cargo publish --locked
+      - run: cargo publish -p fms --locked
         if: steps.published.outputs.skip != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
-  # Last: the release page is the announcement, so it goes up once the crate is installable.
   github-release:
     name: github release
     needs: [guard, binaries, crates-io]
@@ -182,10 +165,11 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      # Whoever downloads a binary should be able to check it without trusting the page.
+      - name: The REST contract ships with the release
+        run: cp services/fmsd/openapi.json artifacts/openapi.json
       - name: Checksums
         working-directory: artifacts
-        run: sha256sum -- *.tar.gz *.zip > SHA256SUMS
+        run: sha256sum -- *.tar.gz *.zip openapi.json > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: sha256sums
@@ -208,12 +192,82 @@ jobs:
             --verify-tag \
             artifacts/*
 
-  # Homebrew: Formula/fms.rb in hupe1980/homebrew-tap, for a release only (a `-` in the version
-  # is a pre-release). Owner setup, once: install the tap's GitHub App (the one rustberg and
-  # iec61850-kit use — contents read/write on hupe1980/homebrew-tap only) on this repository too,
-  # and create a GitHub environment `homebrew` (deployment rule: tags `v*`) holding its
-  # HOMEBREW_APP_ID and HOMEBREW_APP_PRIVATE_KEY. Actions are pinned by commit because this job
-  # holds a write token.
+  # fmsd as an OCI image, built natively per architecture with an SBOM and SLSA provenance,
+  # pushed by digest and merged into one multi-architecture tag. Manual runs build only.
+  image:
+    name: image ${{ matrix.arch }}
+    needs: [guard, ci]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, os: ubuntu-latest }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          sbom: true
+          provenance: mode=max
+          outputs: ${{ github.event_name == 'push' && format('type=image,name=ghcr.io/{0}/fmsd,push-by-digest=true,name-canonical=true,push=true', github.repository_owner) || 'type=cacheonly' }}
+      - if: github.event_name == 'push'
+        run: |
+          mkdir -p digests
+          touch "digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+
+  image-manifest:
+    name: image manifest
+    needs: [guard, image, github-release]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - working-directory: digests
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/fmsd
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          sources=()
+          for digest in *; do sources+=("$IMAGE@sha256:$digest"); done
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" "${sources[@]}"
+          docker buildx imagetools inspect "$IMAGE:$VERSION"
+
+  # The homebrew environment needs HOMEBREW_APP_ID and HOMEBREW_APP_PRIVATE_KEY.
+  # Restrict it to version tags and scope the installation to the tap repository.
   tap:
     name: homebrew tap
     needs: [guard, github-release]
@@ -228,7 +282,6 @@ jobs:
         with:
           name: sha256sums
           path: dist
-      # A short-lived installation token that can write to the tap and nothing else.
       - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         id: app-token
         with:
@@ -256,8 +309,6 @@ jobs:
             git push
           fi
 
-  # What a user gets from the tap installs, passes its own test (a floor and a reference day),
-  # and reports the version that was tagged — on clean machines.
   brew:
     name: brew install ${{ matrix.os }}
     needs: [guard, tap]

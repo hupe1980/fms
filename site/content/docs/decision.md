@@ -1,6 +1,6 @@
 +++
 title = "Decision"
-description = "One controller per asset, one depth for everyone, stepwise back — and an honest shortfall."
+description = "How the engine allocates reductions, restores demand and reports a remaining shortfall."
 weight = 5
 +++
 
@@ -39,8 +39,7 @@ out is a legal limit: its release is never deferred.
 ## When the floors are not enough
 
 If even α = 1 cannot keep an asset within its *rating*, the controller stays at the floors and
-raises `Shortfall` with the kilowatts missing. It never cuts deeper. A month with an hour of
-shortfall proposes *Netzausbau* in the publication. The `beyond-14a` day shows it.
+reports the remaining thermal shortfall in kW. A voltage shortfall records the affected node and remaining deficit in per unit. The simulation’s monthly preview proposes *Netzausbau* for an asset with at least an hour of shortfall. The `beyond-14a` day shows it.
 
 ## Operators
 

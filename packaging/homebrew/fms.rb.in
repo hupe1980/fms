@@ -24,14 +24,18 @@ class Fms < Formula
   end
 
   def install
-    bin.install "fms"
-    doc.install "README.md", "CHANGELOG.md"
+    bin.install "fms", "fmsd"
+    doc.install "README.md", "CHANGELOG.md", "OPERATOR.md"
   end
 
   def caveats
     <<~EOS
       Run a reference day — a January cold snap, with and without the FMS:
         fms sim cold-snap
+      Inspect the recorded channel outage in your browser:
+        fmsd serve --demo
+      Write the synthetic mixed feeder to a new file:
+        fmsd example baseline --out baseline.json
       Every day at once:
         fms sim all
     EOS
@@ -39,6 +43,8 @@ class Fms < Formula
 
   test do
     assert_match "fms #{version}", shell_output("#{bin}/fms --version")
+    assert_match "Synthetic feeder export", shell_output("#{bin}/fmsd example baseline --out baseline.json")
+    assert_path_exists testpath/"baseline.json"
     # The Mindestleistung of BK6-22-300 Ziff. 4.5.2 for a 9 kW heat pump and an 11 kW wallbox.
     assert_match "7.56 kW", shell_output("#{bin}/fms floor heat-pump:9 wallbox:11")
     assert_match "below the floor 0", shell_output("NO_COLOR=1 #{bin}/fms sim pv-noon")
