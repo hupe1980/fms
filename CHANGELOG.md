@@ -1,8 +1,8 @@
 # Changelog
 
-## [0.3.2] — 2026-11-29
+## [0.3.3] — 2026-11-29
 
-The first release of these changes: `v0.3.0` and `v0.3.1` were tagged but never published.
+The first release of these changes: `v0.3.0` to `v0.3.2` were tagged but never published.
 
 ### Added
 
@@ -28,6 +28,7 @@ The first release of these changes: `v0.3.0` and `v0.3.1` were tagged but never 
 
 - The OpenADR site cap is written by `flexibility::openadr::event` in exact kW from whole watts. The lab's OpenADR and CLS.EEDI peers decode with `flexibility`.
 - Dependencies: jiff 1, openadr 0.11.1, flexibility 0.2, energy-api 0.48, cls-eedi 0.2, cim-kit 0.6, reqwest 0.13 and sha2 0.11, as caret requirements.
+- `reconcile-ingress` compares the controller's and the receiver's clocks with a stated tolerance (`--clock-tolerance-ms`, default 1000) instead of none, so ordinary skew between hosts is not reported as `clock-reversed`.
 - Webhooks are signed with `standardwebhooks`. `FMS_WEBHOOK_SECRET` takes up to four space-separated secrets for rotation, each 24 to 64 bytes.
 - The operator desk uses Tailwind CSS for navigation, forms and feeder summaries. Each view shows its operating mode when available.
 - Rust 1.96 is the minimum supported toolchain.

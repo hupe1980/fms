@@ -33,6 +33,11 @@ pub(super) struct Options {
     /// Independently retained SHA-256 of the exact transcript bytes.
     #[arg(long)]
     expect_sha256: Option<String>,
+    /// How far the receiver's clock may run behind the controller's before an observation
+    /// counts as clock-reversed. The two clocks are different hosts' (or processes'); use 0
+    /// only where both read one clock.
+    #[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u64).range(0..=60_000))]
+    clock_tolerance_ms: u64,
     /// Emit the structured reconciliation report.
     #[arg(long)]
     json: bool,
@@ -63,6 +68,7 @@ struct Report {
     outcome: &'static str,
     controller_head: String,
     transcript_sha256: String,
+    clock_tolerance_seconds: f64,
     orders: Vec<OrderResult>,
 }
 
@@ -166,6 +172,7 @@ fn compare(options: &Options) -> Result<Report> {
     let digest = hex(&Sha256::digest(text.as_bytes()));
     crate::check_anchor(&digest, options.expect_sha256.as_deref(), "transcript SHA-256")?;
     let mut receiver = observations(&text)?;
+    let tolerance = options.clock_tolerance_ms as f64 / 1000.0;
     let mut orders = Vec::new();
     for order in controller(&log)? {
         let rows = order.reference.and_then(|r| receiver.remove(&r)).unwrap_or_default();
@@ -181,7 +188,7 @@ fn compare(options: &Options) -> Result<Report> {
             match rows.as_slice() {
                 [] => "missing",
                 [row] if row.operation != order.operation || Some(row.resource.as_str()) != order.resource.as_deref() => "mismatch",
-                [_] if pair.is_some_and(|(issued, row)| row.received_at < issued) => "clock-reversed",
+                [_] if delta.is_some_and(|d| d < -tolerance) => "clock-reversed",
                 [_] => "matched",
                 _ => "duplicate",
             }
@@ -204,7 +211,7 @@ fn compare(options: &Options) -> Result<Report> {
         });
     }
     let outcome = if orders.iter().all(|o| matches!(o.status, "matched" | "withheld")) { "reconciled" } else { "discrepancy" };
-    Ok(Report { outcome, controller_head: log.head().into(), transcript_sha256: digest, orders })
+    Ok(Report { outcome, controller_head: log.head().into(), transcript_sha256: digest, clock_tolerance_seconds: tolerance, orders })
 }
 
 fn render(report: &Report, json: bool) -> Result<()> {
@@ -213,7 +220,11 @@ fn render(report: &Report, json: bool) -> Result<()> {
         serde_json::to_writer_pretty(&mut out, report)?;
         writeln!(out)?;
     } else {
-        writeln!(out, "MSB ingress · {}\nController head   {}\nTranscript SHA-256 {}", report.outcome, report.controller_head, report.transcript_sha256)?;
+        writeln!(
+            out,
+            "MSB ingress · {}\nController head   {}\nTranscript SHA-256 {}\nClock tolerance   {} s",
+            report.outcome, report.controller_head, report.transcript_sha256, report.clock_tolerance_seconds
+        )?;
         for entry in &report.orders {
             let reference = entry.order_reference.map_or_else(|| "unrecorded".into(), |r| r.to_string());
             writeln!(out, "{}  {}", entry.status, reference)?;

@@ -121,7 +121,7 @@ An independent receiver can export the same version 1 JSONL format. Write one ne
 {"version":1,"order_reference":"f62898e6-940f-4e5d-a32e-803282dd9fae","resource":"C1137355923","operation":{"kind":"limit","watts":7560},"received_at":"2026-11-24T08:01:02.123Z"}
 ```
 
-The two timestamps belong to different observers. The controller reads its clock immediately before the issue check. The MSB reads its clock when the authenticated application admits the command, before it returns HTTP 202. A negative difference flags clock ordering for investigation. A timing qualification needs observer clock uncertainty and agreed timestamp locations. Equipment response needs a downstream measurement. [RFC 7679 §3.7](https://www.rfc-editor.org/rfc/rfc7679.html#section-3.7)
+The two timestamps belong to different observers. The controller reads its clock immediately before the issue check. The MSB reads its clock when the authenticated application admits the command, before it returns HTTP 202. A receiver more than `--clock-tolerance-ms` (default 1000) behind the controller is `clock-reversed`; within it, the order matches and the report keeps the measured difference and the tolerance. Use `0` only when both read one clock. A timing qualification needs observer clock uncertainty and agreed timestamp locations. Equipment response needs a downstream measurement. [RFC 7679 §3.7](https://www.rfc-editor.org/rfc/rfc7679.html#section-3.7)
 
 ## Rehearse partial delivery to two EMS targets
 

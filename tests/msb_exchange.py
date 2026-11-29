@@ -150,7 +150,9 @@ def check_ingress(log, transcript, other):
         variant.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     first, *rest = captured
     issued = datetime.fromisoformat(matched[0]["expected"]["issue_checked_at"].replace("Z", "+00:00"))
-    just_before_issue = (issued - timedelta(microseconds=1)).isoformat()
+    # Two clocks: the default tolerates a receiver up to 1 s behind the controller.
+    within_tolerance = (issued - timedelta(milliseconds=999)).isoformat()
+    just_before_issue = (issued - timedelta(seconds=2)).isoformat()
     for rows, status in [
         (rest, "missing"), ([first, first, *rest], "duplicate"),
         ([{**first, "resource": other}, *rest], "mismatch"),
@@ -163,7 +165,10 @@ def check_ingress(log, transcript, other):
         entry, = [r for r in reconcile(log, variant, 1) if r["status"] == status]
         assert status in reconcile(log, variant, 1, human=True)
         if status == "clock-reversed":
-            assert -0.001 < entry["receiver_minus_controller_seconds"] < 0
+            assert -2.001 < entry["receiver_minus_controller_seconds"] < -1.999
+    write([{**first, "received_at": within_tolerance}, *rest])
+    assert all(r["status"] == "matched" for r in reconcile(log, variant, 0)), "a receiver 999 ms behind is within the default tolerance"
+    assert any(r["status"] == "clock-reversed" for r in reconcile(log, variant, 1, "--clock-tolerance-ms", "0"))
     for invalid in [{**first, "version": 2}, {**first, "operation": {"kind": "release", "watts": 3}},
                     {**first, "credential": TOKEN}, {**first, "received_at": "yesterday"}]:
         write([invalid])
