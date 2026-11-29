@@ -1,6 +1,6 @@
 name: Release
 
-# Version tags publish the crate, native archives, the REST contract, the fmsd image and the Homebrew formula.
+# Version tags publish the crates, native archives, the REST contract, the fmsd image and the Homebrew formula.
 # Manual runs rehearse the build and packaging steps.
 on:
   push:
@@ -48,8 +48,8 @@ jobs:
       - name: CHANGELOG.md has an entry for this version
         run: grep -q "^## \[${{ steps.version.outputs.version }}\]" CHANGELOG.md
 
-      - name: The published package builds from what it ships
-        run: cargo publish -p fms --dry-run --locked
+      - name: The published packages build from what they ship
+        run: cargo publish -p fms -p fms-adapters --dry-run --locked
       - name: Show what would be published
         run: |
           cargo package -p fms --list --locked | tee files.txt
@@ -134,21 +134,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # Skip an existing crate version so a rerun can finish the remaining release steps.
-      - name: Is this version already published?
+      # Publish only what is not on crates.io yet, so a rerun can finish the remaining steps.
+      - name: Which crates are already published?
         id: published
         run: |
-          status=$(curl -s -o /dev/null -w '%{http_code}' -A "fms release workflow" \
-            "https://crates.io/api/v1/crates/fms/${{ needs.guard.outputs.version }}")
-          if [ "$status" = 200 ]; then
-            echo "::notice::fms ${{ needs.guard.outputs.version }} is already on crates.io; not publishing"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
+          todo=""
+          for crate in fms fms-adapters; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' -A "fms release workflow" \
+              "https://crates.io/api/v1/crates/$crate/${{ needs.guard.outputs.version }}")
+            if [ "$status" = 200 ]; then
+              echo "::notice::$crate ${{ needs.guard.outputs.version }} is already on crates.io"
+            else
+              todo="$todo -p $crate"
+            fi
+          done
+          echo "packages=$todo" >> "$GITHUB_OUTPUT"
       - uses: rust-lang/crates-io-auth-action@v1
-        if: steps.published.outputs.skip != 'true'
+        if: steps.published.outputs.packages != ''
         id: auth
-      - run: cargo publish -p fms --locked
-        if: steps.published.outputs.skip != 'true'
+      - run: cargo publish ${{ steps.published.outputs.packages }} --locked
+        if: steps.published.outputs.packages != ''
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 

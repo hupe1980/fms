@@ -7,7 +7,7 @@ FMS is a Flexibilitätsmanagementsystem for distribution grids (§ 14a EnWG, BK6
 | Path | What |
 |---|---|
 | `crates/fms` | The published decision core and the `fms` CLI. Pure: no socket, database or clock (constitution I). No stack profiles, URNs or `contracts/` here. |
-| `crates/fms-adapters` | Unpublished adapters: CIM import, IEC 104 telemetry, Control Measures, OpenADR, and the flexibility-market profiles (`flex`) |
+| `crates/fms-adapters` | Published adapters: CIM import, IEC 104 telemetry (IEC 62351-3), Control Measures, OpenADR, the flexibility-market profiles (`flex`), `flex-register@1` and `erasure@1`. Documents only, no envelopes |
 | `services/fmsd` | The edge service: operator desk, REST (`openapi.json`), MCP, signed webhooks, the one event catalogue, offline commands (`erasure`, `import-cim`, …). Image: `Dockerfile` |
 | `desk/` | The operator desk (React, TypeScript, biome, Playwright) |
 | `tools/fms-lab` | Protocol rehearsals against real peer crates |
@@ -35,7 +35,7 @@ The `flex` tests run the umbrella's `contracts/check.py` when `../open-utility-s
 - **G7, CE-6.** Every emitted event declares its schema and classification in one table, `services/fmsd/src/review/events.rs`, which builds every envelope and checks every inbound one. `fms-adapters` returns documents only. Anything about one connection in a home is `confidential` / `GDPR` / `standard`. An unknown inbound classification is refused.
 - **G8.** Webhooks are signed with Standard Webhooks (`whsec_` secrets); never log or commit a secret.
 - **G9.** Depend on standalone and standards crates, never on another platform's crate. The one exception is `energy-api` (mako's), until mako publishes it standalone.
-- **D-018.** `uftp` and `flexibility` know nothing of the stack. The profile mapping lives in `fms-adapters`, which stays `publish = false`.
+- **D-018.** `uftp` and `flexibility` know nothing of the stack. The profile mapping lives in `fms-adapters`, never in `fms`, which stays free of profiles and URNs.
 
 ## Never touch without a human
 

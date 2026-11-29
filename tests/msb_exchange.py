@@ -116,7 +116,7 @@ def check_field_block(path, head):
 
 def reconcile(log, transcript, expected_exit, *options, human=False):
     args = [DAEMON, "reconcile-ingress", log, transcript, *options]
-    result = subprocess.run(args if human else [*args, "--json"], capture_output=True, text=True, timeout=10)
+    result = subprocess.run(args if human else [*args, "--json"], capture_output=True, text=True, encoding="utf-8", timeout=10)
     assert result.returncode == expected_exit, (result.stderr, result.stdout, args)
     if expected_exit == 2:
         assert not result.stdout and result.stderr and TOKEN not in result.stderr

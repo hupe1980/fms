@@ -7,7 +7,7 @@ target = ["--target", sys.argv[1]] if len(sys.argv) > 1 else []
 root = Path(__file__).resolve().parents[1]
 tree = subprocess.check_output(
     ["cargo", "tree", "--locked", "-p", "fmsd", "-e", "normal,build", "--prefix", "none",
-     "--format", "{p}|{f}", *target], cwd=root, text=True,
+     "--format", "{p}|{f}", *target], cwd=root, text=True, encoding="utf-8",
 )
 for line in tree.splitlines():
     package, _, feature_list = line.partition("|")

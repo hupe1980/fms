@@ -15,7 +15,7 @@ from review_service import fetch, mcp_client, serving
 
 def rehearse(binary, directory):
     def run(*args, expected=0):
-        p = subprocess.run([binary, *args], cwd=directory, capture_output=True, text=True, timeout=30)
+        p = subprocess.run([binary, *args], cwd=directory, capture_output=True, text=True, encoding="utf-8", timeout=30)
         assert p.returncode == expected, (args, p.returncode, p.stdout, p.stderr)
         return p.stdout
 
@@ -75,13 +75,13 @@ def partial_delivery_demo(binary, directory):
     ]:
         result = subprocess.run(
             [binary, "serve", "--port", "0", *flags], cwd=directory, env=env,
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, encoding="utf-8", timeout=5,
         )
         assert result.returncode and diagnostic in result.stderr, (flags, result.stderr)
 
     server = subprocess.Popen(
         [binary, "serve", "--demo", "partial-delivery", "--port", "0"],
-        cwd=directory, env=env, stderr=subprocess.PIPE, text=True,
+        cwd=directory, env=env, stderr=subprocess.PIPE, text=True, encoding="utf-8",
     )
     try:
         base = server.stderr.readline().strip().removeprefix("FMS operator workspace at ").rstrip("/")
@@ -186,7 +186,7 @@ def plant_check_demo(binary, directory):
     def refuse(flags, diagnostic, token):
         env = {**os.environ, "FMS_REVIEW_TOKEN": token}
         result = subprocess.run([binary, "serve", "--port", "0", *flags], cwd=directory, env=env,
-                                capture_output=True, text=True, timeout=8)
+                                capture_output=True, text=True, encoding="utf-8", timeout=8)
         assert result.returncode != 0 and diagnostic in result.stderr, (flags, result.stderr)
 
     instruction = None
@@ -196,7 +196,7 @@ def plant_check_demo(binary, directory):
         ("plant-missing", "incomplete", "unavailable"),
     ]:
         case = directory / f"{demo}.json"
-        result = subprocess.run([binary, "example", demo, "--out", case], check=True, capture_output=True, text=True)
+        result = subprocess.run([binary, "example", demo, "--out", case], check=True, capture_output=True, text=True, encoding="utf-8")
         raw = case.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
         assert digest in result.stdout and "plant-check" in result.stdout
@@ -330,7 +330,7 @@ def plant_retest_demo(binary, directory):
     files = {"linden-no-response": fleet / "z-first.json", "linden-retest": fleet / "a-second.json"}
     for attempt, example in (("linden-no-response", "plant-no-response"), ("linden-retest", "plant-retest")):
         result = subprocess.run([binary, "example", example, "--out", files[attempt]], capture_output=True,
-                                check=True, text=True)
+                                check=True, text=True, encoding="utf-8")
         assert hashlib.sha256(files[attempt].read_bytes()).hexdigest() in result.stdout
     originals = {attempt: path.read_bytes() for attempt, path in files.items()}
     history_url = "/api/v1/plant-attempts?plant=PV-17"

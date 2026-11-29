@@ -81,11 +81,11 @@ def until(base, description, predicate, timeout=18):
 
 
 def output(*args):
-    return subprocess.check_output([EDGE, *args], env=ENV, text=True, timeout=20)
+    return subprocess.check_output([EDGE, *args], env=ENV, text=True, encoding="utf-8", timeout=20)
 
 
 def reject(args, env=ENV):
-    result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=6)
+    result = subprocess.run(args, env=env, capture_output=True, text=True, encoding="utf-8", timeout=6)
     assert result.returncode != 0 and result.stderr.strip(), result
 
 
@@ -221,7 +221,7 @@ def verify(folder):
     evidence_file = folder / "evidence.jsonl"
     wrong = "f" * 64 if head != "f" * 64 else "0" * 64
     mismatch = subprocess.run([EDGE, "replay-input", capture, "--expect-head", wrong, "--evidence", evidence_file],
-                              env=ENV, capture_output=True, text=True, timeout=20)
+                              env=ENV, capture_output=True, text=True, encoding="utf-8", timeout=20)
     assert mismatch.returncode != 0 and "replay evidence head anchor mismatch" in mismatch.stderr
     assert mismatch.stdout == "" and not evidence_file.exists()
     report = json.loads(output("replay-input", capture, "--expect-head", head, "--expect-sha256",

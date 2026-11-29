@@ -32,7 +32,7 @@ AUTH = {"Authorization": "Bearer local-test"}
 @contextmanager
 def serving(*args):
     proc = subprocess.Popen([BIN, "serve", "--port", "0", *args], env=ENV,
-                            stderr=subprocess.PIPE, text=True)
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8")
     try:
         line = proc.stderr.readline()
         if "http://" not in line:
@@ -309,7 +309,7 @@ def check_simultaneous_channels(folder):
 
     def replay(*args):
         path.write_text(json.dumps(bundle))
-        return subprocess.run([BIN, "replay-input", path, *args], capture_output=True, text=True, timeout=30)
+        return subprocess.run([BIN, "replay-input", path, *args], capture_output=True, text=True, encoding="utf-8", timeout=30)
 
     result = replay("--evidence", evidence)
     assert result.returncode == 0, result.stderr
@@ -378,7 +378,7 @@ def check_export_bounds(folder):
     out = folder / "out-of-bounds.jsonl"
 
     def rejected(diagnostic):
-        run = subprocess.run([BIN, "replay-input", path, "--evidence", out], capture_output=True, text=True, timeout=5)
+        run = subprocess.run([BIN, "replay-input", path, "--evidence", out], capture_output=True, text=True, encoding="utf-8", timeout=5)
         assert run.returncode != 0 and diagnostic in run.stderr and not out.exists()
 
     # Whitespace padding leaves this a valid JSON document.
@@ -402,7 +402,7 @@ def check_shadow_intake(folder):
     fixture = json.loads(export.read_text())
 
     def replay(path, *args):
-        return subprocess.run([BIN, "replay-input", path, *args], text=True, capture_output=True, timeout=30)
+        return subprocess.run([BIN, "replay-input", path, *args], text=True, encoding="utf-8", capture_output=True, timeout=30)
 
     first = folder / "shadow.jsonl"
     run = replay(export, "--evidence", first)
@@ -422,7 +422,7 @@ def check_shadow_intake(folder):
     assert all(event.get("to") != "confirmed" for event in events)
     assert original == repeated.read_bytes()
     assert replay(export, "--evidence", first).returncode != 0 and first.read_bytes() == original
-    private = subprocess.run([BIN, "serve", "--bundle", export], capture_output=True, text=True,
+    private = subprocess.run([BIN, "serve", "--bundle", export], capture_output=True, text=True, encoding="utf-8",
                              env={**ENV, "FMS_REVIEW_TOKEN": ""}, timeout=5)
     assert private.returncode != 0 and "FMS_REVIEW_TOKEN" in private.stderr
     with serving("--bundle", export, "--expect-sha256", digest) as base:
@@ -526,7 +526,7 @@ def check_station_directory(folder):
     args = [BIN, "serve", "--demo", "--feeder", "N-01", "--stations", manifest, "--port", "0"]
 
     def rejected(reason, env=ENV, extra=()):
-        proc = subprocess.run([*args, *extra], env=env, capture_output=True, timeout=8, text=True)
+        proc = subprocess.run([*args, *extra], env=env, capture_output=True, timeout=8, text=True, encoding="utf-8")
         assert proc.returncode != 0 and reason in proc.stderr, proc.stderr
 
     rejected("FMS_REVIEW_TOKEN", {**ENV, "FMS_REVIEW_TOKEN": ""})
@@ -665,7 +665,7 @@ def main():
             assert json.loads(peer.last_delivery[1])["source"] == "urn:fms:input:" + digest
             other = folder / "another-export.json"
             other.write_text(json.dumps({**json.loads(bundle.read_text()), "topology_revision": "north-v2"}))
-            res = subprocess.run([BIN, "serve", "--bundle", other, *webhook_args], env=ENV, capture_output=True, text=True, timeout=8)
+            res = subprocess.run([BIN, "serve", "--bundle", other, *webhook_args], env=ENV, capture_output=True, text=True, encoding="utf-8", timeout=8)
             assert res.returncode != 0 and "different receiver or source" in res.stderr
             peer.shutdown()
             with http.server.HTTPServer(("127.0.0.1", 0), Receiver) as receiver:
