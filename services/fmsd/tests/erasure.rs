@@ -48,17 +48,38 @@ fn digest(path: PathBuf) -> String {
 }
 
 #[test]
-fn a_commissioned_premises_is_never_confirmed_and_nothing_is_changed() {
+fn a_commissioned_premises_is_pending_and_nothing_is_changed() {
     let dir = workspace();
     let before = (digest(dir.path().join("feeder.json")), digest(dir.path().join("evidence.jsonl")));
+    let both = ["--export", "feeder.json", "--evidence", "evidence.jsonl"];
     for name in ["ems-1", "customer-01", "C1137355923"] {
-        let (code, out, _) = erase(dir.path(), &event(&[name]), &["--export", "feeder.json", "--evidence", "evidence.jsonl"]);
-        assert_eq!(code, Some(3), "{name}: {out}");
-        let answer: Value = serde_json::from_str(&out).unwrap();
+        let (code, out, err) = erase(dir.path(), &event(&[name]), &both);
+        assert_eq!(code, Some(3), "{name}: {err}");
+        let answer: Value = serde_json::from_str(&err).unwrap();
         assert_eq!(answer["status"], "action-required");
         assert_eq!(answer["actions"], json!([{"action": "remove-from-export", "export": "feeder.json", "premises": "H1"}]), "{name}");
+        // At once, the pending answer to forward; its own id, so the final one can follow.
+        let pending: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((pending["type"].clone(), pending["id"].clone()), (json!("de.fms.erasure.confirmed"), json!(format!("{ERASURE}/fms/pending"))));
+        assert_eq!((pending["data"]["outcome"].clone(), pending["data"]["erasure"].clone()), (json!("pending"), json!(ERASURE)));
+        let by: jiff::civil::Date = pending["data"]["expected_by"].as_str().unwrap().parse().unwrap();
+        let today: jiff::civil::Date = jiff::Timestamp::now().to_string()[..10].parse().unwrap();
+        assert!(by > today, "{by}");
+        check(dir.path(), &pending["data"]);
     }
+    let (_, out, _) = erase(dir.path(), &event(&["ems-1"]), &[&both[..], &["--expected-by", "2030-01-31"]].concat());
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["data"]["expected_by"], "2030-01-31");
+    let (code, out, err) = erase(dir.path(), &event(&["ems-1"]), &[&both[..], &["--expected-by", "2020-01-31"]].concat());
+    assert!(code == Some(1) && out.is_empty() && err.contains("in the past"), "{err}");
     assert_eq!(before, (digest(dir.path().join("feeder.json")), digest(dir.path().join("evidence.jsonl"))));
+
+    // Once the person has acted (here: the answer without the export), the final answer for
+    // the same erasure, under the id the pending one left free.
+    let (code, out, err) = erase(dir.path(), &event(&["ems-1"]), &["--evidence", "evidence.jsonl"]);
+    assert_eq!(code, Some(0), "{err}");
+    let last: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((last["id"].clone(), last["data"]["erasure"].clone()), (json!(format!("{ERASURE}/fms")), json!(ERASURE)));
+    assert_ne!(last["data"]["outcome"], "pending");
 }
 
 #[test]

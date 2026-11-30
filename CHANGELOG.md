@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.0] — 2026-11-30
+
+### Added
+
+- `fmsd flex settle --prognosis EVENT` settles against received `flex-prognosis@1` events: the one `baseline.d_prognosis` names, else the highest `revision` received before the order.
+- `erasure@1#Confirmation` `outcome: pending` with `expected_by`; `device` references.
+
+### Changed
+
+- **Breaking:** while a premises is still in an export, `fmsd erasure` prints a `pending` confirmation (id `<erasure>/<consumer>/pending`) and exits 3; the actions move to stderr.
+- Dependencies: sha2 0.11.3 (0.11.2 was yanked).
+
 ## [0.5.0] — 2026-11-30
 
 ### Changed

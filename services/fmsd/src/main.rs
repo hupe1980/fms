@@ -67,6 +67,8 @@ enum Example {
     FlexOffer,
     /// The aggregator's D-Prognosis for the heat-pump order, for flex settle.
     FlexDPrognosis,
+    /// The aggregator's flex-prognosis@1 event for the day of the heat-pump order, for flex settle.
+    FlexPrognosis,
     /// The metered power during the heat-pump order, for flex settle.
     FlexActual,
 }
@@ -157,6 +159,7 @@ fn run(args: Args) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 Example::FlexForecast => include_bytes!("../fixtures/flex-forecast.json"),
                 Example::FlexOffer => include_bytes!("../fixtures/flex-offer.json"),
                 Example::FlexDPrognosis => include_bytes!("../fixtures/flex-d-prognosis.json"),
+                Example::FlexPrognosis => include_bytes!("../fixtures/flex-prognosis.json"),
                 Example::FlexActual => include_bytes!("../fixtures/flex-actual.json"),
                 Example::Baseline => fms_adapters::feeder_export::MIXED_FEEDER,
                 Example::Corrected => fms_adapters::feeder_export::MIXED_FEEDER_CORRECTED,
@@ -172,6 +175,7 @@ fn run(args: Args) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 Example::TelemetryMap | Example::VoltageMap => "point map",
                 Example::FlexForecast => "congestion forecast",
                 Example::FlexOffer => "flex-offer@1 event",
+                Example::FlexPrognosis => "flex-prognosis@1 event",
                 Example::FlexDPrognosis | Example::FlexActual => "metered series",
                 _ => "feeder export",
             };

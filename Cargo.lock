@@ -460,7 +460,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror",
 ]
 
@@ -879,25 +879,25 @@ dependencies = [
  "cls-eedi",
  "jiff",
  "openadr",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "uftp",
 ]
 
 [[package]]
 name = "fms"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "jiff",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tempfile",
 ]
 
 [[package]]
 name = "fms-adapters"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "cim-kit",
  "energy-api",
@@ -916,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "fms-lab"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "axum",
  "axum-server",
@@ -936,7 +936,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "subtle",
  "tempfile",
  "time",
@@ -947,7 +947,7 @@ dependencies = [
 
 [[package]]
 name = "fmsd"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -967,7 +967,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "standardwebhooks",
  "subtle",
  "tempfile",
@@ -1776,7 +1776,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror",
  "tokio",
  "tower",
@@ -1803,7 +1803,7 @@ dependencies = [
  "elliptic-curve",
  "primefield",
  "primeorder",
- "sha2 0.11.2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -2237,7 +2237,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "sse-stream",
  "thiserror",
  "tokio",
@@ -2650,9 +2650,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -2858,7 +2858,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

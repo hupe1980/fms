@@ -27,6 +27,7 @@ fn workspace() -> tempfile::TempDir {
         ("flex-forecast", "forecast.json"),
         ("flex-offer", "offer.json"),
         ("flex-d-prognosis", "prognosis.json"),
+        ("flex-prognosis", "prognosis-event.json"),
         ("flex-actual", "actual.json"),
     ] {
         assert!(fmsd(dir.path(), &["example", case, "--out", file]).status.success(), "{case}");
@@ -142,6 +143,76 @@ fn what_does_not_fit_is_refused_or_skipped() {
     fs::write(dir.path().join("other.json"), serde_json::to_vec(&offer).unwrap()).unwrap();
     let out = fmsd(dir.path(), &args);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("dataschema"));
+}
+
+/// The heat-pump order, written to `order.json`.
+fn heat_pump_order(dir: &Path) -> Value {
+    let mut args = ask("order", "2026-11-30T11:00:00Z");
+    args.extend(["--offer", "offer.json"]);
+    let order = json(&fmsd(dir, &args))["orders"][0].clone();
+    fs::write(dir.join("order.json"), serde_json::to_vec(&order).unwrap()).unwrap();
+    order
+}
+
+/// A revision of the packaged prognosis event, made at `time`, with `watts` from 17:00 to 19:00.
+fn revision(dir: &Path, file: &str, revision: u64, time: &str, watts: i64) {
+    let mut event: Value = serde_json::from_slice(&fs::read(dir.join("prognosis-event.json")).unwrap()).unwrap();
+    event["id"] = json!(format!("agr-prognosis-{revision}"));
+    event["time"] = json!(time);
+    event["data"]["revision"] = json!(revision);
+    event["data"]["market"]["message_id"] = json!(format!("9e8d7c6b-5a49-4382-b1a0-f9e8d7c6b5a{revision}"));
+    event["data"]["isps"][1]["power"] = json!(watts);
+    fs::write(dir.join(file), serde_json::to_vec(&event).unwrap()).unwrap();
+}
+
+#[test]
+fn a_received_prognosis_event_is_the_baseline() {
+    let dir = workspace();
+    heat_pump_order(dir.path());
+    let settle = |baseline: &[&str]| {
+        let mut args = vec!["flex", "settle", "--order", "order.json", "--actual", "actual.json", "--at", "2026-12-02T08:00:00Z"];
+        args.extend(baseline);
+        fmsd(dir.path(), &args)
+    };
+    // The order names D-Prognosis 9e8d…a4: that one, whatever else arrived.
+    revision(dir.path(), "later.json", 3, "2026-11-30T10:30:00Z", 20_000);
+    let named = settle(&["--prognosis", "later.json", "--prognosis", "prognosis-event.json"]);
+    assert_eq!(json(&named), json(&settle(&["--d-prognosis", "prognosis.json"])), "the event and the lab file give one settlement");
+    assert!(String::from_utf8_lossy(&named.stderr).contains("9e8d7c6b-5a49-4382-b1a0-f9e8d7c6b5a4 revision 2"));
+    let missing = settle(&["--prognosis", "later.json"]);
+    assert!(
+        !missing.status.success()
+            && String::from_utf8_lossy(&missing.stderr).contains("no prognosis for ea1.2026-11.dso.example:cp-elm on 2026-12-01 is D-Prognosis")
+    );
+
+    // An order with the dprognosis@1 method: the highest revision received before the order.
+    let mut order: Value = serde_json::from_slice(&fs::read(dir.path().join("order.json")).unwrap()).unwrap();
+    order["data"]["baseline"] = json!({"method": "dprognosis@1"});
+    fs::write(dir.path().join("order.json"), serde_json::to_vec(&order).unwrap()).unwrap();
+    revision(dir.path(), "after.json", 4, "2026-11-30T11:00:01Z", 30_000);
+    revision(dir.path(), "latest.json", 3, "2026-11-30T10:30:00Z", 15_500);
+    let all = ["--prognosis", "after.json", "--prognosis", "prognosis-event.json", "--prognosis", "latest.json"];
+    let out = settle(&all);
+    let settled = json(&out);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("revision 3"), "revision 4 came after the order");
+    let isp71 = &settled["data"]["isps"][2];
+    assert_eq!((isp71["baseline_power"].clone(), isp71["delivered_flex_power"].clone()), (json!(15_500), json!(-400)));
+    assert_eq!(settled["data"]["baseline"], json!({"method": "dprognosis@1"}));
+    check(dir.path(), "flex-settlement@1", &settled["data"]);
+    assert!(!settle(&["--d-prognosis", "prognosis.json"]).status.success(), "the lab file needs a named D-Prognosis");
+
+    // Two different documents as revision 3: refused rather than settled on whichever is read.
+    revision(dir.path(), "twin.json", 3, "2026-11-30T10:45:00Z", 15_000);
+    let mut twin: Value = serde_json::from_slice(&fs::read(dir.path().join("twin.json")).unwrap()).unwrap();
+    twin["data"]["market"]["message_id"] = json!("00000000-0000-4000-8000-000000000003");
+    fs::write(dir.path().join("twin.json"), serde_json::to_vec(&twin).unwrap()).unwrap();
+    let out = settle(&["--prognosis", "latest.json", "--prognosis", "twin.json"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("two different prognoses"));
+
+    // Selected by dataschema, as every inbound event.
+    twin["dataschema"] = json!("urn:open-utility-stack:flex-offer:1");
+    fs::write(dir.path().join("twin.json"), serde_json::to_vec(&twin).unwrap()).unwrap();
+    assert!(String::from_utf8_lossy(&settle(&["--prognosis", "twin.json"]).stderr).contains("dataschema"));
 }
 
 /// `check.py <profile>` when the umbrella checkout and `uv` are present.

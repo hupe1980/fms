@@ -138,19 +138,19 @@ fms holds connections, not people, so it matches the references by id against ev
 
 | What fms holds | Exit | Answer |
 |---|---|---|
-| a premises in an export | 3 | no confirmation; `remove-from-export` names the export and the premises |
+| a premises in an export | 3 | `pending`, the final answer `expected_by` a month on (`--expected-by` to change); stderr names the export and premises to remove |
 | a reduction or other record of the connection from the last two years | 0 | `retained` until two years after the last one, under Art. 17(3)(b) GDPR with BK6-22-300 Anlage 1 Ziffer 7.1 b and 7.3 |
 | only older records | 0 | `anonymised` |
 | nothing | 0 | `none-held` |
 
-The evidence log is a hash chain and stays as it is. Erasure removes the mapping, not the chained record: once no export ties a connection id to its premises, area and postcode, a record in the log names a connection fms can no longer link to anyone. Forward `confirmation.json`, a CloudEvent `de.fms.erasure.confirmed` classified `confidential` / `GDPR` / `standard`, to the erasure's `confirm_to`.
+The evidence log is a hash chain and stays as it is. Erasure removes the mapping, not the chained record: once no export ties a connection id to its premises, area and postcode, a record in the log names a connection fms can no longer link to anyone. Forward `confirmation.json`, a CloudEvent `de.fms.erasure.confirmed` classified `confidential` / `GDPR` / `standard`, to the erasure's `confirm_to`. Forward a `pending` one at once, remove the premises from the export, then run the command again for the final answer.
 
 ## Run fmsd from the image
 
 Each release publishes `ghcr.io/hupe1980/fmsd` for linux/amd64 and linux/arm64, with an SBOM and SLSA provenance, and attaches `openapi.json`. The image runs as a non-root user in `/work`:
 
 ```sh
-docker run --rm -v "$PWD:/work" ghcr.io/hupe1980/fmsd:0.5.0 erasure erasure.json --export feeder.json --evidence evidence.jsonl
+docker run --rm -v "$PWD:/work" ghcr.io/hupe1980/fmsd:0.6.0 erasure erasure.json --export feeder.json --evidence evidence.jsonl
 ```
 
 `fmsd serve` listens on loopback only, inside the container too. Run a TLS-terminating reverse proxy in the same network namespace, such as a sidecar in one pod, and pass `--public-origin`. Do not expose the review port directly: it authenticates people with `FMS_REVIEW_TOKEN`, not other systems.

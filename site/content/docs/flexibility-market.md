@@ -33,13 +33,13 @@ fmsd flex order feeder.json --forecast forecast.json --expiration 2026-11-30T12:
 
 The heat pumps cost less per watt-ISP and are ordered in full. The wallboxes cover the 290 W still needed at activation factor 0.15, which is 300 W. `orders.json` holds one `de.fms.flex.order.sent` event for each, caused by the offer, with `shortfall: []`. Each order carries the option's power and price unscaled, as on the UFTP wire; the factor applies once, at settlement.
 
-After the day, settle the heat-pump order against the aggregator's D-Prognosis and the metered power:
+After the day, settle the heat-pump order against the metered power and the aggregator's D-Prognosis, a `flex-prognosis@1` event. Pass every one received:
 
 ```sh
-fmsd example flex-d-prognosis --out prognosis.json
+fmsd example flex-prognosis --out prognosis.json
 fmsd example flex-actual --out actual.json
 jq '.orders[0]' orders.json > order.json
-fmsd flex settle --order order.json --d-prognosis prognosis.json --actual actual.json
+fmsd flex settle --order order.json --prognosis prognosis.json --actual actual.json
 ```
 
 ISP 71 measured 15.1 kW against a 16 kW prognosis, so it delivered −900 of the ordered −1000 W, a 100 W deficiency. The `de.fms.flex.settlement.sent` event carries the UFTP § 2.6 settlement with its `settlement_digest`.
@@ -71,7 +71,17 @@ The asset's flow comes from the same branch-flow model the estimator uses, losse
 | An option that pushes power the wrong way in a congested ISP is not ordered | It would worsen what it is paid to relieve |
 | What no option covers is listed under `shortfall` per ISP | § 14a control still covers it, and the planner sees that it will |
 
-Pass `--at` for byte-identical output; message ids and order references are UUIDv5 over the inputs. Without `--at` the current time stamps the documents, and the ids stay the same. Settlement supports orders whose baseline is a D-Prognosis; FMS refuses another method rather than settle against the wrong baseline.
+Pass `--at` for byte-identical output; message ids and order references are UUIDv5 over the inputs. Without `--at` the current time stamps the documents, and the ids stay the same.
+
+## Which prognosis settles an order
+
+| Order baseline | Prognosis used |
+|---|---|
+| `d_prognosis` names one | that one |
+| method `dprognosis@1` | the highest `revision` whose event `time` is before the order's |
+| any other method | none: refused rather than settled against the wrong baseline |
+
+Only prognoses for the order's congestion point, day and ISP length, from the aggregator the order went to, count. Two different documents for the same choice are refused. stderr names the prognosis used. For the lab, `--d-prognosis FILE` takes the order's ISPs as `{"start", "watts"}` instead.
 
 ## Serve the register
 
@@ -89,4 +99,4 @@ fmsd serve-register --register register.json --clients clients.json --tls-dir tl
 
 ## How the documents map
 
-Requests, orders and settlements are UFTP 3.1 messages mapped onto the Open Utility Stack's `flex-request@1`, `flex-order@1` and `flex-settlement@1`; an offer arrives as `flex-offer@1` and becomes a UFTP FlexOffer that has passed uftp's rules. An order carries the option's power and price unscaled, as on the wire; the activation factor applies once, at settlement. `market.conversation_id` names the conversation of an answer. The mapping refuses what a profile cannot say rather than guess: a request ISP without a disposition, a baseline named twice, a `BaselineReference` that is not a method id such as `mbma@1`, a power beyond ±2^53 W, an ISP outside 1–1500, a price whose `scale` does not match its digits. A settlement's `power_deficiency` is a magnitude. Every event names its profile URN as `dataschema`; a request is `internal`, an order or settlement `confidential`, and the request, its orders and their settlements share one W3C trace (`traceparent`).
+Requests, orders and settlements are UFTP 3.1 messages mapped onto the Open Utility Stack's `flex-request@1`, `flex-order@1` and `flex-settlement@1`; an offer arrives as `flex-offer@1` and becomes a UFTP FlexOffer that has passed uftp's rules, a D-Prognosis as `flex-prognosis@1` covering the day from ISP 1 without a gap. An order carries the option's power and price unscaled, as on the wire; the activation factor applies once, at settlement. `market.conversation_id` names the conversation of an answer. The mapping refuses what a profile cannot say rather than guess: a request ISP without a disposition, a baseline named twice, a `BaselineReference` that is not a method id such as `mbma@1`, a power beyond ±2^53 W, an ISP outside 1–1500, a price whose `scale` does not match its digits. A settlement's `power_deficiency` is a magnitude. Every event names its profile URN as `dataschema`; a request is `internal`, an order or settlement `confidential`, and the request, its orders and their settlements share one W3C trace (`traceparent`).

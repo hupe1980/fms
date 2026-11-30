@@ -1,0 +1,66 @@
+[
+  {
+    "why": "a gap: ISPs 69–73 are missing",
+    "set": {
+      "isps": [
+        {
+          "start": 1,
+          "duration": 68,
+          "power": 9000000
+        },
+        {
+          "start": 74,
+          "duration": 23,
+          "power": 9000000
+        }
+      ]
+    }
+  },
+  {
+    "why": "overlapping ISP spans",
+    "set": {
+      "isps": [
+        {
+          "start": 1,
+          "duration": 70,
+          "power": 9000000
+        },
+        {
+          "start": 69,
+          "duration": 28,
+          "power": 10000000
+        }
+      ]
+    }
+  },
+  {
+    "why": "revision 0",
+    "set": {
+      "revision": 0
+    }
+  },
+  {
+    "why": "fractional watts",
+    "set": {
+      "isps": [
+        {
+          "start": 1,
+          "duration": 96,
+          "power": 9000000.5
+        }
+      ]
+    }
+  },
+  {
+    "why": "the day does not start at ISP 1",
+    "set": {
+      "isps": [
+        {
+          "start": 2,
+          "duration": 95,
+          "power": 9000000
+        }
+      ]
+    }
+  }
+]

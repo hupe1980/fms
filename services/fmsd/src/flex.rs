@@ -76,9 +76,13 @@ pub(super) struct Settle {
     /// The flex-order@1 event to settle.
     #[arg(long)]
     order: PathBuf,
-    /// The aggregator's D-Prognosis for the order's ISPs: {"start": ISP, "watts": [..]}.
-    #[arg(long)]
-    d_prognosis: PathBuf,
+    /// A flex-prognosis@1 event; repeat for each received. The order is settled against the
+    /// one its baseline names, else the highest revision received before the order.
+    #[arg(long = "prognosis", value_name = "EVENT", required_unless_present = "d_prognosis")]
+    prognoses: Vec<PathBuf>,
+    /// For the lab: the D-Prognosis for the order's ISPs as a file, {"start": ISP, "watts": [..]}.
+    #[arg(long, value_name = "FILE", conflicts_with = "prognoses")]
+    d_prognosis: Option<PathBuf>,
     /// The metered power for the same ISPs, same form.
     #[arg(long)]
     actual: PathBuf,
@@ -282,12 +286,9 @@ fn settle(s: &Settle) -> Result<ExitCode> {
     let at = s.at.unwrap_or_else(|| Timestamp::from_second(Timestamp::now().as_second()).unwrap_or(Timestamp::UNIX_EPOCH));
     let doc = flex::read_order(inbound.data)?;
     let order = flex::wire_order(&doc, at)?;
-    let Some(prognosis) = order.d_prognosis_message_id else {
-        let named = order.baseline_reference.as_deref().unwrap_or("none");
-        return Err(format!("settle needs an order with a D-Prognosis baseline; this one names {named}").into());
-    };
     let ordered = flexibility::uftp::ordered(&order, Rounding::HalfAwayFromZero)?;
     let grid = ordered.grid().clone();
+    let window = Window::new(grid.start(), grid.end())?;
     let series = |path: &Path| -> Result<Series<Power>> {
         let m: Metered = serde_json::from_slice(&bounded(path, MAX_EVENT_BYTES)?).map_err(|e| format!("{}: {e}", path.display()))?;
         let first = order.isps.iter().map(|i| i.span.start()).min().unwrap_or(0);
@@ -296,8 +297,33 @@ fn settle(s: &Settle) -> Result<ExitCode> {
         }
         Ok(Series::new(grid.clone(), m.watts.into_iter().map(Power::from_watts).collect()).map_err(|e| format!("{}: {e}", path.display()))?)
     };
-    let who = Provenance::new(order.header.meta.recipient_domain.to_string(), prognosis.to_string(), grid.start());
-    let base = flexibility::baseline::dprognosis(&Schedule::new(series(&s.d_prognosis)?, who), Window::new(grid.start(), grid.end())?)?;
+    let aggregator = order.header.meta.recipient_domain.to_string();
+    let base = if let Some(path) = &s.d_prognosis {
+        let Some(prognosis) = order.d_prognosis_message_id else {
+            let named = order.baseline_reference.as_deref().unwrap_or("none");
+            return Err(format!("--d-prognosis needs an order that names its D-Prognosis; this one names {named}").into());
+        };
+        let who = Provenance::new(aggregator, prognosis.to_string(), grid.start());
+        flexibility::baseline::dprognosis(&Schedule::new(series(path)?, who), window)?
+    } else {
+        let ordered_at: Timestamp =
+            event.get("time").and_then(Value::as_str).ok_or_else(|| format!("{}: the order event has no time", s.order.display()))?.parse()?;
+        let mut received = Vec::with_capacity(s.prognoses.len());
+        for path in &s.prognoses {
+            let event: Value = serde_json::from_slice(&bounded(path, MAX_EVENT_BYTES)?)?;
+            let inbound = events::accept(&event, "urn:open-utility-stack:flex-prognosis:1").map_err(|e| format!("{}: {e}", path.display()))?;
+            let at: Timestamp = event.get("time").and_then(Value::as_str).ok_or_else(|| format!("{}: the event has no time", path.display()))?.parse()?;
+            received.push(flex::Received { at, prognosis: flex::read_prognosis(inbound.data).map_err(|e| format!("{}: {e}", path.display()))? });
+        }
+        let prognosis = flex::baseline_prognosis(&doc, ordered_at, &received)?;
+        let day = flexibility::uftp::grid(&order.header)?;
+        let watts = prognosis.watts(day.count())?;
+        let who = Provenance::new(aggregator, prognosis.market.message_id.clone(), grid.start());
+        // The order's ISPs only, as the lab file holds them: the settlement digest covers the baseline's grid.
+        let schedule = Schedule::new(Series::new(day, watts.into_iter().map(Power::from_watts).collect())?.over(window)?, who);
+        writeln!(std::io::stderr().lock(), "baseline: flex-prognosis {} revision {}", prognosis.market.message_id, prognosis.revision)?;
+        flexibility::baseline::dprognosis(&schedule, window)?
+    };
     let settled = flexibility::settle(&base, &series(&s.actual)?, &ordered, MeasurementPoint::ConnectionPoint)?;
     let id = market::derived_id(&["flex-settlement", &doc.market.message_id, &settled.digest().to_string()]);
     let meta = uftp::Metadata::new(order.header.meta.sender_domain.clone(), order.header.meta.recipient_domain.clone(), at, id);

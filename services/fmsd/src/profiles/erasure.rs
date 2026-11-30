@@ -1,7 +1,8 @@
 //! `erasure@1` as FMS consumes it (umbrella N6; Art. 17(2) and 19 GDPR): another role erased a
 //! person and names them by references FMS received. FMS holds connections, not people, so it
-//! matches by id, and it answers with an `erasure@1#/$defs/Confirmation` only when that answer
-//! is true; otherwise it says what a person has to do first.
+//! matches by id, and it gives a final `erasure@1#/$defs/Confirmation` only when that answer
+//! is true. Where a person has to act first, it answers `pending` at once, with the date the
+//! final answer follows by, and says what the person has to do.
 //!
 //! The evidence log is a hash chain and is never rewritten (constitution VIII). FMS erases the
 //! mapping, not the chained record: once no export ties a connection id to its premises, a
@@ -9,7 +10,7 @@
 //!
 //! | What FMS holds | Answer |
 //! |---|---|
-//! | a connection in an export | no confirmation: remove it from the export |
+//! | a connection in an export | `pending` until a person removes it from the export, then the final answer |
 //! | a reduction that ended at most two years ago | `retained` until two years after the last one ended (BK6-22-300 Anlage 1 Ziffer 7.1 b, 7.3) |
 //! | only older reductions | `anonymised`: the chained records keep a connection id with no mapping |
 //! | nothing | `none-held` |
@@ -24,6 +25,9 @@ use serde_json::{Map, Value};
 pub use crate::profiles::profile::Error;
 use crate::profiles::profile::Result;
 
+/// How long a person has to act before the final answer: the month of Art. 12(3) GDPR.
+pub const ANSWER_WITHIN_MONTHS: i8 = 1;
+
 /// How long BK6-22-300 Anlage 1 Ziffer 7.3 keeps the documentation of a reduction.
 pub const RETENTION_YEARS: i16 = 2;
 
@@ -31,7 +35,8 @@ const CATEGORY: &str = "§ 14a control evidence: addressee, intensity and durati
 const NORM: &str = "Art. 17(3)(b) GDPR with BK6-22-300 Anlage 1 Ziffer 7.1 b and 7.3";
 
 /// What a reference names. A DSO meets a person as a `metering-point` (Marktlokation,
-/// Messlokation) or a `unit` (a controllable resource, an EMS target).
+/// Messlokation), a `unit` (a controllable resource, an EMS target) or a `device` (a
+/// controllable device's identifier, a meter serial).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 #[allow(missing_docs, reason = "the profile's own enumeration")]
@@ -44,6 +49,7 @@ pub enum Kind {
     Job,
     MeteringPoint,
     Unit,
+    Device,
     Other,
 }
 
@@ -122,6 +128,8 @@ pub enum Outcome {
     Anonymised,
     NoneHeld,
     Retained,
+    /// Received; a person must still act, and the final answer follows by `expected_by`.
+    Pending,
 }
 
 /// The `erasure@1#/$defs/Confirmation` document.
@@ -137,6 +145,8 @@ pub struct Confirmation {
     pub outcome: Outcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retained: Option<Vec<Retained>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_by: Option<Date>,
 }
 
 /// The `erasure@1` document an event carries.
@@ -207,14 +217,21 @@ pub enum Action {
 /// FMS's answer to one erasure.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
-    /// A confirmation that is true.
+    /// A final confirmation that is true.
     Confirm(Confirmation),
-    /// No confirmation yet: what must happen first.
-    Act(Vec<Action>),
+    /// A person must act first: the `pending` confirmation to send at once, and what must
+    /// happen before the final one.
+    Act {
+        /// `outcome: pending` with `expected_by`.
+        pending: Confirmation,
+        /// What the person has to do.
+        actions: Vec<Action>,
+    },
 }
 
 /// The answer to the erasure event `erasure_id`, given what FMS `holds` for its references, as
-/// `consumer` at `done_at`. The retention is counted in German civil dates.
+/// `consumer` at `done_at`. The retention is counted in German civil dates, and a `pending`
+/// answer expects the final one [`ANSWER_WITHIN_MONTHS`] after `done_at`'s German date.
 ///
 /// # Errors
 /// An event id of more than the 256 characters a confirmation can name (CE-1).
@@ -238,16 +255,7 @@ pub fn answer(erasure: &Erasure, erasure_id: &str, holds: &[Holding], consumer: 
             }
         }
     }
-    if !actions.is_empty() {
-        return Ok(Answer::Act(actions));
-    }
-    let retained = until.map(|until| vec![Retained { category: CATEGORY.into(), basis: NORM.into(), until }]);
-    let outcome = match (&retained, expired) {
-        (Some(_), _) => Outcome::Retained,
-        (None, true) => Outcome::Anonymised,
-        (None, false) => Outcome::NoneHeld,
-    };
-    Ok(Answer::Confirm(Confirmation {
+    let confirmation = |outcome, retained, expected_by| Confirmation {
         profile: "erasure@1".into(),
         subject: erasure.subject.clone(),
         erasure: erasure_id.into(),
@@ -255,5 +263,17 @@ pub fn answer(erasure: &Erasure, erasure_id: &str, holds: &[Holding], consumer: 
         done_at,
         outcome,
         retained,
-    }))
+        expected_by,
+    };
+    if !actions.is_empty() {
+        let by = today.checked_add(ANSWER_WITHIN_MONTHS.months()).unwrap_or(Date::MAX);
+        return Ok(Answer::Act { pending: confirmation(Outcome::Pending, None, Some(by)), actions });
+    }
+    let retained = until.map(|until| vec![Retained { category: CATEGORY.into(), basis: NORM.into(), until }]);
+    let outcome = match (&retained, expired) {
+        (Some(_), _) => Outcome::Retained,
+        (None, true) => Outcome::Anonymised,
+        (None, false) => Outcome::NoneHeld,
+    };
+    Ok(Answer::Confirm(confirmation(outcome, retained, None)))
 }

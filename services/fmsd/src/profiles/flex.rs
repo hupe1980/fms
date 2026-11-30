@@ -1,6 +1,6 @@
 //! The flexibility market's documents, as the Open Utility Stack profiles them: FMS is the
 //! DSO role, so it emits `flex-request@1`, `flex-order@1` and `flex-settlement@1` and reads
-//! `flex-offer@1` (umbrella `contracts/`, handoff FX3).
+//! `flex-offer@1` and `flex-prognosis@1` (umbrella `contracts/`, handoff FX3).
 //!
 //! `uftp` speaks the signed UFTP 3.1 wire and `flexibility` settles; neither knows the
 //! profiles (umbrella D-018), so the mapping lives here, once, in both directions:
@@ -703,4 +703,123 @@ pub fn read_offer(data: Value) -> Result<FlexOffer> {
         return Err(Error::new("profile", format!("{:?} is not flex-offer@1", doc.profile)));
     }
     Ok(doc)
+}
+
+// ---------------------------------------------------------------------------------------
+// D-Prognosis: the baseline of a `dprognosis@1` settlement
+// ---------------------------------------------------------------------------------------
+
+/// `flex-prognosis@1`: an aggregator's D-Prognosis, the power it expects at one congestion
+/// point for one day before any order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlexPrognosis {
+    /// `flex-prognosis@1`.
+    pub profile: String,
+    /// The header context.
+    pub market: Market,
+    /// From 1, one up for each new prognosis of the same congestion point and day.
+    pub revision: u64,
+    /// The expected power per ISP, the whole day from ISP 1 without a gap.
+    pub isps: Vec<PowerIsp>,
+}
+
+impl FlexPrognosis {
+    /// The expected watts of each ISP of a day of `count` ISPs, ISP 1 first.
+    ///
+    /// # Errors
+    /// A gap, an overlap, or spans that end before or after the day's last ISP.
+    pub fn watts(&self, count: u32) -> Result<Vec<i64>> {
+        let mut spans: Vec<&PowerIsp> = self.isps.iter().collect();
+        spans.sort_by_key(|i| i.start);
+        let mut out = Vec::with_capacity(count as usize);
+        for i in spans {
+            let next = u32::try_from(out.len()).unwrap_or(u32::MAX) + 1;
+            if i.start != next {
+                let what = if i.start > next { "a gap" } else { "an overlap" };
+                return Err(Error::new("isps", format!("{what} at ISP {}: a prognosis covers the day from ISP 1 without a gap", i.start.min(next))));
+            }
+            out.extend(std::iter::repeat_n(i.power, i.duration as usize));
+        }
+        if out.len() != count as usize {
+            return Err(Error::new("isps", format!("the prognosis covers {} ISPs, the day has {count}", out.len())));
+        }
+        Ok(out)
+    }
+}
+
+/// The `flex-prognosis@1` document an aggregator's event carries. Selecting the event by its
+/// `dataschema` is fmsd's (CE-3).
+///
+/// # Errors
+/// Data that is not a `flex-prognosis@1`: another profile, revision 0, a power beyond ±2^53 or
+/// an ISP outside 1–1500.
+pub fn read_prognosis(data: Value) -> Result<FlexPrognosis> {
+    let doc: FlexPrognosis = serde_json::from_value(data).map_err(|e| Error::new("data", e.to_string()))?;
+    if doc.profile != "flex-prognosis@1" {
+        return Err(Error::new("profile", format!("{:?} is not flex-prognosis@1", doc.profile)));
+    }
+    if doc.revision == 0 {
+        return Err(Error::new("revision", "a prognosis counts its revisions from 1"));
+    }
+    if doc.isps.is_empty() {
+        return Err(Error::new("isps", "a prognosis has at least one ISP"));
+    }
+    for (i, e) in doc.isps.iter().enumerate() {
+        let ok = |n: u32| (1..=1500).contains(&n);
+        if !ok(e.start) || !ok(e.duration) {
+            return Err(Error::new(format!("isps[{i}]"), format!("ISP {} for {} is outside the profile's 1–1500", e.start, e.duration)));
+        }
+        watts(e.power, || format!("isps[{i}].power"))?;
+    }
+    Ok(doc)
+}
+
+/// A prognosis as fmsd received it: the event's `time` and its document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Received {
+    /// When the event was made.
+    pub at: Timestamp,
+    /// The document.
+    pub prognosis: FlexPrognosis,
+}
+
+/// The prognosis `order` (made at `ordered_at`) is settled against, from the prognoses
+/// `received`. Only those for the order's congestion point, day and ISP length, sent by the
+/// aggregator the order went to, count. An order whose baseline names a D-Prognosis is settled
+/// against that one; an order with the `dprognosis@1` method against the highest revision
+/// received before the order. Deterministic: the order of `received` does not matter.
+///
+/// # Errors
+/// An order with another baseline, no matching prognosis, the named one missing, or two
+/// different documents under one message id or one highest revision.
+pub fn baseline_prognosis<'a>(order: &FlexOrder, ordered_at: Timestamp, received: &'a [Received]) -> Result<&'a FlexPrognosis> {
+    let m = &order.market;
+    let same = |p: &FlexPrognosis| {
+        let q = &p.market;
+        q.congestion_point == m.congestion_point
+            && q.period == m.period
+            && q.isp_duration == m.isp_duration
+            && q.sender == m.recipient
+            && q.recipient == m.sender
+    };
+    let candidates: Vec<&Received> = received.iter().filter(|r| same(&r.prognosis)).collect();
+    let one = |found: Vec<&'a Received>, what: &str| -> Result<&'a FlexPrognosis> {
+        let [first, rest @ ..] = found.as_slice() else {
+            return Err(Error::new("baseline", format!("no prognosis for {} on {} is {what}", m.congestion_point, m.period.date)));
+        };
+        if rest.iter().any(|r| r.prognosis != first.prognosis) {
+            return Err(Error::new("baseline", format!("two different prognoses are {what}; the settlement would depend on which is read")));
+        }
+        Ok(&first.prognosis)
+    };
+    match &order.baseline {
+        Some(Baseline::DPrognosis(id)) => one(candidates.into_iter().filter(|r| &r.prognosis.market.message_id == id).collect(), &format!("D-Prognosis {id}")),
+        Some(Baseline::Method(method)) if method == "dprognosis@1" => {
+            let before: Vec<&Received> = candidates.into_iter().filter(|r| r.at < ordered_at).collect();
+            let top = before.iter().map(|r| r.prognosis.revision).max();
+            one(before.into_iter().filter(|r| Some(r.prognosis.revision) == top).collect(), "the highest revision received before the order")
+        }
+        other => Err(Error::new("baseline", format!("a D-Prognosis settlement needs an order with a D-Prognosis baseline, not {other:?}"))),
+    }
 }

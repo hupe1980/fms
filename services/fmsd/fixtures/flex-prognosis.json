@@ -1,0 +1,42 @@
+{
+  "specversion": "1.0",
+  "id": "agr-prognosis-2026-12-01-elm-2",
+  "source": "https://agr.example/flexpool",
+  "type": "de.flexpool.flex-prognosis.made",
+  "dataschema": "urn:open-utility-stack:flex-prognosis:1",
+  "dataclassification": "confidential",
+  "time": "2026-11-30T09:00:00Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "profile": "flex-prognosis@1",
+    "market": {
+      "congestion_point": "ea1.2026-11.dso.example:cp-elm",
+      "period": {
+        "date": "2026-12-01",
+        "zone": "Europe/Berlin"
+      },
+      "isp_duration": "PT15M",
+      "sender": "agr.example",
+      "recipient": "dso.example",
+      "message_id": "9e8d7c6b-5a49-4382-b1a0-f9e8d7c6b5a4"
+    },
+    "revision": 2,
+    "isps": [
+      {
+        "start": 1,
+        "duration": 68,
+        "power": 9000
+      },
+      {
+        "start": 69,
+        "duration": 8,
+        "power": 16000
+      },
+      {
+        "start": 77,
+        "duration": 20,
+        "power": 9000
+      }
+    ]
+  }
+}

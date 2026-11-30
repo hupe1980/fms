@@ -23,7 +23,7 @@ fn answer(holds: &[Holding], at: &str) -> Result<Answer> {
 fn confirm(holds: &[Holding], at: &str) -> Result<Confirmation> {
     match answer(holds, at)? {
         Answer::Confirm(c) => Ok(c),
-        Answer::Act(a) => Err(format!("no confirmation: {a:?}").into()),
+        Answer::Act { actions, .. } => Err(format!("no final confirmation: {actions:?}").into()),
     }
 }
 
@@ -94,13 +94,31 @@ fn evidence_is_retained_two_berlin_years_after_the_last_reduction() -> Result {
     Ok(())
 }
 
+fn export() -> Holding {
+    Holding::Export { export: "feeder.json".into(), premises: "H1".into() }
+}
+
+fn pending(holds: &[Holding], at: &str) -> Result<Confirmation> {
+    match answer(holds, at)? {
+        Answer::Act { pending, .. } => Ok(pending),
+        Answer::Confirm(c) => Err(format!("confirmed {:?} while a person must act", c.outcome).into()),
+    }
+}
+
 #[test]
-fn a_connection_in_an_export_is_never_confirmed() -> Result {
-    let holds = [Holding::Export { export: "feeder.json".into(), premises: "H1".into() }, evidence("2026-11-01T10:00:00Z")?];
-    let Answer::Act(actions) = answer(&holds, "2026-11-29T09:31:12Z")? else {
+fn a_connection_in_an_export_is_pending_never_finally_confirmed() -> Result {
+    let holds = [export(), evidence("2026-11-01T10:00:00Z")?];
+    let Answer::Act { pending: first, actions } = answer(&holds, "2026-11-29T09:31:12Z")? else {
         return Err("confirmed while the export still holds the connection".into());
     };
     assert_eq!(actions, [Action::RemoveFromExport { export: "feeder.json".into(), premises: "H1".into() }]);
+    assert_eq!((first.outcome, first.expected_by, &first.retained), (Outcome::Pending, Some(date(2026, 12, 29)), &None), "a month to act");
+    assert_eq!((first.erasure.as_str(), first.subject.id.as_str()), (EVENT, "4f1a2b3c-5d6e-4f70-8a91-b2c3d4e5f607"));
+    // The month is counted from the German date: 23:30 UTC on 31 Jan is 1 Feb in Berlin.
+    assert_eq!(pending(&[export()], "2027-01-31T23:30:00Z")?.expected_by, Some(date(2027, 3, 1)));
+    // Once the person has removed it, the final answer for the same erasure.
+    let after = confirm(&holds[1..], "2026-12-03T08:00:00Z")?;
+    assert_eq!((after.outcome, after.erasure.as_str(), after.expected_by), (Outcome::Retained, EVENT, None));
     Ok(())
 }
 
@@ -118,9 +136,12 @@ fn confirmations_pass_the_umbrella_checker() -> Result {
     let dir = std::env::temp_dir().join(format!("fms-erasure-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let outcomes = [("none-held", vec![]), ("retained", vec![evidence("2026-01-10T10:00:00Z")?]), ("anonymised", vec![evidence("2023-01-10T10:00:00Z")?])];
-    for (name, holds) in outcomes {
+    let at = "2026-11-29T09:31:12Z";
+    let mut written = outcomes.into_iter().map(|(name, holds)| Ok((name, confirm(&holds, at)?))).collect::<Result<Vec<_>>>()?;
+    written.push(("pending", pending(&[export()], at)?));
+    for (name, confirmation) in written {
         let path = dir.join(format!("{name}.json"));
-        std::fs::write(&path, serde_json::to_string_pretty(&confirm(&holds, "2026-11-29T09:31:12Z")?)?)?;
+        std::fs::write(&path, serde_json::to_string_pretty(&confirmation)?)?;
         let out = Command::new("uv").args(["run", "--quiet"]).arg(&check).arg("erasure@1#Confirmation").arg(&path).output()?;
         assert!(out.status.success(), "{name}:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     }

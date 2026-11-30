@@ -48,7 +48,7 @@ fn uftp_request() -> Result<FlexRequest> {
         "2026-11-30T12:00:00Z".parse()?,
         vec![
             FlexRequestIsp::available(span(1, 68)?, 0, 12_000_000),
-            FlexRequestIsp::requested(span(69, 5)?, 0, 8_000_000),
+            FlexRequestIsp::requested(span(69, 5)?, -8_000_000, -2_000_000),
             FlexRequestIsp::available(span(74, 23)?, 0, 12_000_000),
         ],
     ))
@@ -96,7 +96,7 @@ fn set(value: &mut Value, pointer: &str, to: Value) -> Result {
 #[test]
 fn request_order_and_settlement_are_the_umbrella_examples_byte_for_byte() -> Result {
     assert_eq!(pretty(&flex::request(&uftp_request()?)?)?, fixture("flex-request")?);
-    assert_eq!(pretty(&flex::order(&uftp_order(Some("mbma@1"))?)?)?, fixture("flex-order")?);
+    assert_eq!(pretty(&flex::order(&uftp_order(Some("dprognosis@1"))?)?)?, fixture("flex-order")?);
 
     let mut settlement = our_settlement()?;
     assert_eq!(settlement.settlement_digest.as_deref(), Some(SETTLEMENT_DIGEST));
@@ -199,13 +199,13 @@ fn an_offer_document_becomes_a_uftp_offer() -> Result {
     let data: Value = serde_json::from_str(&fixture("flex-offer")?)?;
     let time: Timestamp = "2026-11-30T11:00:00Z".parse()?;
     let doc = flex::read_offer(data.clone())?;
-    assert_eq!(doc.baseline, Some(Baseline::Method("mbma@1".into())));
+    assert_eq!(doc.baseline, Some(Baseline::Method("dprognosis@1".into())));
     let request_id: MessageUuid = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f".parse()?;
     let offer = flex::offer(&doc, time, Some(request_id))?;
     assert_eq!(offer.header.meta.conversation_id, request_id);
     assert_eq!(offer.header.meta.timestamp, time);
     assert_eq!(offer.flex_request_message_id, Some(request_id));
-    assert_eq!(offer.baseline_reference.as_deref(), Some("mbma@1"));
+    assert_eq!(offer.baseline_reference.as_deref(), Some("dprognosis@1"));
     let [option] = offer.options.as_slice() else { return Err("expected one option".into()) };
     assert_eq!((option.price, option.min_activation_factor), ("180.00".parse::<Amount>()?, "0.5".parse()?));
     assert_eq!(option.isps, [PowerIsp { span: IspSpan::new(69, 5)?, power: -2_000_000 }]);
@@ -260,7 +260,7 @@ fn emitted_documents_pass_the_umbrella_checker() -> Result {
     let documents = [
         ("flex-request@1", "request", pretty(&flex::request(&uftp_request()?)?)?),
         ("flex-request@1", "late-request", pretty(&flex::request(&late)?)?),
-        ("flex-order@1", "order", pretty(&flex::order(&uftp_order(Some("mbma@1"))?)?)?),
+        ("flex-order@1", "order", pretty(&flex::order(&uftp_order(Some("dprognosis@1"))?)?)?),
         ("flex-order@1", "partial-order", pretty(&flex::order(&partial)?)?),
         ("flex-order@1", "answering-order", pretty(&answering)?),
         ("flex-settlement@1", "settlement", pretty(&our_settlement()?)?),
@@ -272,5 +272,65 @@ fn emitted_documents_pass_the_umbrella_checker() -> Result {
         assert!(out.status.success(), "{name} fails {profile}:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     }
     std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[test]
+fn the_umbrella_prognosis_is_read_and_covers_the_day() -> Result {
+    let text = fixture("flex-prognosis")?;
+    let doc = flex::read_prognosis(serde_json::from_str(&text)?)?;
+    assert_eq!(pretty(&doc)?, text, "nothing is lost on the way in");
+    let watts = doc.watts(96)?;
+    assert_eq!((watts.len(), watts.first(), watts.get(68), watts.get(73)), (96, Some(&9_000_000), Some(&10_000_000), Some(&9_000_000)), "ISP 69 is index 68");
+    assert_eq!(refused(doc.watts(100))?, "isps", "a 100-ISP day is not covered by 96");
+    Ok(())
+}
+
+/// The umbrella's invalid cases, each set over its example: refused when read or when laid on
+/// the day. Two of them need the day: a gap and a start after ISP 1.
+#[test]
+fn the_umbrella_invalid_prognoses_are_refused() -> Result {
+    let example: Value = serde_json::from_str(&fixture("flex-prognosis")?)?;
+    let cases: Vec<Value> = serde_json::from_str(include_str!("../../../fixtures/profiles/flex/flex-prognosis@1.invalid.json"))?;
+    assert_eq!(cases.len(), 5);
+    for case in cases {
+        let mut doc = example.clone();
+        let (Some(set), Some(fields)) = (case.get("set").and_then(Value::as_object), doc.as_object_mut()) else { return Err("a case sets fields".into()) };
+        fields.extend(set.clone());
+        let accepted = flex::read_prognosis(doc).and_then(|p| p.watts(96));
+        assert!(accepted.is_err(), "accepted: {:?}", case.get("why"));
+    }
+    Ok(())
+}
+
+fn received(id: &str, revision: u64, at: &str) -> Result<flex::Received> {
+    let mut doc = flex::read_prognosis(serde_json::from_str(&fixture("flex-prognosis")?)?)?;
+    doc.revision = revision;
+    doc.market.message_id = id.into();
+    Ok(flex::Received { at: at.parse()?, prognosis: doc })
+}
+
+#[test]
+fn the_named_prognosis_or_the_highest_revision_before_the_order() -> Result {
+    let mut order = flex::order(&uftp_order(Some("dprognosis@1"))?)?;
+    let at: Timestamp = "2026-11-30T10:00:00Z".parse()?;
+    let got = [received("p-1", 1, "2026-11-30T08:00:00Z")?, received("p-3", 3, "2026-11-30T09:59:59Z")?, received("p-4", 4, "2026-11-30T10:00:00Z")?];
+    let pick = |order: &flex::FlexOrder, got: &[flex::Received]| flex::baseline_prognosis(order, at, got).map(|p| p.market.message_id.clone());
+    assert_eq!(pick(&order, &got)?, "p-3", "revision 4 arrived with the order, not before it");
+    let mut reversed = got.clone();
+    reversed.reverse();
+    assert_eq!(pick(&order, &reversed)?, "p-3", "the order of arrival in the list does not matter");
+    let mut other = got.clone();
+    for r in &mut other {
+        r.prognosis.market.congestion_point = "ea1.2026-11.dso.example:cp-18".into();
+    }
+    assert_eq!(refused(pick(&order, &other))?, "baseline", "another congestion point is no baseline");
+
+    order.baseline = Some(Baseline::DPrognosis("p-1".into()));
+    assert_eq!(pick(&order, &got)?, "p-1", "the order names its D-Prognosis");
+    order.baseline = Some(Baseline::DPrognosis("p-9".into()));
+    assert_eq!(refused(pick(&order, &got))?, "baseline");
+    order.baseline = Some(Baseline::Method("mbma@1".into()));
+    assert_eq!(refused(pick(&order, &got))?, "baseline", "only a D-Prognosis baseline settles against a prognosis");
     Ok(())
 }
