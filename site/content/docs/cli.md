@@ -36,6 +36,7 @@ weight = 8
 | `fmsd flex order BUNDLE --forecast FILE --expiration TIME --offer FILE…` | Order the cheapest offers that cover the need; print the `flex-order@1` events, the shortfall and the skipped offers. |
 | `fmsd flex settle --order FILE --d-prognosis FILE --actual FILE` | Settle a D-Prognosis order from metered power and print the `flex-settlement@1` event. |
 | `fmsd erasure EVENT --export FILE --evidence FILE` | Answer an `erasure@1` event. Exit 0 with a confirmation, 3 when an export still holds the premises. |
+| `--ops-listen ADDR` | On `serve`, `monitor` and `serve-register`: serve `/livez`, `/readyz` and `/metrics` for an orchestrator. [Probes and metrics](@/docs/operator.md#probes-and-metrics) |
 
 [Feeder import](@/docs/feeder-import.md) · [Commissioning and replay](@/docs/feeder-replay.md) · [Live telemetry](@/docs/telemetry.md) · [Flexibility market](@/docs/flexibility-market.md)
 

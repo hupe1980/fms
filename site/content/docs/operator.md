@@ -150,8 +150,28 @@ The evidence log is a hash chain and stays as it is. Erasure removes the mapping
 Each release publishes `ghcr.io/hupe1980/fmsd` for linux/amd64 and linux/arm64, with an SBOM and SLSA provenance, and attaches `openapi.json`. The image runs as a non-root user in `/work`:
 
 ```sh
-docker run --rm -v "$PWD:/work" ghcr.io/hupe1980/fmsd:0.3.0 erasure erasure.json --export feeder.json --evidence evidence.jsonl
+docker run --rm -v "$PWD:/work" ghcr.io/hupe1980/fmsd:0.4.0 erasure erasure.json --export feeder.json --evidence evidence.jsonl
 ```
 
 `fmsd serve` listens on loopback only, inside the container too. Run a TLS-terminating reverse proxy in the same network namespace, such as a sidecar in one pod, and pass `--public-origin`. Do not expose the review port directly: it authenticates people with `FMS_REVIEW_TOKEN`, not other systems.
+
+### Probes and metrics
+
+`--ops-listen ADDR` on `serve`, `monitor` and `serve-register` opens a second, plain-HTTP listener with three routes and no token: `/livez`, `/readyz` and `/metrics` (OpenMetrics text). It carries counts only, never a premises, reading or certificate subject, and answers nothing else. A station outage leaves the monitor ready, since the desk is what shows it; a failed capture does not.
+
+```yaml
+ports: [{name: ops, containerPort: 9464}]
+args: [serve, --bundle, feeder.json, --ops-listen, "0.0.0.0:9464"]
+livenessProbe: {httpGet: {path: /livez, port: ops}}
+readinessProbe: {httpGet: {path: /readyz, port: ops}}
+```
+
+| Metric | Service |
+|---|---|
+| `fms_build_info{version,command}`, `fms_http_requests_total{route,status}`, `fms_http_request_duration_seconds{route}` | all; `route` is the route template |
+| `fms_incidents`, `fms_evidence_records`, `fms_webhook_backlog`, `fms_webhook_attempts_total{outcome}` | `serve` |
+| `fms_telemetry_link_up`, `fms_telemetry_points{freshness}`, `fms_decision_ticks_total`, `fms_proposals_total`, `fms_capture_failed` | `monitor` |
+| `fms_register_connections_total{outcome}` | `serve-register` |
+
+On SIGTERM, `serve` and `serve-register` stop accepting and finish open requests; `monitor` records a final tick and its capture.
 

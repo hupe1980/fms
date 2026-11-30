@@ -32,9 +32,11 @@ pub struct Need {
     pub watts: i64,
 }
 
-/// The FlexRequest for `needs` on the day `header` names: every ISP of the day, with the
-/// asset's `rating_w` as the band `[−rating, +rating]`, `requested` where a need is,
-/// `available` elsewhere, consecutive ISPs of one kind merged. `None` when nothing is needed.
+/// The FlexRequest for `needs` on the day `header` names: every ISP of the day. Where a need
+/// is, `requested` with the deviation band in its one direction (UFTP 3.1 § 3.8.2): at least
+/// the need and at most the asset's `rating_w`, `[−rating, need]` for less consumption and
+/// `[need, rating]` for more. Elsewhere `available` within `[−rating, +rating]`. Consecutive
+/// ISPs with the same need are merged. `None` when nothing is needed.
 ///
 /// # Errors
 /// A day uftp cannot divide into ISPs, or a need outside the day.
@@ -51,13 +53,17 @@ pub fn request(header: FlexHeader, expiration: Timestamp, rating_w: i64, needs: 
     let mut isps: Vec<FlexRequestIsp> = Vec::new();
     let mut start = 1;
     while start <= count {
-        let requested = needed.contains_key(&start);
+        let need = needed.get(&start).copied();
         let mut end = start;
-        while end < count && needed.contains_key(&(end + 1)) == requested {
+        while end < count && needed.get(&(end + 1)).copied() == need {
             end += 1;
         }
         let span = IspSpan::new(start, end - start + 1).map_err(|e| Error::new("isps", e.to_string()))?;
-        isps.push(if requested { FlexRequestIsp::requested(span, -rating_w, rating_w) } else { FlexRequestIsp::available(span, -rating_w, rating_w) });
+        isps.push(match need {
+            Some(w) if w < 0 => FlexRequestIsp::requested(span, -rating_w, w.max(-rating_w)),
+            Some(w) => FlexRequestIsp::requested(span, w.min(rating_w), rating_w),
+            None => FlexRequestIsp::available(span, -rating_w, rating_w),
+        });
         start = end + 1;
     }
     Ok(Some(FlexRequest::new(header, expiration, isps)))

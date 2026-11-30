@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.4.0] — 2026-11-30
+
+### Added
+
+- `--ops-listen ADDR` on `fmsd serve`, `monitor` and `serve-register` serves `/livez`, `/readyz` and OpenMetrics `/metrics` on a listener of their own. The metrics cover requests per route template, the webhook backlog, the telemetry link, point freshness, ticks, proposals and register connections; no label carries a premises or a reading.
+- SIGTERM stops `serve` and `serve-register` after open requests finish, and `monitor` after a final tick, as Ctrl-C does.
+
+### Changed
+
+- Dependencies: base64 0.23, rmcp 3.12, axum-server 0.9 (lab).
+
+### Fixed
+
+- A `requested` ISP in `flex-request@1` asks for its need in one direction, as UFTP 3.1 § 3.8.2 requires: `[−rating, need]` for less consumption, `[need, rating]` for more. It sent the full `±rating` band, which names no direction. ISPs merge only when their need is equal.
+
 ## [0.3.3] — 2026-11-29
 
 The first release of these changes: `v0.3.0` to `v0.3.2` were tagged but never published.

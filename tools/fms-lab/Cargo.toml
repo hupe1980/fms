@@ -22,7 +22,7 @@ energy-api = { workspace = true, features = ["server"] }
 # Exact power and the receiving-side converters, so a lab peer never shares fms' own arithmetic.
 flexibility = { version = "0.2", features = ["openadr"] }
 axum = { version = "0.8", features = ["json", "query", "http1", "tokio"] }
-axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
+axum-server = { version = "0.9", features = ["tls-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
 rcgen = "0.14"
 time = "0.3"

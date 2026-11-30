@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import http.server
 import json
 import os
+import signal
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -595,7 +596,49 @@ def check_station_directory(folder):
     rejected("1–256")
 
 
+def check_ops():
+    """--ops-listen: probes, a scrape labelled by route template, nothing else, and SIGTERM drains."""
+    proc = subprocess.Popen([BIN, "serve", "--demo", "--port", "0", "--ops-listen", "127.0.0.1:0"], env=ENV,
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8")
+    try:
+        ops = proc.stderr.readline().split()[-1].removesuffix("/metrics")
+        desk = proc.stderr.readline().split()[-1].rstrip("/")
+        assert fetch(ops + "/livez", {})[1] == b"ok\n"
+        wait_until(lambda: fetch(ops + "/readyz", {})[1] == b"ready\n")
+        incident = json.loads(fetch(desk + "/api/v1/incidents")[1])["items"][0]["id"]
+        fetch(desk + "/api/v1/incidents/" + incident)
+        premises = [p["id"] for p in json.loads(fetch(desk + "/api/v1/premises")[1])["page"]["items"]]
+        for path in ("/no-such-page", "/api/v1/incidents"):
+            try:
+                fetch(desk + path, {})
+            except urllib.error.HTTPError:
+                pass
+        headers, body = fetch(ops + "/metrics", {})
+        text = body.decode()
+        assert headers["Content-Type"].startswith("application/openmetrics-text"), headers["Content-Type"]
+        for line in ('fms_build_info{version="', 'fms_http_requests_total{route="/api/v1/incidents/{id}",status="200"} 1',
+                     'fms_http_requests_total{route="unmatched",status="', 'fms_http_requests_total{route="/api/v1/incidents",status="401"} 1',
+                     "fms_incidents ", "fms_evidence_records ", "fms_http_request_duration_seconds_bucket"):
+            assert line in text, (line, text)
+        assert premises and not any(i in text for i in [incident, *premises]), "no id reaches a label"
+        for path in ("/", "/api/v1/incidents", "/mcp", "/telemetry"):
+            try:
+                fetch(ops + path, AUTH)
+                raise AssertionError(path + " answered on the ops listener")
+            except urllib.error.HTTPError as e:
+                assert e.code == 404, (path, e.code)
+        if os.name == "posix":
+            proc.send_signal(signal.SIGTERM)
+            assert proc.wait(timeout=10) == 0, "SIGTERM drains and exits 0"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+        proc.stderr.close()
+
+
 def main():
+    check_ops()
     with tempfile.TemporaryDirectory() as folder:
         check_station_directory(Path(folder))
         check_trend_replay(Path(folder))

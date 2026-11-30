@@ -7,6 +7,10 @@ use crate::profiles::register::{self, Register};
 use axum::{Extension, Json, Router, http::StatusCode, response::IntoResponse, routing::get};
 use clap::Args;
 use hyper_util::{rt::TokioIo, server::conn::auto, service::TowerToHyperService};
+use prometheus_client::{
+    encoding::EncodeLabelSet,
+    metrics::{counter::Counter, family::Family},
+};
 use rustls::{
     RootCertStore, ServerConfig,
     pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
@@ -38,6 +42,13 @@ pub(super) struct Options {
     /// The address to listen on, such as 0.0.0.0:8443.
     #[arg(long)]
     listen: SocketAddr,
+    #[command(flatten)]
+    ops: crate::ops::Args,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct Outcome {
+    outcome: &'static str,
 }
 
 #[derive(Deserialize)]
@@ -125,23 +136,39 @@ async fn document(Extension(register): Extension<Arc<Register>>, Extension(party
     }
 }
 
-pub(super) async fn serve(o: Options) -> Result<()> {
+pub(super) async fn serve(mut o: Options) -> Result<()> {
+    let connections = Family::<Outcome, Counter>::default();
+    let ops = crate::ops::Ops::new("serve-register", |r| {
+        r.register("register_connections", "Register connections by outcome", connections.clone());
+    });
+    crate::ops::listen(&std::mem::take(&mut o.ops), &ops).await?;
     let (register, pins) = load(&o)?;
     let acceptor = TlsAcceptor::from(Arc::new(tls(&o)?));
     let listener = TcpListener::bind(o.listen).await?;
     let register = Arc::new(register);
     let pins = Arc::new(pins);
     eprintln!("flex-register@1 at https://{}/api/v1/flex/register for {} pinned clients", listener.local_addr()?, pins.len());
+    ops.ready();
+    let stop = crate::ops::shutdown();
+    tokio::pin!(stop);
+    let mut open = tokio::task::JoinSet::new();
     loop {
-        let (stream, peer) = listener.accept().await?;
-        let (acceptor, register, pins) = (acceptor.clone(), Arc::clone(&register), Arc::clone(&pins));
-        tokio::spawn(async move {
+        let (stream, peer) = tokio::select! {
+            () = &mut stop => break,
+            accepted = listener.accept() => accepted?,
+        };
+        while open.try_join_next().is_some() {}
+        let (acceptor, register, pins, ops, connections) = (acceptor.clone(), Arc::clone(&register), Arc::clone(&pins), Arc::clone(&ops), connections.clone());
+        let count = move |outcome| connections.get_or_create(&Outcome { outcome }).inc();
+        open.spawn(async move {
             let Ok(Ok(tls)) = tokio::time::timeout(std::time::Duration::from_secs(10), acceptor.accept(stream)).await else {
+                count("handshake-refused");
                 eprintln!("register: {peer}: handshake refused");
                 return;
             };
             let fingerprint = tls.get_ref().1.peer_certificates().and_then(|c| c.first()).map(|leaf| hex(&Sha256::digest(leaf)));
             let Some(party) = fingerprint.as_ref().and_then(|f| pins.get(f)).cloned() else {
+                count("unpinned");
                 eprintln!("register: {peer}: certificate {} is not pinned", fingerprint.as_deref().unwrap_or("absent"));
                 return;
             };
@@ -149,11 +176,16 @@ pub(super) async fn serve(o: Options) -> Result<()> {
                 .route("/api/v1/flex/register", get(document))
                 .layer(Extension(register))
                 .layer(Extension(party))
-                .layer(axum::middleware::from_fn(crate::review::trace_context));
+                .layer(axum::middleware::from_fn(crate::review::trace_context))
+                .layer(axum::middleware::from_fn_with_state(ops, crate::ops::track));
+            count("served");
             let served = auto::Builder::new(hyper_util::rt::TokioExecutor::new()).serve_connection(TokioIo::new(tls), TowerToHyperService::new(app)).await;
             if let Err(e) = served {
                 eprintln!("register: {peer}: {e}");
             }
         });
     }
+    // Stop accepting, then give open connections ten seconds to finish.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), async { while open.join_next().await.is_some() {} }).await;
+    Ok(())
 }

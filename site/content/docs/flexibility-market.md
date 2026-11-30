@@ -22,7 +22,7 @@ The report names the congested span and why:
 {"start": 69, "duration": 8, "expected_kw": 16.0, "sigma_kw": 2.0, "rating_kw": 18.0, "excess_kw": 1.29}
 ```
 
-FMS plans with the one-sided 95 % band, expected flow ± 1.645 σ. 16 + 1.645 × 2 = 19.29 kW leaves the 18 kW rating by 1.29 kW. Below the report is the `de.fms.flex.request.sent` event. Its request marks ISPs 69–76 `requested` and the rest of the day `available`, each with the rating as the band, ±18 kW.
+FMS plans with the one-sided 95 % band, expected flow ± 1.645 σ. 16 + 1.645 × 2 = 19.29 kW leaves the 18 kW rating by 1.29 kW. Below the report is the `de.fms.flex.request.sent` event. Its request marks ISPs 69–76 `requested` with the band −18 kW to −1.29 kW, at least 1.29 kW less consumption, and the rest of the day `available` within ±18 kW.
 
 The aggregator answers with two options: heat pumps, −1 kW for 3.00 EUR, and wallboxes, −2 kW for 10.00 EUR. Order from it:
 

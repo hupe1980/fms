@@ -17,6 +17,11 @@ use fms_adapters::{
     iec104::{self, Observation, PointMap, SecurityEvent, Target, Transport, Update},
 };
 use jiff::Timestamp;
+use prometheus_client::{
+    encoding::EncodeLabelSet,
+    metrics::{counter::Counter, family::Family, gauge::Gauge},
+    registry::Registry,
+};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::{collections::VecDeque, io::Read, net::SocketAddr, path::PathBuf, time::Duration};
@@ -60,6 +65,45 @@ pub(super) struct Options {
     /// Finish after this many ticks, including the opening tick. Leave the desk available.
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=10000))]
     ticks: Option<u64>,
+    #[command(flatten)]
+    ops: crate::ops::Args,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct Freshness {
+    freshness: &'static str,
+}
+
+/// What `monitor` adds to the ops registry.
+#[derive(Clone, Default)]
+struct Metrics {
+    link_up: Gauge,
+    points: Family<Freshness, Gauge>,
+    ticks: Counter,
+    proposals: Counter,
+    capture_failed: Gauge,
+}
+
+impl Metrics {
+    fn register(&self, r: &mut Registry) {
+        r.register("telemetry_link_up", "1 while the IEC 104 link to the station is up", self.link_up.clone());
+        r.register("telemetry_points", "Mapped points by freshness", self.points.clone());
+        r.register("decision_ticks", "Decision ticks recorded", self.ticks.clone());
+        r.register("proposals", "Shadow limit proposals recorded", self.proposals.clone());
+        r.register("capture_failed", "1 once the capture has stopped on an error", self.capture_failed.clone());
+    }
+
+    fn observe(&self, view: &Snapshot) {
+        self.link_up.set(i64::from(view.connection == "connected"));
+        for freshness in ["waiting", "fresh", "stale"] {
+            self.points.get_or_create(&Freshness { freshness }).set(0);
+        }
+        for p in &view.points {
+            self.points.get_or_create(&Freshness { freshness: p.freshness }).inc();
+        }
+        self.proposals.inc_by(view.proposal_count.saturating_sub(self.proposals.get()));
+        self.capture_failed.set(i64::from(view.capture == "failed"));
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -374,7 +418,10 @@ impl Session {
 const PLAIN: &str = "plain IEC 104 on loopback";
 const TLS: &str = "IEC 62351-3";
 
-pub(super) async fn run(options: Options) -> Result<()> {
+pub(super) async fn run(mut options: Options) -> Result<()> {
+    let metrics = Metrics::default();
+    let ops = crate::ops::Ops::new("monitor", |r| metrics.register(r));
+    crate::ops::listen(&std::mem::take(&mut options.ops), &ops).await?;
     if options.station.port() == 0 {
         return Err("give the IEC 104 station a nonzero port".into());
     }
@@ -419,10 +466,13 @@ pub(super) async fn run(options: Options) -> Result<()> {
     let mut session = Session::new(engine, &map, Capture::new(options.capture, &model)?, now);
     session.tick(now)?;
     let (snapshot, rx) = watch::channel(session.view.clone());
-    let app = review::telemetry_router(address, &token, rx);
+    let app = review::telemetry_router(address, &token, rx).layer(axum::middleware::from_fn_with_state(Arc::clone(&ops), crate::ops::track));
+    metrics.ticks.inc();
+    metrics.observe(&session.view);
+    ops.ready();
     eprintln!("FMS telemetry desk at http://{address}/telemetry");
     session.view.transport = security.lock().map_err(|_| "security state poisoned")?.clone();
-    let collection = collect(session, map, options.station, (transport, security), options.tick_seconds, options.ticks, snapshot);
+    let collection = collect(session, map, options.station, (transport, security), (options.tick_seconds, options.ticks), snapshot, (&ops, &metrics));
     tokio::select! {
         result = axum::serve(listener, app).into_future() => { result?; Err("telemetry HTTP server stopped".into()) }
         result = collection => result,
@@ -434,9 +484,9 @@ async fn collect(
     map: PointMap,
     station: SocketAddr,
     (transport, security): (Transport, Arc<Mutex<String>>),
-    tick_seconds: u64,
-    max_ticks: Option<u64>,
+    (tick_seconds, max_ticks): (u64, Option<u64>),
     snapshot: watch::Sender<Snapshot>,
+    (ops, metrics): (&crate::ops::Ops, &Metrics),
 ) -> Result<()> {
     let (send, mut updates) = mpsc::channel(64);
     let reader = tokio::spawn(iec104::run(station, transport, map, send));
@@ -444,21 +494,24 @@ async fn collect(
     let period = Duration::from_secs(tick_seconds);
     let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let stop = tokio::signal::ctrl_c();
+    let stop = crate::ops::shutdown();
     tokio::pin!(stop);
     let outcome: Result<()> = async {
         while Some(ticks) != max_ticks {
             tokio::select! {
                 biased;
-                stopped = &mut stop => { stopped?; session.tick(Timestamp::now())?; return Ok(()); }
+                () = &mut stop => { session.tick(Timestamp::now())?; metrics.ticks.inc(); return Ok(()); }
                 _ = timer.tick() => {
                     session.tick(Timestamp::now())?;
                     ticks += 1;
+                    metrics.ticks.inc();
+                    metrics.observe(&session.view);
                     snapshot.send_replace(session.view.clone());
                 }
                 update = updates.recv() => match update.ok_or("IEC 104 reader stopped")? {
                     Update::Link(up) => {
                         session.view.connection = if up { "connected" } else { "disconnected" };
+                        metrics.link_up.set(i64::from(up));
                         session.view.transport = security.lock().map_err(|_| "security state poisoned")?.clone();
                         snapshot.send_modify(|v| {
                             v.connection = session.view.connection;
@@ -481,14 +534,18 @@ async fn collect(
             v.diagnostic = Some(err.to_string());
         });
         eprintln!("Capture stopped: {err}");
+        metrics.link_up.set(0);
+        metrics.capture_failed.set(1);
+        ops.not_ready("capture failed");
     } else {
         session.view.capture = "complete";
         session.view.connection = "disconnected";
+        metrics.observe(&session.view);
         snapshot.send_replace(session.view);
     }
     // A finite capture stays available for inspection; Ctrl-C ends the process.
     if Some(ticks) == max_ticks || outcome.is_err() {
-        tokio::signal::ctrl_c().await?;
+        crate::ops::shutdown().await;
     }
     outcome
 }

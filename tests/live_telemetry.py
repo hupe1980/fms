@@ -258,9 +258,18 @@ def verify_voltage(folder):
     with running([LAB, "iec104-station", "--port", "0"], station_log) as station:
         peer = address(station, station_log, r"IEC 104 station at (127\.0\.0\.1:\d+)")
         with running([EDGE, "monitor", "--model", model, "--map", mapping, "--station", peer,
-                      "--capture", capture, "--port", "0", "--tick-seconds", "1", "--ticks", "6"], monitor_log) as monitor:
+                      "--capture", capture, "--port", "0", "--tick-seconds", "1", "--ticks", "6",
+                      "--ops-listen", "127.0.0.1:0"], monitor_log) as monitor:
             base = address(monitor, monitor_log, r"FMS telemetry desk at (http://127\.0\.0\.1:\d+)/telemetry")
+            ops = address(monitor, monitor_log, r"Probes and metrics at (http://127\.0\.0\.1:\d+)/metrics")
             done = until(base, "voltage capture to complete", lambda s: s["capture"] == "complete")
+            assert request(ops + "/readyz", {}, 200) == b"ready\n"
+            metrics = request(ops + "/metrics", {}, 200).decode()
+            for line in ("fms_telemetry_link_up 0", "fms_decision_ticks_total 6", "fms_capture_failed 0",
+                         f"fms_proposals_total {done['proposal_count']}", 'fms_telemetry_points{freshness="fresh"}',
+                         'fms_http_requests_total{route="/api/v1/telemetry",status="200"}'):
+                assert line in metrics, (line, metrics)
+            assert '"H1"' not in metrics and "west-end" not in metrics, metrics
 
     first = done["proposals"][0]
     constraint = first["constraint"]

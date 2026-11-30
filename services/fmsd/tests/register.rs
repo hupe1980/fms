@@ -50,20 +50,24 @@ impl Drop for Server {
     }
 }
 
-fn start(dir: &Path) -> (Server, String) {
+fn start(dir: &Path) -> (Server, String, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_fmsd"))
         .current_dir(dir)
         .args(["serve-register", "--register", "register.json", "--clients", "clients.json", "--tls-dir", "tls", "--listen", "127.0.0.1:0"])
+        .args(["--ops-listen", "127.0.0.1:0"])
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut line = String::new();
-    BufReader::new(child.stderr.take().unwrap()).read_line(&mut line).unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let (mut ops, mut line) = (String::new(), String::new());
+    stderr.read_line(&mut ops).unwrap();
+    stderr.read_line(&mut line).unwrap();
+    let ops = ops.split_whitespace().last().unwrap_or_default().to_owned();
     let url = line.split_whitespace().find(|w| w.starts_with("https://"));
     assert!(url.is_some(), "no address in {line:?}");
     let url = url.unwrap().replace("127.0.0.1", "register.localhost");
     let port = url.rsplit(':').next().unwrap().split('/').next().unwrap().to_owned();
-    (Server(child), format!("https://register.localhost:{port}/api/v1/flex/register"))
+    (Server(child), format!("https://register.localhost:{port}/api/v1/flex/register"), ops)
 }
 
 async fn get(url: &str, ca: &str, identity: Option<(&str, &str)>) -> Result<(u16, Value), reqwest::Error> {
@@ -111,7 +115,7 @@ async fn each_party_sees_what_it_is_pinned_to() {
     let clients = json!({"clients": [{"sha256": provider.2, "party": PROVIDER}, {"sha256": operator.2, "party": "operator"}]});
     std::fs::write(dir.path().join("clients.json"), serde_json::to_vec(&clients).unwrap()).unwrap();
 
-    let (_server, url) = start(dir.path());
+    let (_server, url, ops) = start(dir.path());
     let ca = &pki.ca_pem;
     let (status, view) = get(&url, ca, Some((&provider.0, &provider.1))).await.unwrap();
     assert_eq!(status, 200);
@@ -124,6 +128,18 @@ async fn each_party_sees_what_it_is_pinned_to() {
     assert!(get(&url, ca, Some((&foreign.0, &foreign.1))).await.is_err(), "a foreign issuer's certificate is refused in the handshake");
     assert!(get(&url, ca, None).await.is_err(), "no certificate, no register");
     check(dir.path(), &view);
+
+    let wanted = [r#"outcome="served"} 2"#, r#"outcome="unpinned"} 1"#, r#"outcome="handshake-refused"} 2"#];
+    let mut metrics = String::new();
+    for _ in 0..50 {
+        metrics = reqwest::get(&ops).await.unwrap().text().await.unwrap();
+        if wanted.iter().all(|w| metrics.contains(w)) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(wanted.iter().all(|w| metrics.contains(w)), "{metrics}");
+    assert!(!metrics.contains(PROVIDER) && !metrics.contains("CN="), "no party or subject in a label: {metrics}");
 }
 
 #[test]

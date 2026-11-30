@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-pub fn start(s: Arc<Review>, url: String, path: PathBuf, base: String) -> Result<()> {
+pub fn start(s: Arc<Review>, url: String, path: PathBuf, base: String, metrics: super::Metrics) -> Result<()> {
     let target = Url::parse(&url)?;
     if !(target.scheme() == "https" || target.scheme() == "http" && matches!(target.host_str(), Some("127.0.0.1" | "[::1]")))
         || !target.username().is_empty()
@@ -51,6 +51,7 @@ pub fn start(s: Arc<Review>, url: String, path: PathBuf, base: String) -> Result
     use std::sync::atomic::Ordering;
     s.delivery_enabled.store(true, Ordering::Relaxed);
     s.delivered.store(start, Ordering::Relaxed);
+    metrics.backlog(s.events.len().saturating_sub(start));
     tokio::spawn(async move {
         let _lock = lock;
         for (seq, idx, kind) in s.events.iter().skip(start) {
@@ -84,8 +85,10 @@ pub fn start(s: Arc<Review>, url: String, path: PathBuf, base: String) -> Result
                     .send()
                     .await;
                 if sent.is_ok_and(|v| v.status().is_success()) {
+                    metrics.attempt("delivered");
                     break;
                 }
+                metrics.attempt("retry");
                 eprintln!("Webhook {id} pending; retry in {delay}s");
                 tokio::time::sleep(Duration::from_secs(delay)).await;
                 delay = (delay * 2).min(60);
@@ -102,7 +105,8 @@ pub fn start(s: Arc<Review>, url: String, path: PathBuf, base: String) -> Result
                 eprintln!("Webhook checkpoint failed; delivery stopped: {e}");
                 return;
             }
-            s.delivered.fetch_add(1, Ordering::Relaxed);
+            let delivered = s.delivered.fetch_add(1, Ordering::Relaxed) + 1;
+            metrics.backlog(s.events.len().saturating_sub(delivered));
         }
         eprintln!("Webhook replay caught up");
     });

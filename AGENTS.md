@@ -8,7 +8,7 @@ FMS is a Flexibilitätsmanagementsystem for distribution grids (§ 14a EnWG, BK6
 |---|---|
 | `crates/fms` | The published decision core and the `fms` CLI. Pure: no socket, database or clock (constitution I). No stack profiles, URNs or `contracts/` here. |
 | `crates/fms-adapters` | Published protocol adapters: CIM import, IEC 104 telemetry (IEC 62351-3), Control Measures, OpenADR. No stack contract |
-| `services/fmsd` | The edge service, with the stack's documents in `src/profiles/` (`flex-*@1` and the market loop, `flex-register@1`, `erasure@1`): operator desk, REST (`openapi.json`), MCP, signed webhooks, the one event catalogue, offline commands (`erasure`, `import-cim`, …). Image: `Dockerfile` |
+| `services/fmsd` | The edge service, with the stack's documents in `src/profiles/` (`flex-*@1` and the market loop, `flex-register@1`, `erasure@1`): operator desk, REST (`openapi.json`), MCP, signed webhooks, probes and metrics (`ops.rs`), the one event catalogue, offline commands (`erasure`, `import-cim`, …). Image: `Dockerfile` |
 | `desk/` | The operator desk (React, TypeScript, biome, Playwright) |
 | `tools/fms-lab` | Protocol rehearsals against real peer crates |
 | `specs/` | Spec Kit features; `.specify/memory/constitution.md` holds principles I–IX |

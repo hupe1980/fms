@@ -8,6 +8,7 @@ mod flex;
 mod ingress;
 mod intake;
 mod monitor;
+mod ops;
 mod plant_check;
 mod profiles;
 mod register;

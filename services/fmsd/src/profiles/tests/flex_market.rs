@@ -45,12 +45,21 @@ fn offer(id: &str, price: &str, power: i64) -> Result<FlexOffer> {
 }
 
 #[test]
-fn a_request_marks_the_congested_isps_within_the_rating_band() -> Result {
+fn a_request_asks_each_congested_isp_for_its_need_in_one_direction() -> Result {
     let doc = flex::request(&request(-1_500_000)?)?;
     let kind = |d: flex::Disposition| serde_json::to_value(d).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
     let spans: Vec<_> = doc.isps.iter().map(|i| (i.start, i.duration, kind(i.disposition), i.min_power, i.max_power)).collect();
-    let band = |s, d, k: &str| (s, d, k.to_owned(), -RATING, RATING);
-    assert_eq!(spans, [band(1, 68, "available"), band(69, 5, "requested"), band(74, 23, "available")]);
+    let band = |s, d, k: &str, min, max| (s, d, k.to_owned(), min, max);
+    assert_eq!(
+        spans,
+        [band(1, 68, "available", -RATING, RATING), band(69, 5, "requested", -RATING, -1_500_000), band(74, 23, "available", -RATING, RATING)],
+        "a requested ISP points one way: at least 1.5 MW less consumption"
+    );
+    let more = flex::request(&request(800_000)?)?;
+    assert_eq!(more.isps.get(1).map(|i| (i.min_power, i.max_power)), Some((800_000, RATING)), "feed-in overload asks for more consumption");
+    let uneven = [Need { isp: 69, watts: -1_000 }, Need { isp: 70, watts: -2_000 }];
+    let split = market::request(header()?, now()?, RATING, &uneven)?.ok_or("a request")?;
+    assert_eq!(split.isps.len(), 4, "ISPs with different needs are not merged");
     assert!(market::request(header()?, now()?, RATING, &[])?.is_none(), "nothing needed, nothing asked");
     assert!(market::request(header()?, now()?, RATING, &[Need { isp: 97, watts: -1 }]).is_err(), "1 Dec has 96 quarter hours");
     assert_eq!(market::derived_id(&["a", "b"]), market::derived_id(&["a", "b"]));

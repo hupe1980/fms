@@ -24,7 +24,8 @@ COPY services/fmsd/openapi.json /usr/share/doc/fms/openapi.json
 COPY --from=build /out/fmsd /usr/local/bin/fmsd
 COPY --from=build --chown=65532:65532 /out/work /work
 WORKDIR /work
-# fmsd serves on loopback only: run a TLS-terminating reverse proxy in the same network
-# namespace (a pod sidecar) and pass --public-origin. Offline commands need no network.
+# The desk serves on loopback only: run a TLS-terminating reverse proxy in the same network
+# namespace (a pod sidecar) and pass --public-origin. --ops-listen 0.0.0.0:9464 serves the
+# probes and metrics. Offline commands need no network.
 ENTRYPOINT ["/usr/local/bin/fmsd"]
 CMD ["--help"]

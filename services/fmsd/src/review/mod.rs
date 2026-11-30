@@ -20,6 +20,10 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use clap::{ArgGroup, Args};
 use fms::evidence::Log;
 pub(super) use model::Review;
+use prometheus_client::{
+    encoding::EncodeLabelSet,
+    metrics::{counter::Counter, family::Family, gauge::Gauge},
+};
 use rmcp::schemars;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager};
 use serde::Deserialize;
@@ -71,6 +75,37 @@ pub struct Options {
     /// Persistent delivery checkpoint. Use a separate path per receiver and replay.
     #[arg(long, requires = "webhook")]
     cursor: Option<PathBuf>,
+    #[command(flatten)]
+    ops: crate::ops::Args,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+pub(super) struct Outcome {
+    outcome: &'static str,
+}
+
+/// What `serve` adds to the ops registry.
+#[derive(Clone, Default)]
+pub(super) struct Metrics {
+    incidents: Gauge,
+    records: Gauge,
+    backlog: Gauge,
+    attempts: Family<Outcome, Counter>,
+}
+
+impl Metrics {
+    fn register(&self, r: &mut prometheus_client::registry::Registry) {
+        r.register("incidents", "Incidents in the loaded replay", self.incidents.clone());
+        r.register("evidence_records", "Records in the loaded evidence chain", self.records.clone());
+        r.register("webhook_backlog", "Incident events not yet delivered to the webhook", self.backlog.clone());
+        r.register("webhook_attempts", "Webhook delivery attempts by outcome", self.attempts.clone());
+    }
+    pub(super) fn attempt(&self, outcome: &'static str) {
+        self.attempts.get_or_create(&Outcome { outcome }).inc();
+    }
+    pub(super) fn backlog(&self, n: usize) {
+        self.backlog.set(i64::try_from(n).unwrap_or(i64::MAX));
+    }
 }
 
 #[derive(Clone)]
@@ -187,7 +222,10 @@ fn default_feeder() -> String {
     "Feeder 01".into()
 }
 
-pub async fn serve(opt: Options) -> Result<()> {
+pub async fn serve(mut opt: Options) -> Result<()> {
+    let metrics = Metrics::default();
+    let ops = crate::ops::Ops::new("serve", |r| metrics.register(r));
+    crate::ops::listen(&std::mem::take(&mut opt.ops), &ops).await?;
     let token = std::env::var("FMS_REVIEW_TOKEN").ok().filter(|s| !s.trim().is_empty());
     if (opt.demo.is_none() || opt.public_origin.is_some() || opt.stations.is_some()) && token.is_none() {
         return Err("Set FMS_REVIEW_TOKEN before serving private data or a public origin".into());
@@ -215,24 +253,26 @@ pub async fn serve(opt: Options) -> Result<()> {
             None,
         )
     } else {
-        feeder_router(opt, &format!("http://{addr}"), &base)?
+        feeder_router(opt, &format!("http://{addr}"), &base, &metrics)?
     };
     let app = app
         .route("/openapi.json", get(openapi))
         .route("/assets/{file}", get(desk::asset))
         .layer(middleware::from_fn_with_state(auth, gate))
-        .layer(middleware::from_fn(trace_context));
+        .layer(middleware::from_fn(trace_context))
+        .layer(middleware::from_fn_with_state(Arc::clone(&ops), crate::ops::track));
     eprintln!("FMS operator workspace at http://{addr}/");
     if plant_workspace {
         eprintln!("Open the plant workspace at {base}{plant_entry}");
     } else if let Some(url) = investigation {
         eprintln!("Investigate partial delivery at {url}");
     }
-    axum::serve(listener, app).await?;
+    ops.ready();
+    axum::serve(listener, app).with_graceful_shutdown(crate::ops::shutdown()).await?;
     Ok(())
 }
 
-fn feeder_router(opt: Options, local: &str, base: &str) -> Result<(Router, Option<String>)> {
+fn feeder_router(opt: Options, local: &str, base: &str, metrics: &Metrics) -> Result<(Router, Option<String>)> {
     let mut review = if let Some(path) = &opt.bundle {
         crate::intake::review_bundle(path, opt.expect_sha256.as_deref()).map_err(|e| format!("{}: {e}", path.display()))?
     } else if let Some(case) = opt.demo {
@@ -261,6 +301,8 @@ fn feeder_router(opt: Options, local: &str, base: &str) -> Result<(Router, Optio
         directory.check_local_origin(local, base)?;
     }
     review.has_plant_reviews = opt.demo.is_some();
+    metrics.incidents.set(i64::try_from(review.incidents.len()).unwrap_or(i64::MAX));
+    metrics.records.set(i64::try_from(review.log.records().len()).unwrap_or(i64::MAX));
     let s = Arc::new(review);
     let tools = s.clone();
     let mcp = StreamableHttpService::new(
@@ -299,7 +341,7 @@ fn feeder_router(opt: Options, local: &str, base: &str) -> Result<(Router, Optio
         if s.has_plant_reviews { app.merge(plants::routes(&[], None, Some(crate::plant_check::PlantCase::Response), None, Some(&s.feeder))?) } else { app };
     let investigation = s.featured_incident.as_ref().map(|id| format!("{base}/incidents/{id}?head={}&input=log", s.log.head()));
     if let (Some(url), Some(cursor)) = (opt.webhook, opt.cursor) {
-        webhook::start(s, url, cursor, base.to_owned())?;
+        webhook::start(s, url, cursor, base.to_owned(), metrics.clone())?;
     }
     Ok((app, investigation))
 }

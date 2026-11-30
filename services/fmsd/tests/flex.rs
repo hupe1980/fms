@@ -55,7 +55,8 @@ fn a_forecast_congestion_becomes_a_reproducible_request() {
     }
     let spans: Vec<_> = request["data"]["isps"].as_array().unwrap().iter().map(|i| (i["start"].clone(), i["disposition"].clone())).collect();
     assert_eq!(spans, [(json!(1), json!("available")), (json!(69), json!("requested")), (json!(77), json!("available"))]);
-    assert_eq!(request["data"]["isps"][1]["max_power"], 18_000, "the rating is the band");
+    let requested = &request["data"]["isps"][1];
+    assert_eq!((&requested["min_power"], &requested["max_power"]), (&json!(-18_000), &json!(-1_290)), "at least the excess less, at most the rating");
     assert_eq!(first.stdout, fmsd(dir.path(), &ask("request", "2026-11-30T08:00:00Z")).stdout, "the same files give the same request");
     assert!(!String::from_utf8_lossy(&first.stdout).contains("H1"), "no premises reaches the market");
     check(dir.path(), "flex-request@1", &request["data"]);
