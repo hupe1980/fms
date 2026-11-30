@@ -12,7 +12,7 @@ FMS is a Flexibilitätsmanagementsystem for distribution grids (§ 14a EnWG, BK6
 | `desk/` | The operator desk (React, TypeScript, biome, Playwright) |
 | `tools/fms-lab` | Protocol rehearsals against real peer crates |
 | `specs/` | Spec Kit features; `.specify/memory/constitution.md` holds principles I–IX |
-| `site/` | Zola docs; event schemas are under `site/static/schemas/events/` |
+| `site/` | Zola docs; event schemas are under `site/static/schemas/events/v1/` |
 
 ## Build and test
 

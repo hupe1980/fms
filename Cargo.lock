@@ -885,7 +885,7 @@ dependencies = [
 
 [[package]]
 name = "fms"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "jiff",
@@ -897,7 +897,7 @@ dependencies = [
 
 [[package]]
 name = "fms-adapters"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cim-kit",
  "energy-api",
@@ -916,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "fms-lab"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "axum-server",
@@ -947,7 +947,7 @@ dependencies = [
 
 [[package]]
 name = "fmsd"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "base64 0.23.1",

@@ -124,7 +124,7 @@ python3 services/fmsd/examples/leitstelle.py &
 fmsd serve --demo --webhook http://127.0.0.1:8788/events --cursor ./review.cursor
 ```
 
-Open the receiver at `http://127.0.0.1:8788/` and follow an alarm to its evidence. Each incident opening or closure produces a CloudEvent with a stable ID, type `de.fms.incident.opened` or `de.fms.incident.resolved`. Its `dataschema` names the event's closed JSON Schema ([opened](https://hupe1980.github.io/fms/schemas/events/de.fms.incident.opened.json), [resolved](https://hupe1980.github.io/fms/schemas/events/de.fms.incident.resolved.json)). It is `dataclassification: internal`, because an incident names a feeder, never a person. The receiver verifies the signed body and timestamp, then deduplicates by source and ID. Signing follows [Standard Webhooks](https://www.standardwebhooks.com/): each key is 24 to 64 bytes. To rotate without downtime, set `FMS_WEBHOOK_SECRET` to the new and the old secret separated by a space. Each delivery then carries one signature per secret, and the receiver accepts either until you drop the old one. The sender retries in order until it gets a 2xx response. Keep the log and checkpoint together to resume after restart. A fresh checkpoint replays from the beginning. The API reports delivery progress under `source.webhook`.
+Open the receiver at `http://127.0.0.1:8788/` and follow an alarm to its evidence. Each incident opening or closure produces a CloudEvent with a stable ID, type `de.fms.incident.opened` or `de.fms.incident.resolved`. Its `dataschema` names the event's closed JSON Schema ([opened](https://hupe1980.github.io/fms/schemas/events/v1/de.fms.incident.opened.json), [resolved](https://hupe1980.github.io/fms/schemas/events/v1/de.fms.incident.resolved.json)). It is `dataclassification: internal`, because an incident names a feeder, never a person. The receiver verifies the signed body and timestamp, then deduplicates by source and ID. Signing follows [Standard Webhooks](https://www.standardwebhooks.com/): each key is 24 to 64 bytes. To rotate without downtime, set `FMS_WEBHOOK_SECRET` to the new and the old secret separated by a space. Each delivery then carries one signature per secret, and the receiver accepts either until you drop the old one. The sender retries in order until it gets a 2xx response. Keep the log and checkpoint together to resume after restart. A fresh checkpoint replays from the beginning. The API reports delivery progress under `source.webhook`.
 
 ## Answer an erasure
 
@@ -150,7 +150,7 @@ The evidence log is a hash chain and stays as it is. Erasure removes the mapping
 Each release publishes `ghcr.io/hupe1980/fmsd` for linux/amd64 and linux/arm64, with an SBOM and SLSA provenance, and attaches `openapi.json`. The image runs as a non-root user in `/work`:
 
 ```sh
-docker run --rm -v "$PWD:/work" ghcr.io/hupe1980/fmsd:0.4.0 erasure erasure.json --export feeder.json --evidence evidence.jsonl
+docker run --rm -v "$PWD:/work" ghcr.io/hupe1980/fmsd:0.5.0 erasure erasure.json --export feeder.json --evidence evidence.jsonl
 ```
 
 `fmsd serve` listens on loopback only, inside the container too. Run a TLS-terminating reverse proxy in the same network namespace, such as a sidecar in one pod, and pass `--public-origin`. Do not expose the review port directly: it authenticates people with `FMS_REVIEW_TOKEN`, not other systems.

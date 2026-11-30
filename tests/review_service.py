@@ -503,7 +503,7 @@ class Peer(http.server.BaseHTTPRequestHandler):
         else:
             raise AssertionError("wrong secret accepted")
         # CE-3, CE-5, CE-6: every event names its published closed schema and its classification.
-        schema = json.loads((Path(__file__).resolve().parent.parent / "site/static/schemas/events" / (event["type"] + ".json")).read_text(encoding="utf-8"))
+        schema = json.loads((Path(__file__).resolve().parent.parent / "site/static/schemas/events/v1" / (event["type"] + ".json")).read_text(encoding="utf-8"))
         assert event["dataschema"] == schema["$id"] and event["dataclassification"] == "internal", event
         assert event["partitionkey"] == event["subject"] and set(event["data"]) == set(schema["required"]), event
         self.server.events.append(event["id"])

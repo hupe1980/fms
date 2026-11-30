@@ -4,7 +4,7 @@ members = ["crates/fms", "crates/fms-adapters", "services/fmsd", "tools/fms-lab"
 default-members = ["crates/fms"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
@@ -18,8 +18,8 @@ energy-api = { version = "0.48", default-features = false }
 form_urlencoded = "1"
 uuid = { version = "1", features = ["v4"] }
 jiff = { version = "1", default-features = false, features = ["std", "serde", "tzdb-bundle-always"] }
-fms = { version = "0.4", path = "crates/fms", default-features = false }
-fms-adapters = { version = "0.4", path = "crates/fms-adapters" }
+fms = { version = "0.5", path = "crates/fms", default-features = false }
+fms-adapters = { version = "0.5", path = "crates/fms-adapters" }
 clap = { version = "4", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 

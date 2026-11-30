@@ -9,8 +9,8 @@ fills      = ["dso-flexibility"]
 [contracts]
 openapi = "services/fmsd/openapi.json"
 event_schemas = [
-  "site/static/schemas/events/de.fms.incident.opened.json",
-  "site/static/schemas/events/de.fms.incident.resolved.json",
+  "site/static/schemas/events/v1/de.fms.incident.opened.json",
+  "site/static/schemas/events/v1/de.fms.incident.resolved.json",
 ]
 mcp = ["fmsd", "/mcp"]
 images = "Dockerfile"

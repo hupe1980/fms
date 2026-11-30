@@ -4,8 +4,10 @@
 //! in `fms-adapters` return documents only.
 use serde_json::{Value, json};
 
-/// Where fms's own closed JSON Schemas are published (`site/static/schemas/events/`).
-const SCHEMAS: &str = "https://hupe1980.github.io/fms/schemas/events";
+/// Where fms's own closed JSON Schemas are published, major in the path (CE-3):
+/// `site/static/schemas/events/v1/`. The unversioned copies one level up stay served until
+/// 2027-12-01 (CE-11); nothing is emitted with them.
+const SCHEMAS: &str = "https://hupe1980.github.io/fms/schemas/events/v1";
 
 /// CE-6, as the umbrella catalogue states it for each profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +23,7 @@ pub enum Classification {
 /// Where an event type's `dataschema` lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Schema {
-    /// fms's own schema, published at `SCHEMAS/<type>.json`.
+    /// fms's own schema, published at `SCHEMAS/<type>.json` (`…/events/v1/<type>.json`).
     Own,
     /// An Open Utility Stack profile (or one of its documents), by URN.
     Profile(&'static str),
@@ -217,8 +219,14 @@ mod tests {
     #[test]
     fn own_types_have_a_closed_published_schema_and_undeclared_types_are_refused() -> Result {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../site/static/schemas/events");
+        let read = |path: PathBuf| -> std::result::Result<Value, Box<dyn std::error::Error>> { Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?) };
         for t in TYPES.iter().filter(|t| t.schema == Schema::Own) {
-            let schema: Value = serde_json::from_str(&std::fs::read_to_string(root.join(format!("{}.json", t.name)))?)?;
+            let schema = read(root.join("v1").join(format!("{}.json", t.name)))?;
+            let mut unversioned = read(root.join(format!("{}.json", t.name)))?;
+            if let (Some(o), Some(id)) = (unversioned.as_object_mut(), schema.get("$id")) {
+                o.insert("$id".into(), id.clone());
+            }
+            assert_eq!(unversioned, schema, "the deprecated copy of {} is the same schema", t.name);
             assert_eq!(schema.get("$id").and_then(Value::as_str), Some(format!("{SCHEMAS}/{}.json", t.name).as_str()));
             assert_eq!(schema.get("additionalProperties"), Some(&Value::Bool(false)), "{} is closed", t.name);
             let event = envelope(t.name, "i.1.opened", "urn:fms:input:x", "i", "2026-11-29T00:00:00Z", json!({}), None)?;

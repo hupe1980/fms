@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.0] — 2026-11-30
+
+### Changed
+
+- **Breaking:** the incident event schemas move to `…/schemas/events/v1/` (CE-3); `dataschema` names the new URI. The unversioned paths stay served until 2027-12-01 (CE-11).
+
 ## [0.4.0] — 2026-11-30
 
 ### Added
