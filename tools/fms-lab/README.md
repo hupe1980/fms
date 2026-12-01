@@ -4,7 +4,7 @@ Development peers for exercising FMS on loopback. Install from the workspace roo
 
 | Exercise | Commands |
 |---|---|
-| IEC 104 feeder telemetry | `iec104-station` supplies a synthetic outstation for `fmsd monitor`. [Walkthrough](https://hupe1980.github.io/fms/docs/telemetry/) |
+| IEC 104 feeder telemetry | `iec104-station` supplies a synthetic outstation for `fmsd monitor`; `--cet-cest` tags local time. [Walkthrough](https://hupe1980.github.io/fms/docs/telemetry/) |
 | Control Measures v1 | `msb-identities` creates local role credentials. Run `msb-peer` and `dispatch-demo` in separate terminals to capture the order and reply. [Two-target rehearsal](https://hupe1980.github.io/fms/docs/protocol-lab/#rehearse-partial-delivery-to-two-ems-targets) |
 | OpenADR 3.1 | `fms-lab openadr-site-cap > applied.json` writes a recording for **OpenADR rehearsal** in the desk. Use `--missed` for an acknowledged cap with no measured reduction. [Walkthrough](https://hupe1980.github.io/fms/docs/protocol-lab/#review-an-openadr-site-cap) |
 

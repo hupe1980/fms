@@ -23,7 +23,7 @@ roxmltree = { version = "0.21", optional = true }
 iec60870 = { workspace = true, optional = true }
 tokio = { version = "1", features = ["macros", "sync", "time"], optional = true }
 openadr = { workspace = true, optional = true, features = ["client"] }
-flexibility = { version = "0.2", optional = true }
+flexibility = { version = "0.4", optional = true }
 energy-api.workspace = true
 fms.workspace = true
 uuid = { workspace = true, features = ["serde"] }

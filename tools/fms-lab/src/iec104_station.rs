@@ -4,6 +4,7 @@ use clap::Args;
 use iec60870::{
     AsyncServer, AsyncServerHandle,
     prelude::{CommandRequest, CommonAddress, Cp56Time2a, Database, Decision, Ioa, ServerEvent},
+    time::TimeZone,
     tls::TlsServerConfig,
 };
 use jiff::Timestamp;
@@ -21,11 +22,15 @@ pub(super) struct Station {
     /// Serve IEC 62351-3 mutual TLS with the station directory iec104-identities created.
     #[arg(long)]
     tls_dir: Option<std::path::PathBuf>,
+    /// Tag measurements in CET/CEST, as a map with `"time_zone": "cet-cest"` expects.
+    #[arg(long)]
+    cet_cest: bool,
 }
 
-fn publish(handle: &AsyncServerHandle, kw: f32, age: u16) -> Result<(), Box<dyn Error>> {
-    let millis = Timestamp::now().as_millisecond() - i64::from(age) * 1000;
-    let time = Cp56Time2a::from_unix_millis(millis.try_into()?).ok_or("clock outside the CP56 calendar")?;
+fn publish(handle: &AsyncServerHandle, kw: f32, station: &Station) -> Result<(), Box<dyn Error>> {
+    let millis = Timestamp::now().as_millisecond() - i64::from(station.sample_age_secs) * 1000;
+    let zone = if station.cet_cest { TimeZone::CentralEurope } else { TimeZone::Utc };
+    let time = Cp56Time2a::from_unix_millis_in(millis.try_into()?, zone).ok_or("clock outside the CP56 calendar")?;
     for address in [100, 101] {
         handle.update_at(CommonAddress(1), Ioa(address), kw, time)?;
     }
@@ -59,9 +64,9 @@ pub(super) async fn run(station: Station) -> Result<(), Box<dyn Error>> {
             _ => {}
         }
     }
-    publish(&handle, 8.0, station.sample_age_secs)?;
+    publish(&handle, 8.0, &station)?;
     tokio::time::sleep(Duration::from_secs(2)).await;
-    publish(&handle, 25.0, station.sample_age_secs)?;
+    publish(&handle, 25.0, &station)?;
     tokio::time::sleep(Duration::from_secs(2)).await;
     handle.shutdown();
     serving.await??;

@@ -6,16 +6,17 @@ use fms::{
     state::Measurement,
 };
 use iec60870::{
-    AsyncClient,
-    prelude::{Cause, Event, Point, Value},
+    Client, SessionEvent,
+    prelude::{Cause, Cp56Time2a, Event, Point, Value},
     station::Timestamp as WireTime,
+    time::TimeZone,
     tls::{TlsClientConfig, TlsError},
 };
 
 pub use iec60870::tls::SecurityEvent;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, net::SocketAddr, time::Duration};
+use std::{collections::BTreeSet, net::SocketAddr};
 use tokio::sync::mpsc;
 
 /// Exact association of one RTU address table with a versioned feeder model.
@@ -28,8 +29,40 @@ pub struct PointMap {
     pub topology_revision: String,
     /// Stable RTU identity retained on engine measurements.
     pub source: String,
+    /// The clock the RTU writes into CP56Time2a.
+    #[serde(default)]
+    pub time_zone: StationClock,
     /// Explicitly commissioned point addresses.
     pub points: Vec<PointBinding>,
+}
+
+/// The clock convention of the station's CP56Time2a tags.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum StationClock {
+    /// UTC. A tag with the summer-time (SU) flag is refused.
+    #[default]
+    Utc,
+    /// CET, or CEST when the tag sets SU.
+    CetCest,
+}
+
+impl StationClock {
+    fn zone(self) -> TimeZone {
+        match self {
+            Self::Utc => TimeZone::Utc,
+            Self::CetCest => TimeZone::CentralEurope,
+        }
+    }
+
+    /// Whether the tag's SU flag is the one this clock writes at the instant it names: never
+    /// under UTC; under CET/CEST exactly in summer, so a cleared flag cannot move a summer
+    /// reading an hour later and a local time the spring change skips is refused.
+    fn agrees(self, tag: Cp56Time2a) -> bool {
+        tag.to_unix_millis_in(self.zone())
+            .and_then(|ms| Cp56Time2a::from_unix_millis_in(ms, self.zone()))
+            .is_some_and(|written| written.is_summer_time() == tag.is_summer_time())
+    }
 }
 
 /// Commissioning metadata for one measurement.
@@ -111,7 +144,10 @@ impl PointMap {
             Some(WireTime::Cp56(time)) => Some(time),
             _ => None,
         };
-        let at = time.and_then(|t| t.to_unix_millis()).and_then(|ms| i64::try_from(ms).ok()).and_then(|ms| Timestamp::from_millisecond(ms).ok());
+        let at = time
+            .and_then(|t| t.to_unix_millis_in(self.time_zone.zone()))
+            .and_then(|ms| i64::try_from(ms).ok())
+            .and_then(|ms| Timestamp::from_millisecond(ms).ok());
         let measured = match point.value {
             Value::Float(m) => Some(m),
             _ => None,
@@ -136,8 +172,8 @@ impl PointMap {
             "unsupported-value"
         } else if time.is_none() {
             "missing-cp56-time"
-        } else if at.is_none() || time.is_some_and(|t| t.is_invalid() || t.is_substituted() || t.is_summer_time()) {
-            "invalid-utc-time"
+        } else if at.is_none() || time.is_some_and(|t| t.is_substituted() || !self.time_zone.agrees(t)) {
+            "invalid-time"
         } else if at.is_some_and(|t| t > arrived_at) {
             "future-time"
         } else if kw.is_none() {
@@ -231,49 +267,37 @@ pub enum Update {
     Sample(Observation),
 }
 
-/// Connect to the explicitly configured RTU, receive monitoring points and reconnect after link loss.
-/// The bounded sender applies backpressure. Dropping its receiver stops connection attempts and I/O.
-/// The caller validates the point map and commissions every target before starting this task.
+/// Connect to the explicitly configured RTU, receive monitoring points and reconnect after link
+/// loss, waiting 1 s and doubling to 60 s. The session never interrogates: a reply without a
+/// time tag would withdraw a good reading. The bounded sender applies backpressure. Dropping
+/// its receiver stops connection attempts and I/O. The caller validates the point map and
+/// commissions every target before starting this task.
 pub async fn run(endpoint: SocketAddr, transport: Transport, map: PointMap, tx: mpsc::Sender<Update>) {
-    let session = async {
-        let mut reported_down = false;
-        loop {
-            let connect = async {
-                let mut client = match &transport {
-                    Transport::Plain => AsyncClient::connect(endpoint).await?,
-                    Transport::Tls { config, server_name } => AsyncClient::connect_tls(endpoint, server_name, config).await?,
-                };
-                client.start().await?;
-                Ok::<_, iec60870::Error>(client)
+    let builder = match transport {
+        Transport::Plain => Client::builder(),
+        Transport::Tls { config, server_name } => Client::builder().tls(&server_name, config),
+    };
+    // Only `shutdown` is called on the handle: this module never sends a request.
+    let (session, mut events) = builder.session(endpoint).spawn();
+    let receive = async {
+        let mut up = None;
+        while let Some(event) = events.next().await {
+            let update = match event {
+                SessionEvent::Connected { .. } if up != Some(true) => Update::Link(true),
+                SessionEvent::Disconnected { .. } if up != Some(false) => Update::Link(false),
+                SessionEvent::Station(Event::Point(point)) => Update::Sample(map.observe(point, Timestamp::now())),
+                _ => continue,
             };
-            if let Ok(Ok(mut client)) = tokio::time::timeout(Duration::from_secs(10), connect).await {
-                reported_down = false;
-                if tx.send(Update::Link(true)).await.is_err() {
-                    return;
-                }
-                while let Ok(Some(event)) = client.next_event().await {
-                    match event {
-                        Event::Stopped | Event::Disconnected(_) => break,
-                        Event::Point(point) => {
-                            let sample = map.observe(point, Timestamp::now());
-                            if tx.send(Update::Sample(sample)).await.is_err() {
-                                return;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+            if let Update::Link(state) = update {
+                up = Some(state);
             }
-            if !reported_down {
-                if tx.send(Update::Link(false)).await.is_err() {
-                    return;
-                }
-                reported_down = true;
+            if tx.send(update).await.is_err() {
+                return;
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;
         }
     };
-    tokio::select! { () = tx.closed() => {}, () = session => {} }
+    tokio::select! { () = tx.closed() => {}, () = receive => {} }
+    session.shutdown();
 }
 
 #[cfg(test)]
@@ -289,6 +313,7 @@ mod tests {
             feeder: "North".into(),
             topology_revision: "v1".into(),
             source: "rtu-T1".into(),
+            time_zone: StationClock::Utc,
             points: vec![PointBinding { ca: 1, ioa: 100, target: Target::Asset("T1".into()), unit: Unit::W, direction: Direction::ExportPositive }],
         }
     }
@@ -332,6 +357,53 @@ mod tests {
         assert_eq!(m.at, at);
         assert_eq!(m.reading, Reading::Asset { asset: "T1".into(), total: Kw(7.5) });
         Ok(())
+    }
+
+    #[test]
+    fn reads_central_european_station_time() -> Result<()> {
+        let cet = PointMap { time_zone: StationClock::CetCest, ..map() };
+        for (at, local) in [("2026-07-01T10:00:00Z", "2026-07-01 12:00:00.000 SU"), ("2026-01-15T10:00:00Z", "2026-01-15 11:00:00.000")] {
+            let at: Timestamp = at.parse()?;
+            let tag = Cp56Time2a::from_unix_millis_in(at.as_millisecond().try_into()?, TimeZone::CentralEurope).ok_or("invalid fixture date")?;
+            assert_eq!(tag.to_string(), local);
+            let sample = cet.observe(Point { time: Some(WireTime::Cp56(tag)), ..point(at)? }, at);
+            assert_eq!((sample.quality.as_str(), sample.at), ("good", Some(at)));
+        }
+        // The same summer tag at a UTC station names no instant the map agreed.
+        let at: Timestamp = "2026-07-01T10:00:00Z".parse()?;
+        let summer = Cp56Time2a::from_unix_millis_in(at.as_millisecond().try_into()?, TimeZone::CentralEurope).ok_or("invalid fixture date")?;
+        assert_eq!(map().observe(Point { time: Some(WireTime::Cp56(summer)), ..point(at)? }, at).quality, "invalid-time");
+        // A mismatched zone fails visibly, never as a newer reading: a CET tag at a UTC map lies
+        // in the future, a UTC tag at a CET/CEST map reads an hour old.
+        let at: Timestamp = "2026-01-15T10:00:00Z".parse()?;
+        let winter = Cp56Time2a::from_unix_millis_in(at.as_millisecond().try_into()?, TimeZone::CentralEurope).ok_or("invalid fixture date")?;
+        assert_eq!(map().observe(Point { time: Some(WireTime::Cp56(winter)), ..point(at)? }, at).quality, "future-time");
+        assert_eq!(cet.observe(point(at)?, at).at, Some(at - jiff::SignedDuration::from_hours(1)));
+        // A summer tag with SU cleared, or a local time the spring change skips, is refused.
+        let summer: Timestamp = "2026-07-01T10:00:00Z".parse()?;
+        let tag = Cp56Time2a::from_unix_millis_in(summer.as_millisecond().try_into()?, TimeZone::CentralEurope).ok_or("invalid fixture date")?;
+        assert_eq!(
+            cet.observe(Point { time: Some(WireTime::Cp56(tag.with_summer_time(false))), ..point(summer)? }, summer + jiff::SignedDuration::from_hours(2))
+                .quality,
+            "invalid-time"
+        );
+        let skipped = Cp56Time2a::from_octets([0, 0, 30, 2, 29, 3, 26]); // 2026-03-29 02:30, which CET never shows
+        assert_eq!(cet.observe(Point { time: Some(WireTime::Cp56(skipped)), ..point(summer)? }, summer).quality, "invalid-time");
+        Ok(())
+    }
+
+    #[test]
+    fn the_session_only_listens() {
+        // Receive only (constitution VI, IX): no request goes to the station, not even an
+        // interrogation. Adding one is a decision for people.
+        let source = include_str!("iec104.rs").split("#[cfg(test)]").next().unwrap_or_default();
+        for request in
+            ["command", "select_and_execute", "interrogate", "read", "clock_sync", "counter_interrogate", "test_command", "reset_process", "parameter"]
+        {
+            assert!(!source.contains(&format!("session.{request}(")), "iec104.rs sends {request}");
+            assert!(!source.contains(&format!(".{request}(CommonAddress")), "iec104.rs sends {request}");
+        }
+        assert!(source.contains("session.shutdown()"));
     }
 
     #[test]

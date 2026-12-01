@@ -103,7 +103,7 @@ fn receipt<'a>(reports: &'a [Report], event: &ObjectId) -> Result<&'a Report> {
 // Both HTTP roles are built with the exact registry release pinned in the workspace manifest.
 const OPENADR_RELEASE: &str = "openadr 0.11.1";
 /// The independent library the receiving peer decodes the cap with.
-const PEER_DECODER: &str = "flexibility 0.2.0";
+const PEER_DECODER: &str = "flexibility 0.4.0";
 
 async fn exchange(base: &str, tokens: &[String; 3], at: Timestamp, missed: bool) -> Result<serde_json::Value> {
     let [publisher, target, comparison] = tokens;

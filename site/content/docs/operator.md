@@ -150,7 +150,7 @@ The evidence log is a hash chain and stays as it is. Erasure removes the mapping
 Each release publishes `ghcr.io/hupe1980/fmsd` for linux/amd64 and linux/arm64, with an SBOM and SLSA provenance, and attaches `openapi.json`. The image runs as a non-root user in `/work`:
 
 ```sh
-docker run --rm -v "$PWD:/work" ghcr.io/hupe1980/fmsd:0.6.0 erasure erasure.json --export feeder.json --evidence evidence.jsonl
+docker run --rm -v "$PWD:/work" ghcr.io/hupe1980/fmsd:0.7.0 erasure erasure.json --export feeder.json --evidence evidence.jsonl
 ```
 
 `fmsd serve` listens on loopback only, inside the container too. Run a TLS-terminating reverse proxy in the same network namespace, such as a sidecar in one pod, and pass `--public-origin`. Do not expose the review port directly: it authenticates people with `FMS_REVIEW_TOKEN`, not other systems.

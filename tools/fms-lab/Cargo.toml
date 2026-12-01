@@ -20,7 +20,7 @@ clap.workspace = true
 serde_json.workspace = true
 energy-api = { workspace = true, features = ["server"] }
 # Exact power and the receiving-side converters, so a lab peer never shares fms' own arithmetic.
-flexibility = { version = "0.2", features = ["openadr"] }
+flexibility = { version = "0.4", features = ["openadr"] }
 axum = { version = "0.8", features = ["json", "query", "http1", "tokio"] }
 axum-server = { version = "0.9", features = ["tls-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
@@ -40,8 +40,8 @@ name = "cls_eedi"
 path = "interop/cls-eedi/tests/dispatch.rs"
 
 [dev-dependencies]
-cls-eedi = { version = "0.2", default-features = false }
-flexibility = { version = "0.2", features = ["openadr", "cls"] }
+cls-eedi = { version = "0.3", default-features = false }
+flexibility = { version = "0.4", features = ["openadr", "cls"] }
 fms = { workspace = true, features = ["sim"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

@@ -14,7 +14,7 @@ readme = "README.md"
 fms.workspace = true
 fms-adapters = { workspace = true, features = ["iec104", "cim"] }
 uftp = { version = "0.3", default-features = false }
-flexibility = { version = "0.2", features = ["uftp"] }
+flexibility = { version = "0.4", features = ["uftp"] }
 clap.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 serde_path_to_error = "0.1"

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.0] — 2026-12-01
+
+### Added
+
+- The IEC 104 point map takes `"time_zone": "cet-cest"` for a station that stamps CP56Time2a in CET, or CEST with the SU flag; a flag that disagrees with the calendar is refused. `utc` stays the default. `fms-lab iec104-station --cet-cest` rehearses it.
+
+### Changed
+
+- **Breaking:** `PointMap` has a `time_zone` field. The diagnostic `invalid-utc-time` is now `invalid-time`.
+- After a station outage the monitor reconnects after 1 s, doubling to 60 s (`iec60870::Session`); it retried every second.
+- Dependencies: flexibility 0.4, iec60870 0.3, energy-api 0.49, cls-eedi 0.3 (lab).
+
 ## [0.6.0] — 2026-11-30
 
 ### Added
