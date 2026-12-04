@@ -14,7 +14,7 @@ readme = "README.md"
 fms.workspace = true
 fms-adapters = { workspace = true, features = ["iec104", "cim"] }
 uftp = { version = "0.3", default-features = false }
-flexibility = { version = "0.4", features = ["uftp"] }
+flexibility = { version = "0.5", features = ["uftp"] }
 clap.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 serde_path_to_error = "0.1"
@@ -29,8 +29,8 @@ rmcp = { version = "3.12", default-features = false, features = ["server", "macr
 serde = { version = "1", features = ["derive"] }
 base64 = "0.23"
 sha2 = "0.11"
-rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 hyper-util = { version = "0.1", features = ["server-auto", "tokio", "http1", "http2", "service"] }
 subtle = "2"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
@@ -44,5 +44,5 @@ rustix = { version = "1", features = ["fs"] }
 workspace = true
 
 [dev-dependencies]
-rcgen = "0.14"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 tower = { version = "0.5", features = ["util"] }

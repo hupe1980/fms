@@ -52,7 +52,7 @@ fn an_inconsistent_register_is_refused() -> Result {
     assert_eq!(refused("/units/0/products/0/valid_until", json!("2026-01-01"))?, "units[0].products[0]");
     let mut extra = two_providers()?;
     extra.as_object_mut().ok_or("object")?.insert("surprise".into(), json!(1));
-    assert_eq!(register::read(extra).err().map(|e| e.field).as_deref(), Some("register"));
+    assert!(register::read(extra).is_ok(), "open for reading: a minor addition is read past");
     Ok(())
 }
 

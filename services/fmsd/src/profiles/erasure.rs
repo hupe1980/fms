@@ -55,7 +55,6 @@ pub enum Kind {
 
 /// A reference consumers know the person by; never a name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Reference {
     /// What it names.
     pub kind: Kind,
@@ -81,7 +80,6 @@ pub enum Basis {
 
 /// What is kept, under which norm, until when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Retained {
     /// What is kept.
     pub category: String,
@@ -93,7 +91,6 @@ pub struct Retained {
 
 /// The `erasure@1` document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[allow(missing_docs, reason = "fields as the profile names them")]
 pub struct Erasure {
     pub profile: String,
@@ -134,7 +131,6 @@ pub enum Outcome {
 
 /// The `erasure@1#/$defs/Confirmation` document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[allow(missing_docs, reason = "fields as the profile names them")]
 pub struct Confirmation {
     pub profile: String,

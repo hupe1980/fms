@@ -36,6 +36,9 @@ struct Bundle {
     grid: GridSpec,
     #[serde(default)]
     asset_names: BTreeMap<String, String>,
+    /// WGS 84 `[longitude, latitude]` per transformer or line ID; absent or complete.
+    #[serde(default)]
+    locations: BTreeMap<String, Vec<[f64; 2]>>,
     connections: Vec<Premises>,
     #[serde(default)]
     rows: Vec<Box<serde_json::value::RawValue>>,
@@ -88,6 +91,35 @@ fn validate(b: &Bundle, rules: &RuleSet) -> Result<()> {
         if !assets.contains(id) || name.trim().is_empty() || name.chars().count() > 256 || name.chars().any(char::is_control) {
             return Err(format!("asset_names entry for {id:?} requires a known grid ID and a display name of 1–256 printable characters").into());
         }
+    }
+    validate_locations(&b.grid, &b.locations)
+}
+
+/// Geography is drawn, never computed with: it is all or nothing, keyed by equipment only
+/// (never a node or a premises), in WGS 84 degrees.
+fn validate_locations(grid: &GridSpec, locations: &BTreeMap<String, Vec<[f64; 2]>>) -> Result<()> {
+    if locations.is_empty() {
+        return Ok(());
+    }
+    let max = fms_adapters::cim::MAX_ROUTE_POINTS;
+    let assets = std::iter::once((&grid.transformer.id, 1..=1)).chain(grid.lines.iter().map(|l| (&l.id, 2..=max)));
+    let mut placed = 0;
+    for (id, points) in assets {
+        let Some(route) = locations.get(id) else {
+            return Err(format!("locations must place the transformer and every line; {id:?} has none").into());
+        };
+        placed += 1;
+        if !points.contains(&route.len()) {
+            return Err(
+                format!("locations entry for {id:?} needs {} points", if points.end() == &1 { "exactly 1".into() } else { format!("2 to {max}") }).into()
+            );
+        }
+        if route.iter().any(|[lon, lat]| !lon.is_finite() || !lat.is_finite() || lon.abs() > 180.0 || lat.abs() > 90.0) {
+            return Err(format!("locations entry for {id:?} needs WGS 84 [longitude, latitude] within ±180 and ±90 degrees").into());
+        }
+    }
+    if placed != locations.len() {
+        return Err("locations may name only the transformer and line sections of this grid".into());
     }
     Ok(())
 }
@@ -294,6 +326,7 @@ impl Bundle {
         let mut catalog =
             crate::feeder_view::Catalog::commissioned(&self.grid, rules, &self.topology_revision, &self.assignments_revision, &self.connections, layout);
         catalog.asset_names = std::mem::take(&mut self.asset_names);
+        catalog.locations = std::mem::take(&mut self.locations);
         catalog
     }
 }

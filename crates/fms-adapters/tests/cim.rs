@@ -23,7 +23,7 @@ fn bindings() -> std::result::Result<Bindings, serde_json::Error> {
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
 fn refuses(xml: &str, bindings: &Bindings, expected: &str) -> Result {
-    let error = import_grid(xml.as_bytes(), bindings).err().ok_or("unexpectedly accepted the input")?;
+    let error = import_grid(xml.as_bytes(), None, bindings).err().ok_or("unexpectedly accepted the input")?;
     assert_eq!(error.code, expected, "{error}");
     Ok(())
 }
@@ -31,7 +31,7 @@ fn refuses(xml: &str, bindings: &Bindings, expected: &str) -> Result {
 #[test]
 fn projection_preserves_ids_names_and_units_independent_of_input_order() -> Result {
     let mut bindings = bindings()?;
-    let imported = import_grid(XML.as_bytes(), &bindings)?;
+    let imported = import_grid(XML.as_bytes(), None, &bindings)?;
     assert_eq!(imported.grid.transformer.node.0, ROOT);
     assert_eq!(imported.grid.transformer.rating.0, 250.);
     assert_eq!(imported.asset_names.len(), 6);
@@ -52,7 +52,7 @@ fn projection_preserves_ids_names_and_units_independent_of_input_order() -> Resu
     }
     reordered.push_str("</rdf:RDF>");
     bindings.ratings_kw.reverse();
-    let reversed = import_grid(reordered.as_bytes(), &bindings)?;
+    let reversed = import_grid(reordered.as_bytes(), None, &bindings)?;
     assert_eq!(imported.grid, reversed.grid);
     assert_eq!(imported.asset_names, reversed.asset_names);
     Ok(())
@@ -62,7 +62,7 @@ fn projection_preserves_ids_names_and_units_independent_of_input_order() -> Resu
 fn rejects_partial_or_lossy_xml_before_projecting_it() -> Result {
     let bindings = bindings()?;
     let comment = XML.replace("<rdf:RDF ", "<!-- An XML declaration example: <!DOCTYPE RDF> -->\n<rdf:RDF ");
-    import_grid(comment.as_bytes(), &bindings)?;
+    import_grid(comment.as_bytes(), None, &bindings)?;
     let bad = [
         (XML.replace("</rdf:RDF>", ""), "truncated"),
         (XML.get(..XML.len() / 2).unwrap_or_default().to_owned(), "truncated"),
@@ -89,7 +89,7 @@ fn rejects_partial_or_lossy_xml_before_projecting_it() -> Result {
     let (head, tail) = XML.split_once("</cim:Terminal>").ok_or("fixture missing terminal")?;
     refuses(&format!("{head}{twice}{tail}"), &bindings, "duplicate-property")?;
     let too_big = vec![b' '; MAX_XML_BYTES + 1];
-    let error = import_grid(&too_big, &bindings).err().ok_or("overlong model accepted")?;
+    let error = import_grid(&too_big, None, &bindings).err().ok_or("overlong model accepted")?;
     assert_eq!(error.code, "model-size");
     Ok(())
 }
@@ -101,13 +101,13 @@ fn a_scoped_prefix_is_read_in_scope_and_a_second_description_is_refused() -> Res
         "<cim:IdentifiedObject.name>Elm transformer</cim:IdentifiedObject.name>",
         "<t:IdentifiedObject.name>Elm transformer</t:IdentifiedObject.name>",
     );
-    import_grid(scoped.as_bytes(), &bindings)?;
+    import_grid(scoped.as_bytes(), None, &bindings)?;
     let unbound = XML.replace(NODE_4, &NODE_4.replace("<cim:ConnectivityNode", SCOPED)).replace("cim:PowerTransformer", "t:PowerTransformer");
-    let error = import_grid(unbound.as_bytes(), &bindings).err().ok_or("unbound prefix accepted")?;
+    let error = import_grid(unbound.as_bytes(), None, &bindings).err().ok_or("unbound prefix accepted")?;
     assert!(error.code == "xml" && error.to_string().contains("prefix"), "{error}");
     let about = format!("<cim:ACLineSegment rdf:about=\"#_{LINE}\">\n    <cim:ACLineSegment.r>2</cim:ACLineSegment.r>\n  </cim:ACLineSegment>\n  </rdf:RDF>");
     let twice = XML.replace("</rdf:RDF>", &about);
-    let error = import_grid(twice.as_bytes(), &bindings).err().ok_or("second description accepted")?;
+    let error = import_grid(twice.as_bytes(), None, &bindings).err().ok_or("second description accepted")?;
     assert_eq!(error.code, "duplicate-mrid", "{error}");
     assert_eq!(error.object.as_deref(), Some(LINE));
     let line = twice.lines().position(|l| l.contains("rdf:about=\"#_")).map(|i| i as u64 + 1);
@@ -121,15 +121,15 @@ fn document_findings_name_their_line_and_column() -> Result {
     let line_in = |xml: &str, needle: &str| xml.lines().position(|l| l.contains(needle)).map(|i| i as u64 + 1);
     let line_of = |needle: &str| line_in(XML, needle);
     let cut = XML.replace("</rdf:RDF>", "");
-    let truncated = import_grid(cut.as_bytes(), &bindings).err().ok_or("truncated model accepted")?;
+    let truncated = import_grid(cut.as_bytes(), None, &bindings).err().ok_or("truncated model accepted")?;
     assert_eq!(truncated.position.map(|p| p.line), line_of("<rdf:RDF "), "{truncated}");
     let repeated = XML.replace(RESISTANCE, &format!("{RESISTANCE}<cim:ACLineSegment.r>9</cim:ACLineSegment.r>"));
-    let duplicate = import_grid(repeated.as_bytes(), &bindings).err().ok_or("repeated r accepted")?;
+    let duplicate = import_grid(repeated.as_bytes(), None, &bindings).err().ok_or("repeated r accepted")?;
     assert_eq!(duplicate.code, "duplicate-property");
     assert_eq!(duplicate.object.as_deref(), Some(LINE));
     assert_eq!(duplicate.position.map(|p| p.line), line_of(RESISTANCE), "{duplicate}");
     let breaker = XML.replace("ACLineSegment", "Breaker");
-    let class = import_grid(breaker.as_bytes(), &bindings).err().ok_or("breaker accepted")?;
+    let class = import_grid(breaker.as_bytes(), None, &bindings).err().ok_or("breaker accepted")?;
     let at = class.position.ok_or("class finding without position")?;
     assert_eq!(Some(at.line), line_in(&breaker, "<cim:Breaker "));
     assert!(class.to_string().starts_with(&format!("unsupported-class at {}:{}", at.line, at.column)), "{class}");
@@ -157,7 +157,7 @@ fn flags_bad_topology_with_equipment_identity() -> Result {
     for (xml, expected) in bad {
         refuses(&xml, &bindings, expected)?;
     }
-    let error = import_grid(XML.replace(RESISTANCE, "").as_bytes(), &bindings).err().ok_or("missing r accepted")?;
+    let error = import_grid(XML.replace(RESISTANCE, "").as_bytes(), None, &bindings).err().ok_or("missing r accepted")?;
     assert_eq!(error.object.as_deref(), Some(LINE));
     Ok(())
 }
@@ -226,9 +226,61 @@ fn accepts_the_full_feeder_bound_and_refuses_the_next_section() -> Result {
         bindings.ratings_kw.push(EquipmentRating { equipment_mrid: line.to_string(), kw: 50. });
     }
     let bounded = format!("{xml}</rdf:RDF>");
-    let imported = import_grid(bounded.as_bytes(), &bindings)?;
+    let imported = import_grid(bounded.as_bytes(), None, &bindings)?;
     assert_eq!(imported.grid.lines.len(), MAX_LINES);
     assert_eq!(Topology::new(imported.grid)?.nodes().count(), MAX_LINES + 1);
     xml.push_str("<cim:ACLineSegment rdf:ID=\"_f3e5e407-da87-429a-b673-000000000099\"/></rdf:RDF>");
     refuses(&xml, &bindings, "line-count")
+}
+
+const GL: &str = include_str!("../fixtures/cim/locations.xml");
+const TRANSFORMER: &str = "f3e5e407-da87-429a-b673-000000000005";
+const MILL: &str = "f3e5e407-da87-429a-b673-000000000007";
+
+fn refuses_locations(gl: &str, expected: &str) -> Result {
+    let error = import_grid(XML.as_bytes(), Some(gl.as_bytes()), &bindings()?).err().ok_or("unexpectedly accepted the locations")?;
+    assert_eq!(error.code, expected, "{error}");
+    Ok(())
+}
+
+#[test]
+fn locations_place_every_asset_with_routes_from_the_supplying_end() -> Result {
+    let imported = import_grid(XML.as_bytes(), Some(GL.as_bytes()), &bindings()?)?;
+    assert_eq!(imported.locations.len(), 3);
+    let station = [9.9312, 53.5518];
+    let route = |id: &str| imported.locations.get(id).cloned().unwrap_or_default();
+    assert_eq!(route(TRANSFORMER), [station]);
+    // The Orchard route is written from its far end; it is turned to start at the bus.
+    assert_eq!(route(LINE).first(), Some(&station));
+    assert_eq!(route(LINE).last(), Some(&[9.9349, 53.5539]));
+    assert_eq!(route(MILL).first(), Some(&station));
+    // Without locations nothing changes.
+    assert!(import_grid(XML.as_bytes(), None, &bindings()?)?.locations.is_empty());
+    Ok(())
+}
+
+#[test]
+fn locations_that_cannot_be_drawn_are_refused() -> Result {
+    refuses_locations(&GL.replace("GeographicalLocation-EU", "CoreEquipment-EU"), "locations-profile")?;
+    refuses_locations(&GL.replace("EPSG::4326", "EPSG::25832"), "location-crs")?;
+    refuses_locations(&GL.replacen("53.551800", "91.000000", 1), "location-coordinate")?;
+    refuses_locations(&GL.replacen("9.931200", "east", 1), "location-coordinate")?;
+    refuses_locations(&GL.replace("#_f3e5e407-da87-429a-b673-000000000005\"", "#_f3e5e407-da87-429a-b673-000000000003\""), "location-equipment")?;
+    // Mill cable's Location removed, with its points.
+    let without_mill = GL.split("  <cim:Location rdf:ID=\"_f3e5e407-da87-429a-b673-000000000130\">").next().ok_or("fixture")?.to_owned() + "</rdf:RDF>\n";
+    refuses_locations(&without_mill, "location-missing")?;
+    // A line with one point left.
+    let one_point = GL.split("  <cim:PositionPoint rdf:ID=\"_f3e5e407-da87-429a-b673-000000000132\">").next().ok_or("fixture")?.to_owned() + "</rdf:RDF>\n";
+    refuses_locations(&one_point, "location-points")?;
+    refuses_locations(&GL.replacen("<cim:PositionPoint.sequenceNumber>2<", "<cim:PositionPoint.sequenceNumber>1<", 1), "location-sequence")?;
+    refuses_locations(
+        &GL.replacen("<cim:IdentifiedObject.name>WGS 84", "<cim:Location.mainAddress>x</cim:Location.mainAddress><cim:IdentifiedObject.name>WGS 84", 1),
+        "unsupported-property",
+    )?;
+    refuses_locations(
+        &GL.replacen("<cim:CoordinateSystem ", "<cim:StreetAddress ", 1).replacen("</cim:CoordinateSystem>", "</cim:StreetAddress>", 1),
+        "unsupported-class",
+    )?;
+    refuses_locations(&GL.replacen("<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<?xml version=\"1.0\"?><!DOCTYPE r [<!ENTITY a \"b\">]>", 1), "xml")?;
+    Ok(())
 }

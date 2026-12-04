@@ -118,8 +118,9 @@ pub(super) async fn observe(base: &str, target_token: &str, comparison_token: &s
     {
         return Err("site B can see another site's event".into());
     }
-    let target = VenRuntime::new(target, VenConfig::new("ems-1".parse()?).with_targets([target_grant])).with_clock(clock.clone());
-    let comparison = VenRuntime::new(comparison, VenConfig::new("site-b".parse()?).with_targets(["site-b".parse()?])).with_clock(clock);
+    // The VTN's grant decides what each VEN sees; the runtime names no targets of its own.
+    let target = VenRuntime::new(target, VenConfig::new("ems-1".parse()?)).with_clock(clock.clone());
+    let comparison = VenRuntime::new(comparison, VenConfig::new("site-b".parse()?)).with_clock(clock);
     poll(&target, event).await?;
     comparison.sync().await?;
     if !comparison.events().is_empty() {

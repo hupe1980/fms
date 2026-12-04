@@ -15,10 +15,11 @@ Open the printed URL to inspect signed meter readings and gaps. From a source ch
 | Observe a station | `fmsd monitor --help` |
 | Reproduce decisions | `fmsd replay-input --help` |
 | Inspect a private model or log | Set `FMS_REVIEW_TOKEN`, then use `fmsd serve --bundle FILE` or `--log FILE`. |
-| Serve `flex-register@1` to providers | `fmsd serve-register --help` ([guide](https://hupe1980.github.io/fms/docs/flexibility-market/#serve-the-register)) |
-| Ask the flexibility market | `fmsd flex request|order|settle` ([guide](https://hupe1980.github.io/fms/docs/flexibility-market/)) |
+| Name the person behind the proxy | `--identity-header X-Forwarded-User` on `serve` ([guide](https://hupe1980.github.io/fms/docs/operator/#name-the-operator)) |
+| Take the aggregators' offers and serve `flex-register@1` | `fmsd market --help` ([guide](https://hupe1980.github.io/fms/docs/flexibility-market/#run-the-market-service)) |
+| Ask the flexibility market | `fmsd flex request|order|settle --actor ID` ([guide](https://hupe1980.github.io/fms/docs/flexibility-market/)) |
 | Answer an `erasure@1` | `fmsd erasure EVENT --export FILE --evidence FILE` ([guide](https://hupe1980.github.io/fms/docs/operator/#answer-an-erasure)) |
-| Probe and scrape it | `--ops-listen 0.0.0.0:9464` on `serve`, `monitor` or `serve-register` ([guide](https://hupe1980.github.io/fms/docs/operator/#probes-and-metrics)) |
+| Probe and scrape it | `--ops-listen 0.0.0.0:9464` on `serve`, `monitor` or `market` ([guide](https://hupe1980.github.io/fms/docs/operator/#probes-and-metrics)) |
 | Run from the image | `docker run --rm -v "$PWD:/work" ghcr.io/hupe1980/fmsd:<version> --help` ([guide](https://hupe1980.github.io/fms/docs/operator/#run-fmsd-from-the-image)) |
 
 The replay service exposes its REST contract at `/openapi.json` and its read-only MCP tools at `/mcp`. [Operator guide](https://hupe1980.github.io/fms/docs/operator/) · [Telemetry](https://hupe1980.github.io/fms/docs/telemetry/) · [Signed webhooks](https://hupe1980.github.io/fms/docs/operator/#try-the-signed-handoff)

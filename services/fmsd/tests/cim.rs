@@ -102,3 +102,39 @@ fn commissioning_errors_return_actionable_json_without_publishing_any_file() {
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
+
+#[test]
+fn locations_reach_the_model_and_a_partial_geography_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    examples(cwd);
+    run(cwd, &["example", "cim-locations", "--out", "gl.xml"], true);
+    let report = import(cwd, &["--locations", "gl.xml", "--out", "feeder.json"], true);
+    assert_eq!(report["placed"], 3);
+    assert_eq!(report["locations_sha256"], digest(&cwd.join("gl.xml")));
+    let model: Value = serde_json::from_slice(&fs::read(cwd.join("feeder.json")).unwrap()).unwrap();
+    let transformer = report["grid"]["transformer"]["id"].as_str().unwrap();
+    assert_eq!(model["locations"][transformer], json!([[9.9312, 53.5518]]));
+    run(cwd, &["commission", "feeder.json", "--on", "2026-01-15"], true);
+
+    // A model without locations has no locations field at all.
+    let plain = import(cwd, &[], true);
+    assert_eq!(plain["placed"], 0);
+    assert!(plain.get("locations_sha256").is_none());
+
+    let gl = fs::read_to_string(cwd.join("gl.xml")).unwrap();
+    fs::write(cwd.join("utm.xml"), gl.replace("EPSG::4326", "EPSG::25832")).unwrap();
+    let refused = import(cwd, &["--locations", "utm.xml", "--out", "utm.json"], false);
+    assert_eq!(refused["diagnostic"]["code"], "location-crs");
+    assert!(!cwd.join("utm.json").exists());
+
+    // Hand-written geography is checked as the import checks it: equipment only, complete.
+    let mut edited = model.clone();
+    edited["locations"]["Elm LV bus"] = json!([[9.93, 53.55]]);
+    fs::write(cwd.join("node.json"), serde_json::to_vec(&edited).unwrap()).unwrap();
+    run(cwd, &["commission", "node.json", "--on", "2026-01-15"], false);
+    let mut partial = model;
+    partial["locations"].as_object_mut().unwrap().remove(transformer);
+    fs::write(cwd.join("partial.json"), serde_json::to_vec(&partial).unwrap()).unwrap();
+    run(cwd, &["commission", "partial.json", "--on", "2026-01-15"], false);
+}

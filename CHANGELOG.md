@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.8.0] — 2026-12-04
+
+### Added
+
+- `fmsd market`: one TLS 1.3 listener for market partners. It serves `flex-register@1` to pinned client certificates and takes `flex-offer@1` and `flex-prognosis@1` at `POST /api/v1/events`, signed with Standard Webhooks, into an fsynced, deduplicated JSON Lines inbox (`--inbox`). Errors are RFC 9457 problem documents; metrics carry no party.
+- `fmsd flex order|settle --inbox` read offers and prognoses from that inbox.
+- `--identity-header NAME` on `serve` and `monitor` names the operator behind an authenticating proxy: "Signed in as …" in the desk, `GET /api/v1/session`, one access line per API request.
+- `fmsd import-cim --locations GL.xml` reads CGMES 3.0 GeographicalLocation-EU; the desk draws the feeder as a map beside the schematic. No tiles, no outside request, no premises placed.
+- The desk's IEC 62351-3 status names the key exchange, e.g. `X25519MLKEM768`.
+- Guide screenshots open full size.
+- CI: actions pinned to SHAs, Dependabot, a weekly advisory run, an OpenAPI breaking-change check and image provenance.
+
+### Changed
+
+- **Breaking:** `fmsd serve-register` is `fmsd market`; `--parties FILE` replaces `--clients`. An unpinned client gets 401 or 403 instead of a failed handshake.
+- **Breaking:** `fmsd flex request|order|settle` and `fmsd erasure` require `--actor` (or `FMS_ACTOR`), recorded as the events' `authtype`/`authid`.
+- **Breaking:** documents from others (`flex-*@1`, `erasure@1`, `flex-register@1`) ignore unknown fields instead of refusing them.
+- **Breaking:** `PointMap.time_zone` is iec60870's `TimeZone` (`utc`, `cet-cest` or `±HH:MM`); `StationClock` is gone. `fms-lab iec104-station --tz ZONE` replaces `--cet-cest`.
+- **Breaking:** OpenADR 3 1.1.0 (openadr 0.13, flexibility 0.5). A VTN on 3.1.0 no longer interoperates.
+- **Breaking:** `fms-adapters` with `iec104` links no TLS provider; the application installs one, as fmsd does.
+- TLS runs on aws-lc-rs only and prefers X25519MLKEM768 everywhere, IEC 62351-3 included. ring is gone from the build.
+- The IEC 104 monitor holds no session handle that could send (iec60870 `listen`).
+- Europe/Berlin is compiled in and never falls back to UTC.
+- Dependencies: iec60870 0.5, openadr 0.13, flexibility 0.5.
+
 ## [0.7.0] — 2026-12-01
 
 ### Added

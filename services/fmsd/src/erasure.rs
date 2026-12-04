@@ -42,6 +42,8 @@ pub(super) struct Options {
     /// When a person must act: the date the final answer follows by. Default: a month from today.
     #[arg(long, value_name = "DATE")]
     expected_by: Option<Date>,
+    #[command(flatten)]
+    actor: events::ActorArg,
 }
 
 pub(super) fn run(o: &Options) -> Result<ExitCode> {
@@ -80,7 +82,8 @@ pub(super) fn run(o: &Options) -> Result<ExitCode> {
     let cause = events::Cause { correlation_id: correlation, causation_id: &event.id };
     let emit = |c: erasure::Confirmation, id: String| -> Result<()> {
         let subject = c.subject.id.clone();
-        let confirmed = events::envelope("de.fms.erasure.confirmed", &id, &o.source, &subject, c.done_at, serde_json::to_value(c)?, Some(&cause))?;
+        let confirmed =
+            events::envelope("de.fms.erasure.confirmed", &id, &o.source, &subject, c.done_at, serde_json::to_value(c)?, Some(&cause), &o.actor.actor)?;
         let confirmed = events::traced(confirmed, event.trace.as_ref().map(|t| t.child(&format!("erasure-confirmation/{id}"))).as_ref());
         writeln!(std::io::stdout().lock(), "{}", serde_json::to_string_pretty(&confirmed)?)?;
         Ok(())

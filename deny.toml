@@ -4,9 +4,6 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
-# rmcp 3.11 requires chrono directly and enables schemars/chrono04. FMS uses jiff.
-# Remove when the MCP SDK drops chrono. This exception covers the maintenance notice only.
-ignore = [{ id = "RUSTSEC-2026-0543", reason = "mandatory transitive dependency of the official MCP SDK" }]
 
 [licenses]
 version = 2

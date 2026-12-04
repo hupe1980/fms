@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use openadr::{
     client::{BusinessLogic, Client, Query},
     core::FixedClock,
-    model::{BlVenRequest, ObjectId, ProgramRequest, Report, Value, VenRequest},
+    model::{ObjectId, ProgramRequest, Report, Value, VenRequest},
     vtn::{Vtn, auth::StaticTokenAuth, store::MemoryStorage},
 };
 use serde::Serialize;
@@ -101,18 +101,15 @@ fn receipt<'a>(reports: &'a [Report], event: &ObjectId) -> Result<&'a Report> {
 }
 
 // Both HTTP roles are built with the exact registry release pinned in the workspace manifest.
-const OPENADR_RELEASE: &str = "openadr 0.11.1";
+const OPENADR_RELEASE: &str = "openadr 0.13.0";
 /// The independent library the receiving peer decodes the cap with.
-const PEER_DECODER: &str = "flexibility 0.4.0";
+const PEER_DECODER: &str = "flexibility 0.5.0";
 
 async fn exchange(base: &str, tokens: &[String; 3], at: Timestamp, missed: bool) -> Result<serde_json::Value> {
     let [publisher, target, comparison] = tokens;
     let client = Client::<BusinessLogic>::builder(base)?.bearer_token(publisher).build()?;
     for id in [TARGET, COMPARISON] {
-        client
-            .vens()
-            .create(&VenRequest::Bl(BlVenRequest { client_id: id.parse()?, ven_name: id.parse()?, targets: vec![id.parse()?], attributes: None }))
-            .await?;
+        client.vens().create(&VenRequest::for_client(id.parse()?, id.parse()?, vec![id.parse()?])).await?;
     }
     let program = client.programs().create(&ProgramRequest::new("fms-site-import".parse()?).with_targets(vec![TARGET.parse()?])).await?;
     let order = decision(at)?;

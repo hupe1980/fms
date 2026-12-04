@@ -95,7 +95,7 @@ impl Profile {
         let mut roots = RootCertStore::empty();
         roots.add(CertificateDer::from_pem_file(dir.join("ca.pem"))?)?;
         let roots = Arc::new(roots);
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let server_peer = WebPkiServerVerifier::builder_with_provider(roots.clone(), provider.clone()).build()?;
         let client_peer = WebPkiClientVerifier::builder_with_provider(roots, provider.clone()).build()?;
         let versions = &[&rustls::version::TLS13];
@@ -133,7 +133,7 @@ mod tests {
         let leaf = CertificateDer::from_pem_file(dir.join("peer.pem"))?;
         let mut roots = RootCertStore::empty();
         roots.add(CertificateDer::from_pem_file(dir.join("ca.pem"))?)?;
-        let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(rustls::crypto::ring::default_provider())).build()?;
+        let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(rustls::crypto::aws_lc_rs::default_provider())).build()?;
         let pinned = Pinned { verifier, leaf: leaf.clone() };
         let now = UnixTime::now();
         let msb = ServerName::try_from("msb.localhost")?;

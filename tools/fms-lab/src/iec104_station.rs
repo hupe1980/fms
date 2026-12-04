@@ -5,7 +5,7 @@ use iec60870::{
     AsyncServer, AsyncServerHandle,
     prelude::{CommandRequest, CommonAddress, Cp56Time2a, Database, Decision, Ioa, ServerEvent},
     time::TimeZone,
-    tls::TlsServerConfig,
+    tls::{SecurityEvent, TlsServerConfig},
 };
 use jiff::Timestamp;
 use std::{error::Error, net::Ipv4Addr, time::Duration};
@@ -22,15 +22,15 @@ pub(super) struct Station {
     /// Serve IEC 62351-3 mutual TLS with the station directory iec104-identities created.
     #[arg(long)]
     tls_dir: Option<std::path::PathBuf>,
-    /// Tag measurements in CET/CEST, as a map with `"time_zone": "cet-cest"` expects.
-    #[arg(long)]
-    cet_cest: bool,
+    /// The station clock for CP56Time2a: `utc`, `cet-cest` or `±HH:MM`, as the point map's
+    /// `time_zone` names it.
+    #[arg(long, default_value = "utc")]
+    tz: TimeZone,
 }
 
 fn publish(handle: &AsyncServerHandle, kw: f32, station: &Station) -> Result<(), Box<dyn Error>> {
     let millis = Timestamp::now().as_millisecond() - i64::from(station.sample_age_secs) * 1000;
-    let zone = if station.cet_cest { TimeZone::CentralEurope } else { TimeZone::Utc };
-    let time = Cp56Time2a::from_unix_millis_in(millis.try_into()?, zone).ok_or("clock outside the CP56 calendar")?;
+    let time = Cp56Time2a::from_unix_millis_in(millis.try_into()?, station.tz).ok_or("clock outside the CP56 calendar")?;
     for address in [100, 101] {
         handle.update_at(CommonAddress(1), Ioa(address), kw, time)?;
     }
@@ -45,8 +45,10 @@ pub(super) async fn run(station: Station) -> Result<(), Box<dyn Error>> {
     let address = (Ipv4Addr::LOCALHOST, station.port);
     let server = match &station.tls_dir {
         Some(dir) => {
-            let tls = TlsServerConfig::from_pem_files(dir.join("ca.pem"), dir.join("cert.pem"), dir.join("key.pem"))?
-                .on_event(|event| eprintln!("IEC 62351-3: {event:?}"));
+            let tls = TlsServerConfig::from_pem_files(dir.join("ca.pem"), dir.join("cert.pem"), dir.join("key.pem"))?.on_event(|event| match event {
+                SecurityEvent::Established { version, suite, key_exchange, .. } => eprintln!("IEC 62351-3: {version} · {suite} · {key_exchange}"),
+                other => eprintln!("IEC 62351-3: {other:?}"),
+            });
             iec60870::Server::builder().tls(tls).bind_async(address, db).await?
         }
         None => AsyncServer::bind(address, db).await?,

@@ -110,7 +110,8 @@ for (const [scenario, outcome, retrieval] of scenarios) {
         await expect(trace.locator(".plant-plot circle")).toHaveCount(3);
         await expect(trace.locator(".plant-plot .trend-gap")).toHaveCount(3);
       }
-      expect([...reads].sort()).toEqual(["/api/v1/plant-check", "/api/v1/plants"]);
+      // The header asks who is signed in; everything else read is the plant check itself.
+      expect([...reads].sort()).toEqual(["/api/v1/plant-check", "/api/v1/plants", "/api/v1/session"]);
     } finally {
       server.kill();
       await stopped;

@@ -1,16 +1,23 @@
 +++
 title = "Ask the flexibility market"
-description = "Turn a day-ahead congestion forecast into a UFTP flexibility request, order the cheapest offers that cover it and settle what was delivered."
+description = "Turn a day-ahead congestion forecast into a UFTP flexibility request, take the aggregators' offers into an inbox, order the cheapest that cover the need and settle what was delivered."
 weight = 17
 +++
 
-§ 14a control limits devices when the grid is already overloaded. A day ahead, the grid operator can ask aggregators for flexibility first: say which quarter hours an asset will be congested, order the cheapest offers that cover the need and settle what was delivered. FMS computes each step deterministically: the same forecast and offers give the same request and orders, and no agent decides. It writes the Open Utility Stack's `flex-request@1`, `flex-order@1` and `flex-settlement@1` documents as CloudEvents. Your UFTP gateway signs and sends them; FMS sends nothing.
+§ 14a control limits devices when the grid is already overloaded. A day ahead, the grid operator can ask aggregators for flexibility first: say which quarter hours an asset will be congested, order the cheapest offers that cover the need and settle what was delivered. FMS computes each step deterministically: the same forecast and offers give the same request and orders, and no agent decides. It writes the Open Utility Stack's `flex-request@1`, `flex-order@1` and `flex-settlement@1` documents as CloudEvents, each naming the person who ran the command. Your UFTP gateway signs and sends them; FMS sends nothing. Aggregators deliver their offers and prognoses to [`fmsd market`](#run-the-market-service), which keeps them in an inbox the planner orders from.
+
+```text
+planner ── flex request ──▶ your UFTP gateway ──▶ aggregators
+                                                     │ signed flex-offer@1, flex-prognosis@1
+planner ◀── flex order --inbox ◀── inbox.jsonl ◀── fmsd market
+```
 
 ## Try the Elm transformer
 
-Run these commands with the installed service in a fresh directory. The baseline feeder's 18 kW transformer feeds premises H1, forecast at 16 ± 2 kW from 17:00 to 19:00 on 1 December.
+Run these commands with the installed service in a fresh directory. The baseline feeder's 18 kW transformer feeds premises H1, forecast at 16 ± 2 kW from 17:00 to 19:00 on 1 December. Every command that writes an event asks who you are, for the events' `authid`; set it once:
 
 ```sh
+export FMS_ACTOR=jana.schulz
 fmsd example baseline --out feeder.json
 fmsd example flex-forecast --out forecast.json
 fmsd flex request feeder.json --forecast forecast.json --expiration 2026-11-30T12:00:00Z --at 2026-11-30T08:00:00Z
@@ -31,7 +38,7 @@ fmsd example flex-offer --out offer.json
 fmsd flex order feeder.json --forecast forecast.json --expiration 2026-11-30T12:00:00Z --at 2026-11-30T11:00:00Z --offer offer.json > orders.json
 ```
 
-The heat pumps cost less per watt-ISP and are ordered in full. The wallboxes cover the 290 W still needed at activation factor 0.15, which is 300 W. `orders.json` holds one `de.fms.flex.order.sent` event for each, caused by the offer, with `shortfall: []`. Each order carries the option's power and price unscaled, as on the UFTP wire; the factor applies once, at settlement.
+In production the offers come from the [inbox](#run-the-market-service) instead: `--inbox inbox.jsonl` considers every offer in it, and the output is the same byte for byte. The heat pumps cost less per watt-ISP and are ordered in full. The wallboxes cover the 290 W still needed at activation factor 0.15, which is 300 W. `orders.json` holds one `de.fms.flex.order.sent` event for each, caused by the offer, with `shortfall: []`. Each order carries the option's power and price unscaled, as on the UFTP wire; the factor applies once, at settlement.
 
 After the day, settle the heat-pump order against the metered power and the aggregator's D-Prognosis, a `flex-prognosis@1` event. Pass every one received:
 
@@ -81,22 +88,55 @@ Pass `--at` for byte-identical output; message ids and order references are UUID
 | method `dprognosis@1` | the highest `revision` whose event `time` is before the order's |
 | any other method | none: refused rather than settled against the wrong baseline |
 
-Only prognoses for the order's congestion point, day and ISP length, from the aggregator the order went to, count. Two different documents for the same choice are refused. stderr names the prognosis used. For the lab, `--d-prognosis FILE` takes the order's ISPs as `{"start", "watts"}` instead.
+Only prognoses for the order's congestion point, day and ISP length, from the aggregator the order went to, count. Two different documents for the same choice are refused. stderr names the prognosis used. `--inbox inbox.jsonl` counts every prognosis in the inbox as received. For the lab, `--d-prognosis FILE` takes the order's ISPs as `{"start", "watts"}` instead.
 
-## Serve the register
+## Run the market service
 
-Providers read the grid operator's register of providers and units, `flex-register@1`, from a listener of its own. Each sees only its own entry and units; the operator sees all. Keep the register as a `flex-register@1` file and list the client certificates you issued, each pinned by its SHA-256 to `operator` or a provider id:
+`fmsd market` is the one listener for your market partners, TLS 1.3 only. Aggregators deliver their signed offers and prognoses to `POST /api/v1/events`; providers read the register of providers and units, `flex-register@1`, from `GET /api/v1/flex/register`.
 
 ```sh
-fmsd serve-register --register register.json --clients clients.json --tls-dir tls --listen 0.0.0.0:8443
+export FMS_WHSEC_AGR="whsec_$(openssl rand -base64 32)"   # share it with the aggregator once
+fmsd market --register register.json --parties parties.json --tls-dir tls \
+  --listen 0.0.0.0:8443 --inbox inbox.jsonl --ops-listen 0.0.0.0:9464
 ```
+
+`parties.json` names who may do what. A provider id must be in the register; `operator` is you.
 
 ```json
-{"clients": [{"sha256": "3b1f…", "party": "9912345000007"}, {"sha256": "a90c…", "party": "operator"}]}
+{"parties": [
+  {"id": "9912345000007", "certificates": ["3b1f…", "c07e…"], "webhook_secret_env": "FMS_WHSEC_AGR"},
+  {"id": "operator", "certificates": ["a90c…"]}
+]}
 ```
 
-`tls/` holds the issuer of the client certificates (`ca.pem`) and the service's certificate and key. The listener accepts TLS 1.3 only. A certificate from another issuer fails the handshake; one that is not pinned gets nothing. `GET /api/v1/flex/register` answers with `Cache-Control: no-store`. A register with duplicate ids, a unit of an unlisted provider or a qualification that ends before it starts is refused at start, as is a pin for an unlisted party. To revoke a provider, remove its pin and restart.
+| Key | Meaning |
+|---|---|
+| `certificates` | SHA-256 of the DER of each client certificate you issued to the party. List two while you rotate one. |
+| `webhook_secret_env` | The environment variable holding the provider's Standard Webhooks secrets: one to four `whsec_` keys separated by spaces, so a rotation lists the new and the old. The file never holds a secret. |
+
+`tls/` holds the issuer of the client certificates (`ca.pem`) and the service's certificate and key. Key exchange prefers the post-quantum hybrid X25519MLKEM768 and falls back to X25519 for a peer without it. fms refuses to start on a party the register does not list, a fingerprint pinned twice, a secret variable that is unset or malformed, or a provider with a secret but no `--inbox`. To revoke a party, remove it and restart.
+
+### Deliveries
+
+Point the aggregator's webhook at `https://<your host>:8443/api/v1/events` with the shared secret. With flexpool that is `events.webhooks` and `events.webhook_secret`. Each delivery is one structured CloudEvent of at most 1 MiB, signed within 300 s of fms's clock.
+
+| Delivery | Answer |
+|---|---|
+| A new `flex-offer@1` or `flex-prognosis@1` from the signing provider's UFTP domain | `202 {"outcome": "accepted", "kept": true}`, written to disk before the answer |
+| The same event again | `200 {"outcome": "duplicate", "kept": true}` |
+| Another event under the same `source` and `id` | `409`; the first stays |
+| Any other `dataschema`, such as an erasure confirmation | `202 {"outcome": "ignored", "kept": false}`, so a sender that fans out its events stops retrying |
+| Unsigned, a wrong secret, or a timestamp more than 300 s off | `401` |
+| A document that does not read as its profile, breaks UFTP's rules, has an unknown classification, or names another sender's UFTP domain | `422` |
+
+Errors are [problem documents](@/docs/problems.md) naming the cause; none names a secret. The provider whose secret verifies is the sender: it cannot deliver an offer in another provider's name. Nothing is ordered because an event arrived; ordering stays the planner's command.
+
+The inbox is one JSON Lines file, `{"received", "sender", "event"}` per line, only appended, and the key of an event is (sender, `source`, `id`). One `fmsd market` holds it at a time. If the host stops in the middle of a write, the next start names the cut-short line; remove it and the sender delivers again.
+
+### The register
+
+A provider sees its own entry and units, the operator all of it. Without a client certificate the answer is 401, with one you issued but did not pin 403, and a certificate from another issuer fails the handshake. The register is personal data and is served with `Cache-Control: no-store`. A register with duplicate ids, a unit of an unlisted provider or a qualification that ends before it starts is refused at start.
 
 ## How the documents map
 
-Requests, orders and settlements are UFTP 3.1 messages mapped onto the Open Utility Stack's `flex-request@1`, `flex-order@1` and `flex-settlement@1`; an offer arrives as `flex-offer@1` and becomes a UFTP FlexOffer that has passed uftp's rules, a D-Prognosis as `flex-prognosis@1` covering the day from ISP 1 without a gap. An order carries the option's power and price unscaled, as on the wire; the activation factor applies once, at settlement. `market.conversation_id` names the conversation of an answer. The mapping refuses what a profile cannot say rather than guess: a request ISP without a disposition, a baseline named twice, a `BaselineReference` that is not a method id such as `mbma@1`, a power beyond ±2^53 W, an ISP outside 1–1500, a price whose `scale` does not match its digits. A settlement's `power_deficiency` is a magnitude. Every event names its profile URN as `dataschema`; a request is `internal`, an order or settlement `confidential`, and the request, its orders and their settlements share one W3C trace (`traceparent`).
+Requests, orders and settlements are UFTP 3.1 messages mapped onto the Open Utility Stack's `flex-request@1`, `flex-order@1` and `flex-settlement@1`; an offer arrives as `flex-offer@1` and becomes a UFTP FlexOffer that has passed uftp's rules, a D-Prognosis as `flex-prognosis@1` covering the day from ISP 1 without a gap. An order carries the option's power and price unscaled, as on the wire; the activation factor applies once, at settlement. `market.conversation_id` names the conversation of an answer. Profiles are open for reading: a field a newer minor version adds is read past, not refused, and not kept. The mapping refuses what a profile cannot say rather than guess: a request ISP without a disposition, a baseline named twice, a `BaselineReference` that is not a method id such as `mbma@1`, a power beyond ±2^53 W, an ISP outside 1–1500, a price whose `scale` does not match its digits. A settlement's `power_deficiency` is a magnitude. Every event names its profile URN as `dataschema`; a request is `internal`, an order or settlement `confidential`, and the request, its orders and their settlements share one W3C trace (`traceparent`).

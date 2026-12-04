@@ -637,8 +637,40 @@ def check_ops():
         proc.stderr.close()
 
 
+def check_named_operator():
+    """--identity-header: the proxy's header is required besides the token, the session names the
+    operator, and stderr gets exactly one logfmt access line per API request (spec 044, SR-007)."""
+    proc = subprocess.Popen([BIN, "serve", "--demo", "--port", "0", "--identity-header", "X-Forwarded-User"], env=ENV,
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8")
+    try:
+        desk = proc.stderr.readline().split()[-1].rstrip("/")
+        named = {**AUTH, "X-Forwarded-User": "Jana Schulz"}
+        for headers, code in ((AUTH, 401), ({**AUTH, "X-Forwarded-User": " "}, 400), ({"X-Forwarded-User": "Jana Schulz"}, 401)):
+            try:
+                fetch(desk + "/api/v1/incidents", headers)
+                raise AssertionError(f"{headers} was answered")
+            except urllib.error.HTTPError as e:
+                assert e.code == code, (headers, e.code)
+        assert json.loads(fetch(desk + "/api/v1/session", named)[1]) == {"operator": "Jana Schulz"}
+        fetch(desk + "/api/v1/incidents", named)
+        fetch(desk + "/incidents", named)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+    lines = [l for l in proc.stderr.read().splitlines() if l.startswith("access ")]
+    proc.stderr.close()
+    assert lines == ['access operator="Jana Schulz" method=GET route=/api/v1/session status=200',
+                     'access operator="Jana Schulz" method=GET route=/api/v1/incidents status=200'], lines
+    with serving("--demo") as url:
+        assert json.loads(fetch(url + "/api/v1/session")[1]) == {"operator": None}, "no header configured, nobody named"
+    missing = subprocess.run([BIN, "serve", "--demo", "--port", "0", "--identity-header", "X-Forwarded-User"],
+                             env={**ENV, "FMS_REVIEW_TOKEN": ""}, capture_output=True, text=True, timeout=5)
+    assert missing.returncode != 0 and "FMS_REVIEW_TOKEN" in missing.stderr
+
+
 def main():
     check_ops()
+    check_named_operator()
     with tempfile.TemporaryDirectory() as folder:
         check_station_directory(Path(folder))
         check_trend_replay(Path(folder))

@@ -5,13 +5,14 @@ mod coverage;
 mod erasure;
 mod feeder_view;
 mod flex;
+mod inbox;
 mod ingress;
 mod intake;
+mod market;
 mod monitor;
 mod ops;
 mod plant_check;
 mod profiles;
-mod register;
 mod review;
 mod trends;
 
@@ -35,6 +36,8 @@ enum Example {
     CimFeeder,
     /// Commissioned kW limits and the LV boundary for the CIM feeder example.
     CimBindings,
+    /// Where the CIM feeder's equipment lies (CGMES 3.0 GeographicalLocation-EU).
+    CimLocations,
     /// Mixed direct/EMS feeder with a 25 kW premises observation.
     Baseline,
     /// The same export with the premises observation corrected to 21 kW.
@@ -90,8 +93,9 @@ enum Command {
     ReconcileIngress(ingress::Options),
     /// Answer an erasure@1 event with what fms still holds: none-held, anonymised or retained.
     Erasure(erasure::Options),
-    /// Serve flex-register@1 over mutual TLS: each pinned provider sees its own units.
-    ServeRegister(register::Options),
+    /// Serve the market partners: flex-register@1 to pinned certificates, and an inbox for the
+    /// aggregators' signed offers and prognoses.
+    Market(market::Options),
     /// Ask the local flexibility market before § 14a control has to act: request, order, settle.
     #[command(subcommand)]
     Flex(flex::Command),
@@ -140,6 +144,7 @@ fn run(args: Args) -> Result<ExitCode, Box<dyn std::error::Error>> {
             let bytes: &[u8] = match case {
                 Example::CimFeeder => include_bytes!("../../../crates/fms-adapters/fixtures/cim/feeder.xml"),
                 Example::CimBindings => include_bytes!("../../../crates/fms-adapters/fixtures/cim/bindings.json"),
+                Example::CimLocations => include_bytes!("../../../crates/fms-adapters/fixtures/cim/locations.xml"),
                 Example::TelemetryMap => include_bytes!("../fixtures/iec104-map.json"),
                 Example::VoltageDrop => include_bytes!("../fixtures/voltage-drop.json"),
                 Example::VoltageMap => include_bytes!("../fixtures/voltage-map.json"),
@@ -168,6 +173,7 @@ fn run(args: Args) -> Result<ExitCode, Box<dyn std::error::Error>> {
             let kind = match case {
                 Example::CimFeeder => "CGMES 3.0 equipment file",
                 Example::CimBindings => "CIM commissioning bindings",
+                Example::CimLocations => "CGMES 3.0 geographical location file",
                 Example::Stations => "station directory",
                 Example::PlantResponse | Example::PlantNoResponse | Example::PlantMissing | Example::PlantBattery | Example::PlantRetest => {
                     "plant-check record"
@@ -190,8 +196,8 @@ fn run(args: Args) -> Result<ExitCode, Box<dyn std::error::Error>> {
         Command::ReconcileIngress(options) => return Ok(ingress::run(options)),
         Command::Erasure(options) => return erasure::run(&options),
         Command::Flex(command) => return flex::run(&command),
-        Command::ServeRegister(options) => {
-            tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(register::serve(options))?;
+        Command::Market(options) => {
+            tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(market::serve(options))?;
             return Ok(ExitCode::SUCCESS);
         }
         Command::Compare(options) => return intake::compare::run(options),
@@ -237,8 +243,9 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 fn main() -> ExitCode {
-    // reqwest carries no TLS provider of its own; fmsd uses ring, as the OpenADR client does.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // reqwest carries no TLS provider of its own. aws-lc-rs offers the X25519MLKEM768 hybrid
+    // first, so a webhook receiver that speaks it gets post-quantum key exchange.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     match run(Args::parse()) {
         Ok(code) => code,
         Err(err) => {

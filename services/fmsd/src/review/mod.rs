@@ -6,12 +6,12 @@ pub(crate) mod events;
 mod mcp;
 mod model;
 mod plants;
-mod webhook;
+pub(crate) mod webhook;
 
 use axum::{
-    Json, Router,
-    extract::{Path, Query, Request, State},
-    http::{HeaderValue, StatusCode, header},
+    Extension, Json, Router,
+    extract::{MatchedPath, Path, Query, Request, State},
+    http::{HeaderName, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
@@ -69,6 +69,11 @@ pub struct Options {
     /// External HTTPS origin for incident links behind a DSO reverse proxy. Requires FMS_REVIEW_TOKEN.
     #[arg(long)]
     public_origin: Option<String>,
+    /// The header in which the operator's authenticating reverse proxy names the person, such
+    /// as X-Forwarded-User. Then every request must carry it besides the token; the desk shows
+    /// who is signed in, and stderr gets one access line per API request. Requires FMS_REVIEW_TOKEN.
+    #[arg(long, value_name = "NAME")]
+    identity_header: Option<HeaderName>,
     /// Administrator-configured webhook recipient. HTTPS or local loopback HTTP.
     #[arg(long, requires = "cursor")]
     webhook: Option<String>,
@@ -113,6 +118,31 @@ struct Access {
     authority: String,
     public: Option<reqwest::Url>,
     token: Option<[u8; 32]>,
+    /// The proxy's identity header, when the desk names its operator (spec 044).
+    identity: Option<HeaderName>,
+}
+
+/// The person the operator's proxy signed in, for this request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Operator(pub String);
+
+/// The longest operator name accepted, in bytes.
+const MAX_OPERATOR: usize = 128;
+
+/// The operator `value` names: printable, not blank, at most 128 bytes.
+fn operator(value: &HeaderValue) -> Option<Operator> {
+    let name = value.to_str().ok()?;
+    (!name.trim().is_empty() && name.len() <= MAX_OPERATOR && !name.chars().any(char::is_control)).then(|| Operator(name.trim().to_owned()))
+}
+
+/// `value` as a logfmt value: bare, or quoted when it holds a space, a quote or `=`.
+fn logfmt(value: &str) -> String {
+    if value.contains(|c: char| c.is_whitespace() || c == '"' || c == '=') { serde_json::Value::from(value).to_string() } else { value.to_owned() }
+}
+
+/// `GET /api/v1/session`: who the proxy signed in, or `null` when the desk names nobody.
+async fn session(operator: Option<Extension<Operator>>) -> Json<Value> {
+    Json(serde_json::json!({"operator": operator.map(|Extension(o)| o.0)}))
 }
 /// W3C Trace Context on REST: a request that belongs to a trace is answered with the
 /// server's span in `traceresponse`; a request without one starts none.
@@ -128,7 +158,7 @@ pub(crate) async fn trace_context(req: Request, next: Next) -> Response {
     response
 }
 
-async fn gate(State(access): State<Access>, req: Request, next: Next) -> Response {
+async fn gate(State(access): State<Access>, mut req: Request, next: Next) -> Response {
     let host = req.headers().get(header::HOST).and_then(|x| x.to_str().ok()).unwrap_or("");
     if host != access.authority && !access.public.as_ref().is_some_and(|u| u.authority() == host) {
         return StatusCode::FORBIDDEN.into_response();
@@ -147,7 +177,23 @@ async fn gate(State(access): State<Access>, req: Request, next: Next) -> Respons
             return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Basic realm=\"FMS review\"")]).into_response();
         }
     }
+    let mut named = None;
+    if let Some(name) = &access.identity {
+        let Some(value) = req.headers().get(name) else {
+            return (StatusCode::UNAUTHORIZED, "Sign in through the operator's proxy: it names the person in the identity header.").into_response();
+        };
+        let Some(op) = operator(value) else {
+            return (StatusCode::BAD_REQUEST, "The identity header must name one person: 1 to 128 printable characters.").into_response();
+        };
+        req.extensions_mut().insert(op.clone());
+        named = Some(op);
+    }
+    let route = req.extensions().get::<MatchedPath>().map(|m| m.as_str().to_owned());
+    let method = req.method().clone();
     let mut res = next.run(req).await;
+    if let (Some(Operator(who)), Some(route)) = (&named, route.filter(|r| r.starts_with("/api/") || r == "/mcp")) {
+        eprintln!("access operator={} method={method} route={route} status={}", logfmt(who), res.status().as_u16());
+    }
     res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
@@ -162,8 +208,13 @@ async fn openapi() -> impl axum::response::IntoResponse {
     ([(header::CONTENT_TYPE, "application/json")], include_str!("../../openapi.json"))
 }
 
-pub(super) fn telemetry_router(addr: std::net::SocketAddr, token: &str, state: tokio::sync::watch::Receiver<crate::monitor::Snapshot>) -> Router {
-    let auth = Access { authority: addr.to_string(), public: None, token: Some(Sha256::digest(token).into()) };
+pub(super) fn telemetry_router(
+    addr: std::net::SocketAddr,
+    token: &str,
+    identity: Option<HeaderName>,
+    state: tokio::sync::watch::Receiver<crate::monitor::Snapshot>,
+) -> Router {
+    let auth = Access { authority: addr.to_string(), public: None, token: Some(Sha256::digest(token).into()), identity };
     let directory = state.clone();
     let series = state.clone();
     Router::new()
@@ -176,6 +227,7 @@ pub(super) fn telemetry_router(addr: std::net::SocketAddr, token: &str, state: t
         .route("/telemetry", get(desk::shell))
         .route("/openapi.json", get(openapi))
         .route("/api/v1/telemetry", get(async move || Json(state.borrow().clone())))
+        .route("/api/v1/session", get(session))
         .route("/assets/{file}", get(desk::asset))
         .layer(middleware::from_fn_with_state(auth, gate))
         .layer(middleware::from_fn(trace_context))
@@ -227,7 +279,7 @@ pub async fn serve(mut opt: Options) -> Result<()> {
     let ops = crate::ops::Ops::new("serve", |r| metrics.register(r));
     crate::ops::listen(&std::mem::take(&mut opt.ops), &ops).await?;
     let token = std::env::var("FMS_REVIEW_TOKEN").ok().filter(|s| !s.trim().is_empty());
-    if (opt.demo.is_none() || opt.public_origin.is_some() || opt.stations.is_some()) && token.is_none() {
+    if (opt.demo.is_none() || opt.public_origin.is_some() || opt.stations.is_some() || opt.identity_header.is_some()) && token.is_none() {
         return Err("Set FMS_REVIEW_TOKEN before serving private data or a public origin".into());
     }
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", opt.port)).await?;
@@ -239,7 +291,7 @@ pub async fn serve(mut opt: Options) -> Result<()> {
         return Err("Public origin must be a bare HTTPS origin".into());
     }
     let base = public.as_ref().map(|u| u.origin().ascii_serialization()).unwrap_or_else(|| format!("http://{addr}"));
-    let auth = Access { public, authority: addr.to_string(), token: token.map(|t| Sha256::digest(t).into()) };
+    let auth = Access { public, authority: addr.to_string(), token: token.map(|t| Sha256::digest(t).into()), identity: opt.identity_header.clone() };
     let initial_demo = opt.demo.and_then(demo::Case::plant);
     let plant_workspace = !opt.plant_check.is_empty() || opt.plant_check_dir.is_some() || initial_demo.is_some();
     let plant_entry = if opt.plant_check_dir.is_some() { "/plants" } else { "/plant-check" };
@@ -257,6 +309,7 @@ pub async fn serve(mut opt: Options) -> Result<()> {
     };
     let app = app
         .route("/openapi.json", get(openapi))
+        .route("/api/v1/session", get(session))
         .route("/assets/{file}", get(desk::asset))
         .layer(middleware::from_fn_with_state(auth, gate))
         .layer(middleware::from_fn(trace_context))
@@ -344,4 +397,49 @@ fn feeder_router(opt: Options, local: &str, base: &str, metrics: &Metrics) -> Re
         webhook::start(s, url, cursor, base.to_owned(), metrics.clone())?;
     }
     Ok((app, investigation))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    #[test]
+    fn an_operator_is_one_printable_name_of_bounded_length() {
+        let named = |v: &str| HeaderValue::from_str(v).ok().and_then(|v| operator(&v));
+        assert_eq!(named("jana.schulz"), Some(Operator("jana.schulz".into())));
+        assert_eq!(named(&"x".repeat(MAX_OPERATOR)).map(|o| o.0.len()), Some(MAX_OPERATOR));
+        for bad in ["", "  ", "tab\there", &"x".repeat(MAX_OPERATOR + 1)] {
+            assert_eq!(named(bad), None, "{bad:?}");
+        }
+        assert_eq!(HeaderValue::from_bytes(b"jana\nadmin").ok().and_then(|v| operator(&v)), None, "no forged access line");
+        assert_eq!((logfmt("jana.schulz"), logfmt("Jana Schulz"), logfmt("a=\"b")), ("jana.schulz".into(), "\"Jana Schulz\"".into(), "\"a=\\\"b\"".into()));
+    }
+
+    #[tokio::test]
+    async fn with_an_identity_header_every_request_names_its_operator() {
+        let access = Access {
+            authority: "127.0.0.1:1".into(),
+            public: None,
+            token: Some(Sha256::digest("t").into()),
+            identity: Some(HeaderName::from_static("x-forwarded-user")),
+        };
+        let app = Router::new().route("/api/v1/session", get(session)).layer(middleware::from_fn_with_state(access, gate));
+        let call = |user: Option<&'static str>| {
+            let mut r = axum::http::Request::builder().uri("/api/v1/session").header(header::HOST, "127.0.0.1:1").header(header::AUTHORIZATION, "Bearer t");
+            if let Some(u) = user {
+                r = r.header("x-forwarded-user", u);
+            }
+            app.clone().oneshot(r.body(axum::body::Body::empty()).unwrap_or_default())
+        };
+        assert_eq!(call(None).await.map(|r| r.status()).ok(), Some(StatusCode::UNAUTHORIZED));
+        assert_eq!(call(Some(" ")).await.map(|r| r.status()).ok(), Some(StatusCode::BAD_REQUEST));
+        let ok = call(Some("jana.schulz")).await.ok();
+        assert_eq!(ok.as_ref().map(|r| r.status()), Some(StatusCode::OK));
+        let body = match ok {
+            Some(r) => axum::body::to_bytes(r.into_body(), 1024).await.unwrap_or_default(),
+            None => Default::default(),
+        };
+        assert_eq!(serde_json::from_slice::<Value>(&body).ok(), Some(serde_json::json!({"operator": "jana.schulz"})));
+    }
 }

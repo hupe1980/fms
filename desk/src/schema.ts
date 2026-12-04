@@ -352,9 +352,49 @@ export interface paths {
         };
         /**
          * The flex-register@1 document as the caller may see it
-         * @description A provider receives its own entry and its own units, the operator the whole register. Personal data (`confidential`, `GDPR`, `standard`); served with `Cache-Control: no-store`, never over the desk or a webhook, and not an MCP tool.
+         * @description A provider receives its own entry and its own units, the operator the whole register. Personal data (`confidential`, `GDPR`, `standard`); served with `Cache-Control: no-store`, never over the desk or a webhook, and not an MCP tool. A client certificate is optional at the handshake; this route answers only one pinned in `--parties`.
          */
         get: operations["getFlexRegister"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deliver a flex-offer@1 or flex-prognosis@1 CloudEvent to the market inbox
+         * @description One structured CloudEvent of at most 1 MiB, signed with Standard Webhooks (`webhook-id`, `webhook-timestamp`, `webhook-signature`) by one of a provider's `whsec_` secrets, within 300 s of fms's clock. The provider whose secret verifies is the sender, and the document's `market.sender` must be its `uftp_domain` in the register. Selected by `dataschema` alone: offers and prognoses are kept, deduplicated on (sender, `source`, `id`); any other `dataschema` is acknowledged and not kept. Served only with `--inbox`. Not an MCP tool.
+         */
+        post: operations["deliverEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who the operator's proxy signed in
+         * @description With `--identity-header`, the person the authenticating reverse proxy named; otherwise `null`. Every request then needs the header besides the token, and stderr gets one access line per API request. Not an MCP tool.
+         */
+        get: operations["getSession"];
         put?: never;
         post?: never;
         delete?: never;
@@ -560,6 +600,13 @@ export interface components {
             /** @description Display names keyed by stable transformer, line or node ID. */
             asset_names: {
                 [key: string]: string;
+            };
+            /** @description Where the equipment lies, when the model was imported with geography: WGS 84 [longitude, latitude] per transformer ID (one point) and line ID (a route from the supplying node). Absent, or every asset. Premises are never placed. */
+            locations?: {
+                [key: string]: [
+                    number,
+                    number
+                ][];
             };
             grid: {
                 v_nom_kv: number;
@@ -963,6 +1010,23 @@ export interface components {
                 } | null;
             };
         };
+        Session: {
+            /** @description The person the proxy named. */
+            operator: string | null;
+        };
+        Delivery: {
+            /** @enum {string} */
+            outcome: "accepted" | "duplicate" | "ignored";
+            kept: boolean;
+        };
+        /** @description RFC 9457 problem details. `type` links to the explanation of each code. */
+        Problem: {
+            /** Format: uri */
+            type: string;
+            title: string;
+            status: number;
+            detail: string;
+        };
     };
     responses: never;
     parameters: {
@@ -1316,8 +1380,141 @@ export interface operations {
                     };
                 };
             };
-            /** @description The pinned provider is no longer listed. */
+            /** @description No client certificate. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A certificate of the issuer that is not pinned, or a party the register no longer lists. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deliverEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/cloudevents+json": Record<string, never>;
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The same event again under its key: kept once. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Delivery"];
+                };
+            };
+            /** @description Accepted and kept (`accepted`), or a `dataschema` fms does not consume (`ignored`, `kept: false`). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Delivery"];
+                };
+            };
+            /** @description Missing headers, a signature no provider's secret verifies, or a timestamp more than 300 s off. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Another event under the same (sender, source, id); the first is kept. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Over 1 MiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not application/cloudevents+json or application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a CloudEvent 1.0, an unknown classification, a document that does not read as its profile or break UFTP's rules, or a market.sender other than the signing provider's UFTP domain. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The inbox could not store the event; deliver it again. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The signed-in operator. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description The identity header is blank, longer than 128 bytes or holds a control character. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No token, or no identity header when one is configured. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

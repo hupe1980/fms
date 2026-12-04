@@ -50,7 +50,15 @@ pub struct ImportedGrid {
     pub grid: GridSpec,
     /// Source display names for imported assets and nodes that have a name.
     pub asset_names: BTreeMap<String, String>,
+    /// WGS 84 `[longitude, latitude]` per asset when geography was supplied: one point for the
+    /// transformer, a route from the supplying node to the far node for each line section.
+    pub locations: BTreeMap<String, Vec<[f64; 2]>>,
 }
+
+/// The one coordinate reference system accepted: WGS 84, longitude then latitude.
+pub const WGS84: &str = "urn:ogc:def:crs:EPSG::4326";
+/// Most points on one line section's route.
+pub const MAX_ROUTE_POINTS: usize = 256;
 
 /// An actionable refusal. No partial grid is returned.
 #[derive(Debug, Serialize)]
@@ -109,20 +117,24 @@ impl std::error::Error for ImportError {}
 ///
 /// # Errors
 /// Returns a coded finding if the extract or the bindings do not satisfy [`PROFILE`].
-pub fn import_grid(xml: &[u8], bindings: &Bindings) -> Result<ImportedGrid, ImportError> {
-    let dataset = document::read(xml)?;
+///
+/// `locations`, when given, is the feeder's CGMES 3.0 GeographicalLocation-EU document. It
+/// must place the transformer and every line section, or the import is refused.
+pub fn import_grid(xml: &[u8], locations: Option<&[u8]>, bindings: &Bindings) -> Result<ImportedGrid, ImportError> {
+    let mut dataset = document::read(xml)?;
     let mut ratings = bindings.ratings()?;
-    let mut transformers = dataset.iter_exact(classes::PowerTransformer);
-    let Some((_, transformer)) = transformers.next() else {
+    let mut transformers = dataset.iter_exact(classes::PowerTransformer).map(|(_, t)| t.mrid().canonical());
+    let Some(transformer) = transformers.next() else {
         return Err(ImportError::new("transformer", None, "include the feeder's one PowerTransformer"));
     };
-    if transformers.next().is_some() || transformer.mrid().canonical() != bindings.transformer_mrid {
+    if transformers.next().is_some() || transformer != bindings.transformer_mrid {
         return Err(ImportError::new(
             "transformer",
             Some(&bindings.transformer_mrid),
             "select one transformer by its canonical equipment UUID and export only that feeder",
         ));
     }
+    drop(transformers);
     let count = dataset.count_class(classes::ACLineSegment);
     if !(1..=MAX_LINES).contains(&count) {
         return Err(ImportError::new("line-count", None, format!("supply between 1 and {MAX_LINES} line sections in one feeder")));
@@ -178,7 +190,104 @@ pub fn import_grid(xml: &[u8], bindings: &Bindings) -> Result<ImportedGrid, Impo
             asset_names.insert(id, trimmed.to_owned());
         }
     }
-    Ok(ImportedGrid { grid: GridSpec { v_nom_kv: bindings.nominal_kv, transformer, lines }, asset_names })
+    let grid = GridSpec { v_nom_kv: bindings.nominal_kv, transformer, lines };
+    let locations = match locations {
+        Some(gl) => {
+            document::read_locations(&mut dataset, gl)?;
+            place(&dataset, &grid)?
+        }
+        None => BTreeMap::new(),
+    };
+    Ok(ImportedGrid { grid, asset_names, locations })
+}
+
+/// Project the GL objects onto the grid's assets, every asset placed, routes oriented.
+fn place(dataset: &Dataset, grid: &GridSpec) -> Result<BTreeMap<String, Vec<[f64; 2]>>, ImportError> {
+    let mut points = BTreeMap::<String, Vec<(Option<i64>, [f64; 2])>>::new();
+    for (_, point) in dataset.iter_exact(classes::PositionPoint) {
+        let id = point.mrid().canonical();
+        let location = point
+            .get(attr::position_point::Location)
+            .and_then(Value::as_reference)
+            .ok_or_else(|| ImportError::new("location-points", Some(&id), "give every PositionPoint its Location"))?;
+        let coordinate = |attr, low: f64, high: f64, axis: &str| {
+            point
+                .get(attr)
+                .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+                .filter(|v: &f64| v.is_finite() && (low..=high).contains(v))
+                .map(|v| (v * 1e6).round() / 1e6)
+                .ok_or_else(|| ImportError::new("location-coordinate", Some(&id), format!("supply a finite {axis} between {low} and {high} degrees")))
+        };
+        let x = coordinate(attr::position_point::xPosition, -180.0, 180.0, "xPosition (longitude)")?;
+        let y = coordinate(attr::position_point::yPosition, -90.0, 90.0, "yPosition (latitude)")?;
+        let sequence = point.get(attr::position_point::sequenceNumber).and_then(Value::as_i64);
+        points.entry(location.canonical()).or_default().push((sequence, [x, y]));
+    }
+    let assets: BTreeSet<&str> = std::iter::once(grid.transformer.id.as_str()).chain(grid.lines.iter().map(|l| l.id.as_str())).collect();
+    let mut routes = BTreeMap::<String, Vec<[f64; 2]>>::new();
+    for (_, location) in dataset.iter_exact(classes::Location) {
+        let id = location.mrid().canonical();
+        let crs = dataset
+            .follow(location, attr::location::CoordinateSystem)
+            .and_then(|crs| crs.get(attr::coordinate_system::crsUrn))
+            .and_then(Value::as_str)
+            .map(str::trim);
+        if crs != Some(WGS84) {
+            return Err(ImportError::new("location-crs", Some(&id), format!("give the Location a CoordinateSystem with crsUrn {WGS84}")));
+        }
+        let mut equipment = location.get_all(attr::location::PowerSystemResources).iter().filter_map(|slot| slot.value.as_reference());
+        let (Some(asset), None) = (equipment.next().map(Mrid::canonical), equipment.next()) else {
+            return Err(ImportError::new("location-equipment", Some(&id), "name exactly one PowerSystemResource per Location"));
+        };
+        if !assets.contains(asset.as_str()) {
+            return Err(ImportError::new("location-equipment", Some(&id), "place only the feeder's transformer and line sections"));
+        }
+        let mut route = points.remove(&id).unwrap_or_default();
+        if route.len() > 1 && (route.iter().any(|(s, _)| s.is_none()) || route.iter().map(|(s, _)| *s).collect::<BTreeSet<_>>().len() != route.len()) {
+            return Err(ImportError::new("location-sequence", Some(&id), "give each PositionPoint of the Location its own sequenceNumber"));
+        }
+        route.sort_by_key(|(s, _)| *s);
+        let expected = if asset == grid.transformer.id { 1..=1 } else { 2..=MAX_ROUTE_POINTS };
+        if !expected.contains(&route.len()) {
+            let want = if asset == grid.transformer.id {
+                "exactly one PositionPoint for the transformer".to_owned()
+            } else {
+                format!("2 to {MAX_ROUTE_POINTS} PositionPoints along the line section")
+            };
+            return Err(ImportError::new("location-points", Some(&asset), format!("supply {want}")));
+        }
+        if routes.insert(asset.clone(), route.into_iter().map(|(_, p)| p).collect()).is_some() {
+            return Err(ImportError::new("location-equipment", Some(&asset), "give each asset one Location"));
+        }
+    }
+    if let Some((location, _)) = points.first_key_value() {
+        return Err(ImportError::new("location-points", Some(location), "every PositionPoint must belong to a Location in this document"));
+    }
+    if let Some(missing) = assets.iter().find(|a| !routes.contains_key(**a)) {
+        return Err(ImportError::new("location-missing", Some(missing), "place the transformer and every line section, or omit the locations"));
+    }
+    orient_routes(&mut routes, grid);
+    Ok(routes)
+}
+
+/// Turn each route to run from its supplying node, walking out from the transformer.
+fn orient_routes(routes: &mut BTreeMap<String, Vec<[f64; 2]>>, grid: &GridSpec) {
+    let distance = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let Some(&station) = routes.get(&grid.transformer.id).and_then(|points| points.first()) else { return };
+    let mut frontier = VecDeque::from([(grid.transformer.node.0.as_str(), station)]);
+    while let Some((node, from)) = frontier.pop_front() {
+        for line in grid.lines.iter().filter(|l| l.from.0 == node) {
+            let Some(route) = routes.get_mut(&line.id) else { continue };
+            if let (Some(&first), Some(&last)) = (route.first(), route.last())
+                && distance(last, from) < distance(first, from)
+            {
+                route.reverse();
+            }
+            if let Some(&end) = route.last() {
+                frontier.push_back((line.to.0.as_str(), end));
+            }
+        }
+    }
 }
 
 impl Bindings {

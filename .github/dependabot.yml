@@ -1,0 +1,19 @@
+# Keep the SHA-pinned actions and the locked dependencies current; each update is a pull request
+# a person reviews and lands.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      actions: {patterns: ["*"]}
+  - package-ecosystem: cargo
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      patches: {update-types: [patch]}
+  - package-ecosystem: npm
+    directory: /desk
+    schedule: {interval: weekly}
+    groups:
+      patches: {update-types: [patch]}

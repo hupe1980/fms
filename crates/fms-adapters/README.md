@@ -5,7 +5,7 @@ Protocol adapters between the FMS decision engine and external systems. The defa
 | Optional feature | Boundary |
 |---|---|
 | `cim` | Import a CGMES 3.0 radial equipment extract using the operator’s LV root and approved kW ratings. [Feeder import](https://hupe1980.github.io/fms/docs/feeder-import/) |
-| `iec104` | Receive IEC 60870-5-104 measurements through a commissioned point map, in plain text on loopback or over IEC 62351-3 mutual TLS. Receive only. [Live telemetry](https://hupe1980.github.io/fms/docs/telemetry/) |
-| `openadr` | Publish a targeted OpenADR 3.1 site import cap for a commissioned, dedicated flexible-load site. [Site-cap rehearsal](https://hupe1980.github.io/fms/docs/protocol-lab/#review-an-openadr-site-cap) |
+| `iec104` | Receive IEC 60870-5-104 measurements through a commissioned point map, in plain text on loopback or over IEC 62351-3 mutual TLS on the TLS provider the application installs. Receive only. [Live telemetry](https://hupe1980.github.io/fms/docs/telemetry/) |
+| `openadr` | Publish a targeted OpenADR 3 (1.1.0) site import cap for a commissioned, dedicated flexible-load site. [Site-cap rehearsal](https://hupe1980.github.io/fms/docs/protocol-lab/#review-an-openadr-site-cap) |
 
 Run `cargo test --locked -p fms-adapters --all-features` from the workspace root.

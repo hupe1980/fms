@@ -29,6 +29,28 @@ Use the printed address and sign in as `operator` with the value of `FMS_REVIEW_
 
 ![Orchard junction selected on the imported Elm feeder. The open supply path links the transformer to Orchard cable, with the 90 kW rating and both original equipment identifiers in the details.](../../images/cim-feeder.png)
 
+## Add where the equipment lies
+
+The operator’s GIS exports equipment geography as CGMES 3.0 GeographicalLocation-EU. Give that document with `--locations` and the desk draws the feeder as a map, north up with a scale bar, beside the schematic. Try it with the Elm feeder:
+
+```sh
+fmsd example cim-locations --out elm-gl.xml
+fmsd import-cim --model elm.xml --locations elm-gl.xml --bindings bindings.json --out elm-map.json
+```
+
+The report adds `"placed": 3` and the document’s `locations_sha256`. In the desk, the **Selected node** panel opens on **Map**; **Schematic** switches back. The selected node’s supply path is highlighted on both.
+
+| Rule | Why |
+|---|---|
+| One `Location` per equipment, naming the transformer or a line section in `Location.PowerSystemResources` | Only this feeder’s equipment is drawn |
+| `CoordinateSystem.crsUrn` is `urn:ogc:def:crs:EPSG::4326`; `xPosition` is longitude, `yPosition` latitude | WGS 84 is the CGMES GL convention. Re-export a projected CRS (UTM, Gauß-Krüger) as WGS 84 |
+| One point for the transformer, 2–256 for a line, ordered by `sequenceNumber` | A line’s route may run either way; the import turns it to start at the supplying end |
+| Every asset placed, or no `--locations` | A partial map would hide equipment |
+
+The geography document may hold `Location`, `PositionPoint` and `CoordinateSystem` only, and declare `Model.DependentOn` the equipment model. Findings use the codes `locations-profile`, `location-crs`, `location-coordinate`, `location-equipment`, `location-missing`, `location-points` and `location-sequence`, besides the XML codes above. A hand-written feeder model may carry the same `locations` object (asset ID to `[longitude, latitude]` points); `fmsd commission` checks it the same way.
+
+The map is drawn from the model alone. The desk loads no map tiles and makes no request outside fmsd, so neither a tile provider nor anyone else learns where the feeder lies. Premises are never placed: the map shows equipment, and households stay counts per node.
+
 ## Prepare your own extract
 
 The FMS import profile is `cgmes3-eq-radial-v1`. Supply one self-contained UTF-8 CIM/XML extract declaring the CGMES 3.0 Core Equipment profile. The accepted network contains one transformer with two terminals, connectivity nodes and 1–256 two-terminal AC line segments forming a connected tree on the selected side. Use a persistent UUID for each object. The explicit LV root and terminal connections determine which way each branch is drawn. Equipment names can change while these identities stay stable.

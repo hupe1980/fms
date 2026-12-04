@@ -12,7 +12,7 @@ use std::{
 const ERASURE: &str = "0193a1b2-7c3d-7e4f-8a9b-0c1d2e3f4a5b";
 
 fn fmsd(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_fmsd")).current_dir(dir).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_fmsd")).current_dir(dir).env("FMS_ACTOR", "dpo.weber").args(args).output().unwrap()
 }
 
 /// The baseline export (premises `H1`, targets `bay-1` and `ems-1`, operator `customer-01`)
@@ -102,6 +102,7 @@ fn evidence_alone_is_retained_and_nothing_held_is_none_held() {
     ] {
         assert_eq!(confirmed[name], value, "{name}");
     }
+    assert_eq!((&confirmed["authtype"], &confirmed["authid"]), (&json!("user"), &json!("dpo.weber")), "the officer who answered is named");
     // The baseline's last reduction of ems-1 ended on 15 Jan 2026.
     let still_kept = jiff::Timestamp::now() < "2028-01-15T23:00:00Z".parse().unwrap();
     let data = &confirmed["data"];
@@ -128,9 +129,9 @@ fn the_event_is_refused_before_any_export_or_log_is_opened() {
     other["dataschema"] = json!("urn:open-utility-stack:flex-offer:1");
     let mut unclassified = event(&["ems-1"]);
     unclassified.as_object_mut().unwrap().remove("dataclassification");
-    let mut named = event(&["ems-1"]);
-    named["data"]["name"] = json!("Erika Mustermann");
-    for (e, expected) in [(other, "dataschema"), (unclassified, "dataclassification"), (named, "unknown field")] {
+    let mut secret = event(&["ems-1"]);
+    secret["dataclassification"] = json!("secret");
+    for (e, expected) in [(other, "dataschema"), (unclassified, "dataclassification"), (secret, "dataclassification")] {
         let (code, _, err) = erase(dir.path(), &e, &missing);
         assert_eq!(code, Some(1));
         assert!(err.contains(expected) && !err.contains("absent"), "{err}");

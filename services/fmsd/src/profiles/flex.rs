@@ -39,7 +39,6 @@ pub const MAX_WATTS: i64 = 1 << 53;
 
 /// `common/flex#/$defs/Market`: the UFTP header context.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Market {
     /// The congestion point's entity address.
     pub congestion_point: String,
@@ -61,7 +60,6 @@ pub struct Market {
 
 /// `common/time#/$defs/ZonedDate`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ZonedDate {
     /// `YYYY-MM-DD`.
     pub date: String,
@@ -71,7 +69,6 @@ pub struct ZonedDate {
 
 /// `common/money#/$defs/Money`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Money {
     /// ISO 4217.
     pub currency: String,
@@ -93,7 +90,6 @@ pub enum Baseline {
 
 /// `common/flex#/$defs/PowerIsp`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PowerIsp {
     /// The first ISP, from 1.
     pub start: u32,
@@ -105,7 +101,6 @@ pub struct PowerIsp {
 
 /// One ISP element of a `flex-request@1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RequestIsp {
     /// The first ISP.
     pub start: u32,
@@ -131,7 +126,6 @@ pub enum Disposition {
 
 /// `flex-request@1`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FlexRequest {
     /// `flex-request@1`.
     pub profile: String,
@@ -153,7 +147,6 @@ pub struct FlexRequest {
 
 /// One priced option of a `flex-offer@1`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OfferOption {
     /// Quoted back in an order.
     pub option_reference: String,
@@ -167,7 +160,6 @@ pub struct OfferOption {
 
 /// `flex-offer@1`, read from an aggregator.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FlexOffer {
     /// `flex-offer@1`.
     pub profile: String,
@@ -195,7 +187,6 @@ pub struct FlexOffer {
 
 /// `flex-order@1`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FlexOrder {
     /// `flex-order@1`.
     pub profile: String,
@@ -230,7 +221,6 @@ pub struct FlexOrder {
 
 /// One settled ISP element of a `flex-settlement@1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SettlementIsp {
     /// The first ISP.
     pub start: u32,
@@ -250,7 +240,6 @@ pub struct SettlementIsp {
 
 /// `flex-settlement@1`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FlexSettlement {
     /// `flex-settlement@1`.
     pub profile: String,
@@ -712,7 +701,6 @@ pub fn read_offer(data: Value) -> Result<FlexOffer> {
 /// `flex-prognosis@1`: an aggregator's D-Prognosis, the power it expects at one congestion
 /// point for one day before any order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FlexPrognosis {
     /// `flex-prognosis@1`.
     pub profile: String,

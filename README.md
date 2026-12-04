@@ -6,7 +6,7 @@ FMS is a Flexibilitätsmanagementsystem for distribution grid operators. It esti
 
 ![The operator desk with the incident register searched to H405c: a confirmed power limit of 10.5 kW at its protected floor, with the estimated load, the decision threshold and the rule set behind it.](site/static/images/operator-desk.png)
 
-![Live IEC 104 telemetry for the North station over IEC 62351-3: TLS 1.3 with the station's certificate subject, fresh 8 kW readings for T1 and H1, and the first sample in the active power trend.](site/static/images/live-telemetry-tls.png)
+![Live IEC 104 telemetry for the North station over IEC 62351-3: TLS 1.3 with post-quantum key exchange and the station's certificate subject, fresh 8 kW readings for T1 and H1, and the first sample in the active power trend.](site/static/images/live-telemetry-tls.png)
 
 ## Try it from source
 
@@ -25,7 +25,7 @@ The first command compares the same synthetic feeder day with and without contro
 |---|---|
 | [fms](https://github.com/hupe1980/fms/tree/main/crates/fms) | Decision engine, simulator and command-line tools for evidence and reporting |
 | [fms-adapters](https://github.com/hupe1980/fms/tree/main/crates/fms-adapters) | Feeder import, IEC 104 telemetry with IEC 62351-3, Control Measures and OpenADR |
-| [fmsd](https://github.com/hupe1980/fms/tree/main/services/fmsd) | Edge service with the operator desk, read API, MCP, signed webhooks, probes and metrics, and offline commands such as answering an `erasure@1`. Image: `ghcr.io/hupe1980/fmsd` (amd64, arm64) |
+| [fmsd](https://github.com/hupe1980/fms/tree/main/services/fmsd) | Edge service with the operator desk (feeder map included), read API, MCP, signed webhooks, the flexibility market service (register and signed event inbox), probes and metrics, and offline commands such as answering an `erasure@1`. Image: `ghcr.io/hupe1980/fmsd` (amd64, arm64) |
 | [fms-lab](https://github.com/hupe1980/fms/tree/main/tools/fms-lab) | Development peers and controller rehearsals |
 | [desk](https://github.com/hupe1980/fms/tree/main/desk) | React source for the operator interface embedded in `fmsd` |
 

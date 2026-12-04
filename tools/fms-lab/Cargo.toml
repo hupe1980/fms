@@ -11,20 +11,20 @@ homepage.workspace = true
 readme = "README.md"
 
 [dependencies]
-iec60870 = { workspace = true, features = ["tls"] }
+iec60870 = { workspace = true, features = ["tls-aws-lc-rs"] }
 fms.workspace = true
 fms-adapters = { workspace = true, features = ["openadr"] }
 hyper-util = { version = "0.1", features = ["client-proxy"] }
-openadr = { workspace = true, features = ["ven", "vtn", "tls-ring"] }
+openadr = { workspace = true, features = ["ven", "vtn"] }
 clap.workspace = true
 serde_json.workspace = true
 energy-api = { workspace = true, features = ["server"] }
 # Exact power and the receiving-side converters, so a lab peer never shares fms' own arithmetic.
-flexibility = { version = "0.4", features = ["openadr"] }
+flexibility = { version = "0.5", features = ["openadr"] }
 axum = { version = "0.8", features = ["json", "query", "http1", "tokio"] }
 axum-server = { version = "0.9", features = ["tls-rustls-no-provider"] }
-rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
-rcgen = "0.14"
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 time = "0.3"
 tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
 jiff.workspace = true
@@ -41,7 +41,7 @@ path = "interop/cls-eedi/tests/dispatch.rs"
 
 [dev-dependencies]
 cls-eedi = { version = "0.3", default-features = false }
-flexibility = { version = "0.4", features = ["openadr", "cls"] }
+flexibility = { version = "0.5", features = ["openadr", "cls"] }
 fms = { workspace = true, features = ["sim"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

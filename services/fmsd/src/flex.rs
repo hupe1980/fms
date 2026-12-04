@@ -57,6 +57,8 @@ pub(super) struct Ask {
     /// The events' `source`.
     #[arg(long, default_value = "urn:fms")]
     source: String,
+    #[command(flatten)]
+    actor: events::ActorArg,
 }
 
 #[derive(Args)]
@@ -64,8 +66,11 @@ pub(super) struct Order {
     #[command(flatten)]
     ask: Ask,
     /// A flex-offer@1 event; repeat for each.
-    #[arg(long = "offer", value_name = "FILE", required = true)]
+    #[arg(long = "offer", value_name = "FILE", required_unless_present = "inboxes")]
     offers: Vec<PathBuf>,
+    /// The inbox `fmsd market` keeps: every flex-offer@1 in it is considered. Repeatable.
+    #[arg(long = "inbox", value_name = "FILE")]
+    inboxes: Vec<PathBuf>,
     /// The currency orders are placed in.
     #[arg(long, default_value = "EUR")]
     currency: String,
@@ -78,8 +83,11 @@ pub(super) struct Settle {
     order: PathBuf,
     /// A flex-prognosis@1 event; repeat for each received. The order is settled against the
     /// one its baseline names, else the highest revision received before the order.
-    #[arg(long = "prognosis", value_name = "EVENT", required_unless_present = "d_prognosis")]
+    #[arg(long = "prognosis", value_name = "EVENT", required_unless_present_any = ["d_prognosis", "inboxes"])]
     prognoses: Vec<PathBuf>,
+    /// The inbox `fmsd market` keeps: every flex-prognosis@1 in it counts as received. Repeatable.
+    #[arg(long = "inbox", value_name = "FILE", conflicts_with = "d_prognosis")]
+    inboxes: Vec<PathBuf>,
     /// For the lab: the D-Prognosis for the order's ISPs as a file, {"start": ISP, "watts": [..]}.
     #[arg(long, value_name = "FILE", conflicts_with = "prognoses")]
     d_prognosis: Option<PathBuf>,
@@ -95,6 +103,8 @@ pub(super) struct Settle {
     /// The event's `source`.
     #[arg(long, default_value = "urn:fms")]
     source: String,
+    #[command(flatten)]
+    actor: events::ActorArg,
 }
 
 #[derive(Deserialize)]
@@ -134,6 +144,29 @@ struct ForecastDemand {
 struct Metered {
     start: u32,
     watts: Vec<i64>,
+}
+
+/// An event to consider, labelled for messages. One the planner named (`from_inbox: false`)
+/// must read; one from an inbox that does not is skipped with its reason, so one bad delivery
+/// does not hold up the round.
+struct Given {
+    label: String,
+    event: Value,
+    from_inbox: bool,
+}
+
+/// The events to consider: each file, then each inbox's events of `schema`.
+fn gather(files: &[PathBuf], inboxes: &[PathBuf], schema: &str) -> Result<Vec<Given>> {
+    let mut events = Vec::new();
+    for path in files {
+        events.push(Given { label: path.display().to_string(), event: serde_json::from_slice(&bounded(path, MAX_EVENT_BYTES)?)?, from_inbox: false });
+    }
+    for path in inboxes {
+        for (i, event) in crate::inbox::read(path, schema)?.into_iter().enumerate() {
+            events.push(Given { label: format!("{} event {}", path.display(), i + 1), event, from_inbox: true });
+        }
+    }
+    Ok(events)
 }
 
 fn bounded(path: &Path, max: u64) -> Result<Vec<u8>> {
@@ -201,11 +234,11 @@ fn round(r: &uftp::FlexRequest) -> Result<events::Trace> {
     Ok(events::Trace::span(*id.as_bytes(), &format!("flex-request/{id}")))
 }
 
-fn request_event(r: &uftp::FlexRequest, source: &str) -> Result<Value> {
+fn request_event(r: &uftp::FlexRequest, source: &str, actor: &events::Actor) -> Result<Value> {
     let doc = flex::request(r)?;
     let id = doc.market.message_id.clone();
     let subject = doc.market.congestion_point.clone();
-    let event = events::envelope("de.fms.flex.request.sent", &id, source, &subject, r.header.meta.timestamp, serde_json::to_value(doc)?, None)?;
+    let event = events::envelope("de.fms.flex.request.sent", &id, source, &subject, r.header.meta.timestamp, serde_json::to_value(doc)?, None, actor)?;
     Ok(events::traced(event, Some(&round(r)?)))
 }
 
@@ -239,7 +272,7 @@ pub(super) fn run(command: &Command) -> Result<ExitCode> {
     match command {
         Command::Request(a) => {
             let asked = ask(a)?;
-            let request = asked.request.as_ref().map(|r| request_event(r, &a.source)).transpose()?;
+            let request = asked.request.as_ref().map(|r| request_event(r, &a.source, &a.actor.actor)).transpose()?;
             let summary = if request.is_some() { "congestion forecast: ask the market" } else { "no congestion forecast: nothing to ask" };
             print(&json!({"summary": summary, "asset": asked.asset, "congested": congested(&asked), "request": request}))?;
             Ok(ExitCode::SUCCESS)
@@ -250,12 +283,22 @@ pub(super) fn run(command: &Command) -> Result<ExitCode> {
             let currency: uftp::Currency = o.currency.parse()?;
             let mut offers = Vec::new();
             let mut causes = BTreeMap::new();
-            for path in &o.offers {
-                let event: Value = serde_json::from_slice(&bounded(path, MAX_EVENT_BYTES)?)?;
-                let inbound = events::accept(&event, "urn:open-utility-stack:flex-offer:1").map_err(|e| format!("{}: {e}", path.display()))?;
-                let time: Timestamp = event.get("time").and_then(Value::as_str).ok_or_else(|| format!("{}: the event has no time", path.display()))?.parse()?;
-                let offer = flex::offer(&flex::read_offer(inbound.data)?, time, Some(request.header.meta.message_id))
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut unreadable = Vec::new();
+            for Given { label, event, from_inbox } in gather(&o.offers, &o.inboxes, crate::inbox::OFFER)? {
+                let read = || -> Result<(events::Inbound, uftp::FlexOffer)> {
+                    let inbound = events::accept(&event, crate::inbox::OFFER)?;
+                    let time: Timestamp = event.get("time").and_then(Value::as_str).ok_or("the event has no time")?.parse()?;
+                    let offer = flex::offer(&flex::read_offer(inbound.data.clone())?, time, Some(request.header.meta.message_id))?;
+                    Ok((inbound, offer))
+                };
+                let (inbound, offer) = match read() {
+                    Ok(read) => read,
+                    Err(e) if from_inbox => {
+                        unreadable.push(json!({"offer": label, "reason": e.to_string()}));
+                        continue;
+                    }
+                    Err(e) => return Err(format!("{label}: {e}").into()),
+                };
                 causes.insert(offer.header.meta.message_id, (inbound.correlation_id.unwrap_or_else(|| inbound.id.clone()), inbound.id));
                 offers.push(offer);
             }
@@ -267,11 +310,21 @@ pub(super) fn run(command: &Command) -> Result<ExitCode> {
                 let cause = events::Cause { correlation_id: correlation, causation_id: causation };
                 let id = doc.market.message_id.clone();
                 let subject = doc.client_reference.clone();
-                let event = events::envelope("de.fms.flex.order.sent", &id, &o.ask.source, &subject, asked.at, serde_json::to_value(doc)?, Some(&cause))?;
+                let event = events::envelope(
+                    "de.fms.flex.order.sent",
+                    &id,
+                    &o.ask.source,
+                    &subject,
+                    asked.at,
+                    serde_json::to_value(doc)?,
+                    Some(&cause),
+                    &o.ask.actor.actor,
+                )?;
                 orders.push(events::traced(event, Some(&round(request)?.child(&format!("flex-order/{id}")))));
             }
             let shortfall: Vec<Value> = picked.shortfall.iter().map(|n| json!({"isp": n.isp, "watts": n.watts})).collect();
-            let skipped: Vec<Value> = picked.skipped.iter().map(|s| json!({"offer": s.offer, "option": s.option, "reason": s.reason})).collect();
+            let mut skipped = unreadable;
+            skipped.extend(picked.skipped.iter().map(|s| json!({"offer": s.offer, "option": s.option, "reason": s.reason})));
             let summary = if shortfall.is_empty() { "the orders cover the need" } else { "the orders leave a shortfall; § 14a control covers the rest" };
             print(&json!({"summary": summary, "orders": orders, "shortfall": shortfall, "skipped": skipped}))?;
             Ok(ExitCode::SUCCESS)
@@ -308,12 +361,18 @@ fn settle(s: &Settle) -> Result<ExitCode> {
     } else {
         let ordered_at: Timestamp =
             event.get("time").and_then(Value::as_str).ok_or_else(|| format!("{}: the order event has no time", s.order.display()))?.parse()?;
-        let mut received = Vec::with_capacity(s.prognoses.len());
-        for path in &s.prognoses {
-            let event: Value = serde_json::from_slice(&bounded(path, MAX_EVENT_BYTES)?)?;
-            let inbound = events::accept(&event, "urn:open-utility-stack:flex-prognosis:1").map_err(|e| format!("{}: {e}", path.display()))?;
-            let at: Timestamp = event.get("time").and_then(Value::as_str).ok_or_else(|| format!("{}: the event has no time", path.display()))?.parse()?;
-            received.push(flex::Received { at, prognosis: flex::read_prognosis(inbound.data).map_err(|e| format!("{}: {e}", path.display()))? });
+        let mut received = Vec::new();
+        for Given { label, event, from_inbox } in gather(&s.prognoses, &s.inboxes, crate::inbox::PROGNOSIS)? {
+            let read = || -> Result<flex::Received> {
+                let inbound = events::accept(&event, crate::inbox::PROGNOSIS)?;
+                let at: Timestamp = event.get("time").and_then(Value::as_str).ok_or("the event has no time")?.parse()?;
+                Ok(flex::Received { at, prognosis: flex::read_prognosis(inbound.data)? })
+            };
+            match read() {
+                Ok(r) => received.push(r),
+                Err(e) if from_inbox => writeln!(std::io::stderr().lock(), "skipped {label}: {e}")?,
+                Err(e) => return Err(format!("{label}: {e}").into()),
+            }
         }
         let prognosis = flex::baseline_prognosis(&doc, ordered_at, &received)?;
         let day = flexibility::uftp::grid(&order.header)?;
@@ -331,7 +390,8 @@ fn settle(s: &Settle) -> Result<ExitCode> {
     let event_id = format!("{}/{}", document.market.message_id, document.client_reference);
     let subject = document.client_reference.clone();
     let cause = events::Cause { correlation_id: inbound.correlation_id.as_deref().unwrap_or(&inbound.id), causation_id: &inbound.id };
-    let event = events::envelope("de.fms.flex.settlement.sent", &event_id, &s.source, &subject, at, serde_json::to_value(document)?, Some(&cause))?;
+    let event =
+        events::envelope("de.fms.flex.settlement.sent", &event_id, &s.source, &subject, at, serde_json::to_value(document)?, Some(&cause), &s.actor.actor)?;
     print(&events::traced(event, inbound.trace.map(|t| t.child(&format!("flex-settlement/{event_id}"))).as_ref()))?;
     Ok(ExitCode::SUCCESS)
 }

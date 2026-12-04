@@ -23,9 +23,12 @@ test("review measured and missed OpenADR responses from the lab at 320px", async
   const picker = page.getByLabel("Open a rehearsal recording");
   const uploads: string[] = [];
   // Chromium may first fetch the embedded font when the recording adds meter text.
-  const font = new URL("/assets/geist-latin-wght-normal.woff2", page.url()).href;
+  // The header may ask again who is signed in. Neither request carries the recording.
+  const allowed = ["/assets/geist-latin-wght-normal.woff2", "/api/v1/session"].map(
+    (p) => new URL(p, page.url()).href,
+  );
   page.on("request", (request) => {
-    if (request.method() !== "GET" || request.url() !== font) uploads.push(request.url());
+    if (request.method() !== "GET" || !allowed.includes(request.url())) uploads.push(request.url());
   });
   for (const missed of [false, true]) {
     const record = rehearsal(missed);

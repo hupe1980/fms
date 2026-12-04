@@ -48,6 +48,8 @@ pub(super) struct Catalog {
     grid: GridSpec,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub asset_names: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub locations: BTreeMap<String, Vec<[f64; 2]>>,
     configuration: Value,
     sites: BTreeMap<ConnectionId, Site>,
 }
@@ -58,7 +60,7 @@ impl Catalog {
             "max_switch_share":rules.max_switch_share,"trigger":rules.trigger, "max_data_age_seconds":rules.max_data_age.as_secs(), "command_seconds":rules.command_duration.as_secs(),
             "ack_seconds":rules.ack_timeout.as_secs(), "max_attempts":rules.max_attempts
         });
-        Self { grid, asset_names: BTreeMap::new(), configuration, sites: BTreeMap::new() }
+        Self { grid, asset_names: BTreeMap::new(), locations: BTreeMap::new(), configuration, sites: BTreeMap::new() }
     }
     pub fn commissioned(grid: &GridSpec, rules: &RuleSet, topology: &str, assignments: &str, raw: &[Premises], layout: &Commissioning) -> Self {
         let mut catalog = Self::new(grid.clone(), rules, topology, assignments);
@@ -81,8 +83,12 @@ impl Catalog {
         for site in self.sites.values() {
             *counts.entry(&site.node).or_default() += 1;
         }
-        json!({"grid":self.grid,"asset_names":self.asset_names,"configuration":self.configuration,"premises_count":self.sites.len(),
-            "device_count":self.sites.values().map(|s|s.devices.len()).sum::<usize>(),"premises_by_node":counts})
+        let mut overview = json!({"grid":self.grid,"asset_names":self.asset_names,"configuration":self.configuration,"premises_count":self.sites.len(),
+            "device_count":self.sites.values().map(|s|s.devices.len()).sum::<usize>(),"premises_by_node":counts});
+        if let (false, Some(fields)) = (self.locations.is_empty(), overview.as_object_mut()) {
+            fields.insert("locations".into(), json!(self.locations));
+        }
+        overview
     }
     pub fn premises(&self, query: &str, node: Option<&str>, premises: Option<&str>, offset: usize, page: usize) -> Value {
         let term = query.trim().to_lowercase();

@@ -222,7 +222,8 @@ fn an_offer_document_becomes_a_uftp_offer() -> Result {
 
     let mut extra = data.clone();
     extra.as_object_mut().ok_or("an offer")?.insert("surprise".into(), json!(1));
-    assert_eq!(refused(flex::read_offer(extra))?, "data", "the profile is closed");
+    let read = flex::read_offer(extra)?;
+    assert_eq!(serde_json::to_value(&read)?.get("surprise"), None, "open for reading: a minor addition is read past, not kept");
     let mut other = data;
     set(&mut other, "/profile", json!("flex-order@1"))?;
     assert!(flex::read_offer(other).is_err());

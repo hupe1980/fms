@@ -61,8 +61,9 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> ExitCode {
-    // reqwest carries no TLS provider of its own; the lab uses ring, as its OpenADR peers do.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // reqwest carries no TLS provider of its own; the lab uses aws-lc-rs with the
+    // X25519MLKEM768 hybrid, as fmsd does.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     match run(Args::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

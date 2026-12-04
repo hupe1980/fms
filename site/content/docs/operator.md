@@ -131,10 +131,10 @@ Open the receiver at `http://127.0.0.1:8788/` and follow an alarm to its evidenc
 When the metering point operator or an aggregator erases a person, it sends an `erasure@1` event naming them by references fms received, such as an EMS target, a market resource or a device operator. Answer it from the workstation that holds the exports and the evidence:
 
 ```sh
-fmsd erasure erasure.json --export feeder.json --evidence evidence.jsonl > confirmation.json
+fmsd erasure erasure.json --export feeder.json --evidence evidence.jsonl --actor dpo.weber > confirmation.json
 ```
 
-fms holds connections, not people, so it matches the references by id against every premises in the exports (its id, control targets, market resources, devices and device operators) and every record in the verified logs. It reads the event before any other file: an event of another `dataschema`, without a classification, or with a field the profile does not allow is refused. It never changes an export or a log.
+fms holds connections, not people, so it matches the references by id against every premises in the exports (its id, control targets, market resources, devices and device operators) and every record in the verified logs. It reads the event before any other file: an event of another `dataschema` or without a known classification is refused. A field the profile does not know is read past and never kept. It never changes an export or a log. `--actor` (or `FMS_ACTOR`) names you in the confirmation's `authid`.
 
 | What fms holds | Exit | Answer |
 |---|---|---|
@@ -150,14 +150,30 @@ The evidence log is a hash chain and stays as it is. Erasure removes the mapping
 Each release publishes `ghcr.io/hupe1980/fmsd` for linux/amd64 and linux/arm64, with an SBOM and SLSA provenance, and attaches `openapi.json`. The image runs as a non-root user in `/work`:
 
 ```sh
-docker run --rm -v "$PWD:/work" ghcr.io/hupe1980/fmsd:0.7.0 erasure erasure.json --export feeder.json --evidence evidence.jsonl
+docker run --rm -v "$PWD:/work" -e FMS_ACTOR=dpo.weber ghcr.io/hupe1980/fmsd:<version> erasure erasure.json --export feeder.json --evidence evidence.jsonl
 ```
 
 `fmsd serve` listens on loopback only, inside the container too. Run a TLS-terminating reverse proxy in the same network namespace, such as a sidecar in one pod, and pass `--public-origin`. Do not expose the review port directly: it authenticates people with `FMS_REVIEW_TOKEN`, not other systems.
 
+### Name the operator
+
+Behind an authenticating proxy (oauth2-proxy, Keycloak Gatekeeper, the operator's SSO gateway), let the proxy name the person and fms record it. The proxy signs the person in, adds the token and puts their name in a header of its choice:
+
+```sh
+fmsd serve --bundle feeder.json --public-origin https://desk.dso.example --identity-header X-Forwarded-User
+```
+
+Every request must then carry the header besides the token: without it the answer is 401, with a blank value, a control character or more than 128 bytes 400. The desk header shows who is signed in, and each API or MCP request writes one access line to stderr:
+
+```text
+access operator="Jana Schulz" method=GET route=/api/v1/incidents/{id} status=200
+```
+
+The route is its template, so the line says what kind of record was opened, not which. Ship stderr to the log store that keeps your audit trail. The header is trusted because only the proxy can reach the loopback desk and only it holds the token; strip the header from inbound requests at the proxy. `fmsd monitor` takes the same option for its telemetry desk.
+
 ### Probes and metrics
 
-`--ops-listen ADDR` on `serve`, `monitor` and `serve-register` opens a second, plain-HTTP listener with three routes and no token: `/livez`, `/readyz` and `/metrics` (OpenMetrics text). It carries counts only, never a premises, reading or certificate subject, and answers nothing else. A station outage leaves the monitor ready, since the desk is what shows it; a failed capture does not.
+`--ops-listen ADDR` on `serve`, `monitor` and `market` opens a second, plain-HTTP listener with three routes and no token: `/livez`, `/readyz` and `/metrics` (OpenMetrics text). It carries counts only, never a premises, reading or certificate subject, and answers nothing else. A station outage leaves the monitor ready, since the desk is what shows it; a failed capture does not.
 
 ```yaml
 ports: [{name: ops, containerPort: 9464}]
@@ -171,7 +187,7 @@ readinessProbe: {httpGet: {path: /readyz, port: ops}}
 | `fms_build_info{version,command}`, `fms_http_requests_total{route,status}`, `fms_http_request_duration_seconds{route}` | all; `route` is the route template |
 | `fms_incidents`, `fms_evidence_records`, `fms_webhook_backlog`, `fms_webhook_attempts_total{outcome}` | `serve` |
 | `fms_telemetry_link_up`, `fms_telemetry_points{freshness}`, `fms_decision_ticks_total`, `fms_proposals_total`, `fms_capture_failed` | `monitor` |
-| `fms_register_connections_total{outcome}` | `serve-register` |
+| `fms_market_connections_total{outcome}`, `fms_market_deliveries_total{outcome}`, `fms_market_inbox_events` | `market` |
 
-On SIGTERM, `serve` and `serve-register` stop accepting and finish open requests; `monitor` records a final tick and its capture.
+On SIGTERM, `serve` and `market` stop accepting and finish open requests; `monitor` records a final tick and its capture.
 

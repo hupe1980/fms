@@ -729,6 +729,38 @@ footer {
     margin-left: 0;
   }
 }
+.feeder-map.geographic svg {
+  max-height: 16rem;
+}
+.figure-switch {
+  display: inline-flex;
+  min-width: 0;
+  padding: 0;
+  margin: 0 0 0.4rem;
+  border: 1px solid #b9cbc2;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.figure-switch button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0.15rem 0.7rem;
+  font-size: 0.78rem;
+  color: var(--color-muted);
+}
+.figure-switch button[aria-pressed="true"] {
+  background: #174d41;
+  color: #fff;
+}
+.feeder-map .map-scale path {
+  stroke: #3d5a50;
+  stroke-width: 1.2;
+}
+.feeder-map .map-scale text {
+  font-size: 9px;
+  fill: #3d5a50;
+}
 .feeder-map .map-nodes {
   stroke: #64877a;
   stroke-width: 3;

@@ -62,7 +62,43 @@ pub struct Cause<'a> {
     pub causation_id: &'a str,
 }
 
+/// Who caused an event (CE-10, AUT-6): a person, named by `authid`, or the service on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Actor {
+    /// A person who ran the command: `authtype: user`, `authid`.
+    Person(String),
+    /// The service itself (an incident it observed): neither attribute.
+    Service,
+}
+
+impl Actor {
+    /// The longest `authid` accepted, in bytes.
+    pub const MAX_ID: usize = 128;
+
+    /// A person named by `id`: 1–128 bytes, printable, no control characters, not only space.
+    pub fn person(id: &str) -> Result<Actor, String> {
+        if id.trim().is_empty() || id.len() > Self::MAX_ID || id.chars().any(char::is_control) {
+            return Err(format!("--actor: give who runs this, 1–{} printable characters", Self::MAX_ID));
+        }
+        Ok(Actor::Person(id.to_owned()))
+    }
+}
+
+/// `--actor`, shared by the commands a person runs: required, from the flag or `FMS_ACTOR`.
+#[derive(clap::Args, Debug, Clone)]
+pub struct ActorArg {
+    /// Who runs this command, recorded as the events' `authid` (CE-10), such as jana.schulz.
+    #[arg(long = "actor", env = "FMS_ACTOR", value_name = "ID", value_parser = parse_actor)]
+    pub actor: Actor,
+}
+
+fn parse_actor(id: &str) -> Result<Actor, String> {
+    Actor::person(id)
+}
+
 /// A structured CloudEvent of a declared type; `subject` is also the partition key (CE-5).
+/// The actor is required, so no person-caused event can leave unnamed (CE-10).
+#[allow(clippy::too_many_arguments, reason = "every CloudEvent attribute the catalogue requires, none optional by accident")]
 pub fn envelope(
     name: &str,
     id: &str,
@@ -71,6 +107,7 @@ pub fn envelope(
     time: impl serde::Serialize,
     data: Value,
     cause: Option<&Cause<'_>>,
+    actor: &Actor,
 ) -> Result<Value, String> {
     let declared = TYPES.iter().find(|t| t.name == name).ok_or_else(|| format!("{name} is not a declared event type"))?;
     let dataschema = match declared.schema {
@@ -106,6 +143,10 @@ pub fn envelope(
     if let Some(c) = cause {
         attrs.insert("correlationid".into(), c.correlation_id.into());
         attrs.insert("causationid".into(), c.causation_id.into());
+    }
+    if let Actor::Person(id) = actor {
+        attrs.insert("authtype".into(), "user".into());
+        attrs.insert("authid".into(), id.as_str().into());
     }
     Ok(event)
 }
@@ -229,12 +270,13 @@ mod tests {
             assert_eq!(unversioned, schema, "the deprecated copy of {} is the same schema", t.name);
             assert_eq!(schema.get("$id").and_then(Value::as_str), Some(format!("{SCHEMAS}/{}.json", t.name).as_str()));
             assert_eq!(schema.get("additionalProperties"), Some(&Value::Bool(false)), "{} is closed", t.name);
-            let event = envelope(t.name, "i.1.opened", "urn:fms:input:x", "i", "2026-11-29T00:00:00Z", json!({}), None)?;
+            let event = envelope(t.name, "i.1.opened", "urn:fms:input:x", "i", "2026-11-29T00:00:00Z", json!({}), None, &Actor::Service)?;
             assert_eq!(at(&event, "dataclassification"), Some("internal"));
+            assert_eq!((event.get("authtype"), event.get("authid")), (None, None), "the service names no person");
             assert_eq!(event.get("dataschema"), schema.get("$id"));
             assert_eq!(event.get("partitionkey"), event.get("subject"));
         }
-        assert!(envelope("de.fms.incident.reopened", "x", "s", "i", "t", json!({}), None).is_err());
+        assert!(envelope("de.fms.incident.reopened", "x", "s", "i", "t", json!({}), None, &Actor::Service).is_err());
         Ok(())
     }
 
@@ -245,16 +287,35 @@ mod tests {
         let order: Value = serde_json::from_str(&std::fs::read_to_string(fixtures.join("flex-order@1.example.json"))?)?;
         let reference = order.get("client_reference").and_then(Value::as_str).ok_or("no client_reference")?;
         let cause = Cause { correlation_id: "c-1", causation_id: "offer-7" };
-        let e = envelope("de.fms.flex.order.sent", "m-1", "urn:fms", reference, "2026-11-30T10:00:00Z", order.clone(), Some(&cause))?;
+        let e = envelope(
+            "de.fms.flex.order.sent",
+            "m-1",
+            "urn:fms",
+            reference,
+            "2026-11-30T10:00:00Z",
+            order.clone(),
+            Some(&cause),
+            &Actor::person("jana.schulz")?,
+        )?;
+        assert_eq!((at(&e, "authtype"), at(&e, "authid")), (Some("user"), Some("jana.schulz")));
         assert_eq!((at(&e, "dataschema"), at(&e, "dataclassification")), (Some("urn:open-utility-stack:flex-order:1"), Some("confidential")));
         assert_eq!((at(&e, "dataregulation"), at(&e, "causationid")), (None, Some("offer-7")));
-        let e = envelope("de.fms.flex.request.sent", "m-0", "urn:fms", "cp", "2026-11-30T10:00:00Z", json!({}), None)?;
+        let e = envelope("de.fms.flex.request.sent", "m-0", "urn:fms", "cp", "2026-11-30T10:00:00Z", json!({}), None, &Actor::Service)?;
         assert_eq!((at(&e, "dataclassification"), e.get("correlationid")), (Some("internal"), None));
-        let e = envelope("de.fms.erasure.confirmed", "e/fms", "urn:fms", "party-1", "2026-11-30T10:00:00Z", json!({}), None)?;
+        let e = envelope("de.fms.erasure.confirmed", "e/fms", "urn:fms", "party-1", "2026-11-30T10:00:00Z", json!({}), None, &Actor::Service)?;
         let personal = (at(&e, "dataclassification"), at(&e, "dataregulation"), at(&e, "datacategory"));
         assert_eq!(personal, (Some("confidential"), Some("GDPR"), Some("standard")));
         assert_eq!(at(&e, "dataschema"), Some("urn:open-utility-stack:erasure:1#/$defs/Confirmation"));
         Ok(())
+    }
+
+    #[test]
+    fn an_actor_is_a_printable_name_of_bounded_length() {
+        assert_eq!(Actor::person("jana.schulz"), Ok(Actor::Person("jana.schulz".into())));
+        assert!(Actor::person(&"x".repeat(Actor::MAX_ID)).is_ok());
+        for bad in ["", "   ", "jana\nadmin", "tab\there", &"x".repeat(Actor::MAX_ID + 1)] {
+            assert!(Actor::person(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

@@ -19,6 +19,12 @@
       "clientCertificate": {
         "type": "mutualTLS",
         "description": "A client certificate the operator's issuer signed and `--clients` pins, by the SHA-256 of its DER, to the operator or one listed provider."
+      },
+      "standardWebhooks": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "webhook-signature",
+        "description": "Standard Webhooks: HMAC-SHA256 over `webhook-id.webhook-timestamp.body` with the provider's `whsec_` secret."
       }
     },
     "parameters": {
@@ -772,6 +778,33 @@
             "additionalProperties": {
               "type": "string",
               "maxLength": 256
+            }
+          },
+          "locations": {
+            "type": "object",
+            "description": "Where the equipment lies, when the model was imported with geography: WGS 84 [longitude, latitude] per transformer ID (one point) and line ID (a route from the supplying node). Absent, or every asset. Premises are never placed.",
+            "additionalProperties": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  {
+                    "type": "number",
+                    "minimum": -90,
+                    "maximum": 90
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2,
+                "items": false
+              }
             }
           },
           "grid": {
@@ -2358,6 +2391,69 @@
           "evidence"
         ],
         "description": "Synthetic individual 2026 plant rehearsal. The response projects commissioned meter evidence under the recorded local tolerance and settled window. An operator determination applies only to the adjustment."
+      },
+      "Session": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operator"
+        ],
+        "properties": {
+          "operator": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128,
+            "description": "The person the proxy named."
+          }
+        }
+      },
+      "Delivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outcome",
+          "kept"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "duplicate",
+              "ignored"
+            ]
+          },
+          "kept": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "RFC 9457 problem details. `type` links to the explanation of each code.",
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "format": "uri"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
       }
     }
   },
@@ -2855,7 +2951,7 @@
       "servers": [
         {
           "url": "https://{listen}",
-          "description": "fmsd serve-register, a listener of its own",
+          "description": "fmsd market, a TLS 1.3 listener of its own",
           "variables": {
             "listen": {
               "default": "0.0.0.0:8443"
@@ -2866,7 +2962,7 @@
       "get": {
         "operationId": "getFlexRegister",
         "summary": "The flex-register@1 document as the caller may see it",
-        "description": "A provider receives its own entry and its own units, the operator the whole register. Personal data (`confidential`, `GDPR`, `standard`); served with `Cache-Control: no-store`, never over the desk or a webhook, and not an MCP tool.",
+        "description": "A provider receives its own entry and its own units, the operator the whole register. Personal data (`confidential`, `GDPR`, `standard`); served with `Cache-Control: no-store`, never over the desk or a webhook, and not an MCP tool. A client certificate is optional at the handshake; this route answers only one pinned in `--parties`.",
         "security": [
           {
             "clientCertificate": []
@@ -2895,8 +2991,180 @@
               }
             }
           },
+          "401": {
+            "description": "No client certificate.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "403": {
-            "description": "The pinned provider is no longer listed."
+            "description": "A certificate of the issuer that is not pinned, or a party the register no longer lists.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events": {
+      "servers": [
+        {
+          "url": "https://{listen}",
+          "description": "fmsd market, a TLS 1.3 listener of its own",
+          "variables": {
+            "listen": {
+              "default": "0.0.0.0:8443"
+            }
+          }
+        }
+      ],
+      "post": {
+        "operationId": "deliverEvent",
+        "summary": "Deliver a flex-offer@1 or flex-prognosis@1 CloudEvent to the market inbox",
+        "description": "One structured CloudEvent of at most 1 MiB, signed with Standard Webhooks (`webhook-id`, `webhook-timestamp`, `webhook-signature`) by one of a provider's `whsec_` secrets, within 300 s of fms's clock. The provider whose secret verifies is the sender, and the document's `market.sender` must be its `uftp_domain` in the register. Selected by `dataschema` alone: offers and prognoses are kept, deduplicated on (sender, `source`, `id`); any other `dataschema` is acknowledged and not kept. Served only with `--inbox`. Not an MCP tool.",
+        "security": [
+          {
+            "standardWebhooks": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/cloudevents+json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "specversion",
+                  "id",
+                  "source",
+                  "type",
+                  "dataschema",
+                  "time",
+                  "dataclassification",
+                  "data"
+                ]
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted and kept (`accepted`), or a `dataschema` fms does not consume (`ignored`, `kept: false`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Delivery"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The same event again under its key: kept once.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Delivery"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing headers, a signature no provider's secret verifies, or a timestamp more than 300 s off.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another event under the same (sender, source, id); the first is kept.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Over 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Not application/cloudevents+json or application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a CloudEvent 1.0, an unknown classification, a document that does not read as its profile or break UFTP's rules, or a market.sender other than the signing provider's UFTP domain.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The inbox could not store the event; deliver it again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session": {
+      "get": {
+        "operationId": "getSession",
+        "summary": "Who the operator's proxy signed in",
+        "description": "With `--identity-header`, the person the authenticating reverse proxy named; otherwise `null`. Every request then needs the header besides the token, and stderr gets one access line per API request. Not an MCP tool.",
+        "responses": {
+          "200": {
+            "description": "The signed-in operator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The identity header is blank, longer than 128 bytes or holds a control character."
+          },
+          "401": {
+            "description": "No token, or no identity header when one is configured."
           }
         }
       }

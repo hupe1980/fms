@@ -11,8 +11,16 @@ use std::{
 
 const EXPIRATION: &str = "2026-11-30T12:00:00Z";
 
+/// The planner who runs every command here (CE-10).
+const ACTOR: &str = "jana.schulz";
+
 fn fmsd(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_fmsd")).current_dir(dir).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_fmsd")).current_dir(dir).env("FMS_ACTOR", ACTOR).args(args).output().unwrap()
+}
+
+/// Every event a person caused names them.
+fn named(event: &Value) {
+    assert_eq!((&event["authtype"], &event["authid"]), (&json!("user"), &json!(ACTOR)), "{event}");
 }
 
 fn json(out: &Output) -> Value {
@@ -58,7 +66,12 @@ fn a_forecast_congestion_becomes_a_reproducible_request() {
     assert_eq!(spans, [(json!(1), json!("available")), (json!(69), json!("requested")), (json!(77), json!("available"))]);
     let requested = &request["data"]["isps"][1];
     assert_eq!((&requested["min_power"], &requested["max_power"]), (&json!(-18_000), &json!(-1_290)), "at least the excess less, at most the rating");
+    named(request);
     assert_eq!(first.stdout, fmsd(dir.path(), &ask("request", "2026-11-30T08:00:00Z")).stdout, "the same files give the same request");
+    let anonymous =
+        Command::new(env!("CARGO_BIN_EXE_fmsd")).current_dir(dir.path()).env_remove("FMS_ACTOR").args(ask("request", "2026-11-30T08:00:00Z")).output().unwrap();
+    assert!(!anonymous.status.success() && anonymous.stdout.is_empty(), "no request without a person");
+    assert!(String::from_utf8_lossy(&anonymous.stderr).contains("--actor"), "{}", String::from_utf8_lossy(&anonymous.stderr));
     assert!(!String::from_utf8_lossy(&first.stdout).contains("H1"), "no premises reaches the market");
     check(dir.path(), "flex-request@1", &request["data"]);
 
@@ -88,6 +101,7 @@ fn the_cheapest_options_cover_the_need_and_are_settled() {
             (json!("de.fms.flex.order.sent"), json!("confidential"), json!("agr-offer-2026-12-01-elm"))
         );
         assert_eq!(o["subject"], o["data"]["client_reference"]);
+        named(o);
         check(dir.path(), "flex-order@1", &o["data"]);
     }
     assert_eq!(out.stdout, fmsd(dir.path(), &args).stdout, "the same offers give the same orders");
@@ -100,6 +114,7 @@ fn the_cheapest_options_cover_the_need_and_are_settled() {
     let isp71 = &settled["data"]["isps"][2];
     assert_eq!((isp71["delivered_flex_power"].clone(), isp71["power_deficiency"].clone()), (json!(-900), json!(100)), "15.1 kW against a 16 kW prognosis");
     assert!(settled["data"]["settlement_digest"].as_str().unwrap().starts_with("sha256:"));
+    named(&settled);
 
     // One trace from the request through its orders to the settlement, a span each.
     let trace = |e: &Value| e["traceparent"].as_str().unwrap().split('-').nth(1).unwrap().to_owned();
@@ -213,6 +228,38 @@ fn a_received_prognosis_event_is_the_baseline() {
     twin["dataschema"] = json!("urn:open-utility-stack:flex-offer:1");
     fs::write(dir.path().join("twin.json"), serde_json::to_vec(&twin).unwrap()).unwrap();
     assert!(String::from_utf8_lossy(&settle(&["--prognosis", "twin.json"]).stderr).contains("dataschema"));
+}
+
+/// An inbox as `fmsd market` keeps it, holding `events` from provider `p`.
+fn inbox(dir: &Path, events: &[Value]) {
+    let lines: String = events.iter().map(|e| format!("{}\n", json!({"received": "2026-11-30T11:00:00Z", "sender": "p", "event": e}))).collect();
+    fs::write(dir.join("inbox.jsonl"), lines).unwrap();
+}
+
+#[test]
+fn the_inbox_gives_the_same_orders_and_settlement_as_the_files() {
+    let dir = workspace();
+    let offer: Value = serde_json::from_slice(&fs::read(dir.path().join("offer.json")).unwrap()).unwrap();
+    let prognosis: Value = serde_json::from_slice(&fs::read(dir.path().join("prognosis-event.json")).unwrap()).unwrap();
+    let mut broken = offer.clone();
+    broken["id"] = json!("broken");
+    broken["data"]["options"] = json!([]);
+    inbox(dir.path(), &[prognosis, broken, offer]);
+    let order = |from: [&str; 2]| {
+        let mut args = ask("order", "2026-11-30T11:00:00Z");
+        args.extend(from);
+        json(&fmsd(dir.path(), &args))
+    };
+    let (files, inboxed) = (order(["--offer", "offer.json"]), order(["--inbox", "inbox.jsonl"]));
+    assert_eq!(inboxed["orders"], files["orders"], "the same offer, from the inbox, gives the same orders");
+    assert_eq!(inboxed["skipped"][0]["offer"], "inbox.jsonl event 1", "a bad delivery is skipped with its reason, not fatal");
+    assert!(inboxed["skipped"][0]["reason"].as_str().unwrap().contains("options"));
+
+    fs::write(dir.path().join("order.json"), serde_json::to_vec(&files["orders"][0]).unwrap()).unwrap();
+    let settle = |from: [&str; 2]| {
+        json(&fmsd(dir.path(), &["flex", "settle", "--order", "order.json", "--actual", "actual.json", "--at", "2026-12-02T08:00:00Z", from[0], from[1]]))
+    };
+    assert_eq!(settle(["--inbox", "inbox.jsonl"]), settle(["--prognosis", "prognosis-event.json"]), "the inbox's prognosis settles the order");
 }
 
 /// `check.py <profile>` when the umbrella checkout and `uv` are present.

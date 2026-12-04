@@ -1,4 +1,4 @@
-//! Publish a commissioned whole-site import cap through OpenADR 3.1.
+//! Publish a commissioned whole-site import cap through OpenADR 3 (1.1.0).
 //!
 //! The caller provisions the programme and supplies a business-logic client with its own
 //! credentials and TLS provider. Persist the event ID alongside the FMS decision before sending

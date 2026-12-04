@@ -21,6 +21,10 @@ pub(super) struct Options {
     /// A local CGMES 3.0 CoreEquipment-EU RDF/XML feeder extract (up to 8 MiB).
     #[arg(long, value_name = "FILE")]
     model: PathBuf,
+    /// The feeder's CGMES 3.0 GeographicalLocation-EU document (WGS 84): a point for the
+    /// transformer and a route for every line section, drawn as a map in the desk.
+    #[arg(long, value_name = "FILE")]
+    locations: Option<PathBuf>,
     /// Feeder label, revision, transformer boundary, nominal kV and explicit equipment kW limits.
     #[arg(long, value_name = "FILE")]
     bindings: PathBuf,
@@ -88,12 +92,23 @@ fn import(options: &Options, report: &mut Map<String, Value>) -> Result<(), Valu
     let bindings = read_regular(&options.bindings, MAX_BINDINGS_BYTES).map_err(|e| issue("bindings-read", "bindings", e))?;
     report.insert("bindings_sha256".into(), json!(hex(&Sha256::digest(&bindings))));
     let bindings = parse_bindings(&bindings)?;
-    let imported = cim::import_grid(&model, &bindings.grid).map_err(|e| json!(e))?;
-    let export = json!({
+    let locations = match &options.locations {
+        Some(path) => {
+            let bytes = read_regular(path, cim::MAX_XML_BYTES).map_err(|e| issue("locations-read", "locations", e))?;
+            report.insert("locations_sha256".into(), json!(hex(&Sha256::digest(&bytes))));
+            Some(bytes)
+        }
+        None => None,
+    };
+    let imported = cim::import_grid(&model, locations.as_deref(), &bindings.grid).map_err(|e| json!(e))?;
+    let mut export = json!({
         "schema_version": 2, "feeder": bindings.feeder, "topology_revision": bindings.topology_revision,
         "assignments_revision": "unassigned", "rule_set": RuleSet::bk6_22_300().name, "power_unit": "kW",
         "grid": imported.grid, "asset_names": imported.asset_names, "connections": [], "rows": []
     });
+    if let (false, Some(fields)) = (imported.locations.is_empty(), export.as_object_mut()) {
+        fields.insert("locations".into(), json!(imported.locations));
+    }
     let mut bytes = serde_json::to_vec_pretty(&export).map_err(|e| issue("export-format", "export", e))?;
     bytes.push(b'\n');
     crate::intake::validate_commissioning_model(&bytes).map_err(|e| issue("export-invalid", "export", e))?;
@@ -102,6 +117,7 @@ fn import(options: &Options, report: &mut Map<String, Value>) -> Result<(), Valu
     report.insert("topology_revision".into(), json!(bindings.topology_revision));
     report.insert("grid".into(), json!(imported.grid));
     report.insert("asset_names".into(), json!(imported.asset_names));
+    report.insert("placed".into(), json!(imported.locations.len()));
     if let Some(path) = &options.out {
         crate::intake::write_new(path, &bytes).map_err(|e| issue("output-create", "out", e))?;
         report.insert("written".into(), json!(true));

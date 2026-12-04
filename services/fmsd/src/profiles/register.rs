@@ -12,7 +12,6 @@ use crate::profiles::profile::Result;
 
 /// What a provider or unit is prequalified for, by whom, from and until when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[allow(missing_docs, reason = "fields as the profile names them")]
 pub struct Qualification {
     pub product: String,
@@ -25,7 +24,6 @@ pub struct Qualification {
 
 /// A flexibility service provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[allow(missing_docs, reason = "fields as the profile names them")]
 pub struct Provider {
     pub id: String,
@@ -38,7 +36,6 @@ pub struct Provider {
 
 /// A controllable unit and the provider that markets it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[allow(missing_docs, reason = "fields as the profile names them")]
 pub struct Unit {
     pub id: String,
@@ -55,7 +52,6 @@ pub struct Unit {
 
 /// The `flex-register@1` document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[allow(missing_docs, reason = "fields as the profile names them")]
 pub struct Register {
     pub profile: String,

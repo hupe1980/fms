@@ -14,7 +14,7 @@ include = ["/src/**", "/fixtures/**", "/README.md"]
 
 [features]
 cim = ["dep:cim-kit", "dep:roxmltree"]
-iec104 = ["dep:iec60870", "dep:tokio", "iec60870/tls"]
+iec104 = ["dep:iec60870", "dep:tokio", "iec60870/tls", "iec60870/serde"]
 openadr = ["dep:openadr", "dep:flexibility", "flexibility/openadr"]
 
 [dependencies]
@@ -23,7 +23,7 @@ roxmltree = { version = "0.21", optional = true }
 iec60870 = { workspace = true, optional = true }
 tokio = { version = "1", features = ["macros", "sync", "time"], optional = true }
 openadr = { workspace = true, optional = true, features = ["client"] }
-flexibility = { version = "0.4", optional = true }
+flexibility = { version = "0.5", optional = true }
 energy-api.workspace = true
 fms.workspace = true
 uuid = { workspace = true, features = ["serde"] }

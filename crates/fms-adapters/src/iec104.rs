@@ -7,13 +7,12 @@ use fms::{
 };
 use iec60870::{
     Client, SessionEvent,
-    prelude::{Cause, Cp56Time2a, Event, Point, Value},
+    prelude::{Cause, Event, Point, Value},
     station::Timestamp as WireTime,
-    time::TimeZone,
     tls::{TlsClientConfig, TlsError},
 };
 
-pub use iec60870::tls::SecurityEvent;
+pub use iec60870::{time::TimeZone, tls::SecurityEvent};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, net::SocketAddr};
@@ -29,40 +28,13 @@ pub struct PointMap {
     pub topology_revision: String,
     /// Stable RTU identity retained on engine measurements.
     pub source: String,
-    /// The clock the RTU writes into CP56Time2a.
+    /// The clock the RTU writes into CP56Time2a: `utc` (the default), `cet-cest` (CEST when
+    /// the tag sets SU) or a fixed offset such as `+01:00`. A tag whose SU flag the zone would
+    /// not write at that instant is refused.
     #[serde(default)]
-    pub time_zone: StationClock,
+    pub time_zone: TimeZone,
     /// Explicitly commissioned point addresses.
     pub points: Vec<PointBinding>,
-}
-
-/// The clock convention of the station's CP56Time2a tags.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum StationClock {
-    /// UTC. A tag with the summer-time (SU) flag is refused.
-    #[default]
-    Utc,
-    /// CET, or CEST when the tag sets SU.
-    CetCest,
-}
-
-impl StationClock {
-    fn zone(self) -> TimeZone {
-        match self {
-            Self::Utc => TimeZone::Utc,
-            Self::CetCest => TimeZone::CentralEurope,
-        }
-    }
-
-    /// Whether the tag's SU flag is the one this clock writes at the instant it names: never
-    /// under UTC; under CET/CEST exactly in summer, so a cleared flag cannot move a summer
-    /// reading an hour later and a local time the spring change skips is refused.
-    fn agrees(self, tag: Cp56Time2a) -> bool {
-        tag.to_unix_millis_in(self.zone())
-            .and_then(|ms| Cp56Time2a::from_unix_millis_in(ms, self.zone()))
-            .is_some_and(|written| written.is_summer_time() == tag.is_summer_time())
-    }
 }
 
 /// Commissioning metadata for one measurement.
@@ -145,7 +117,7 @@ impl PointMap {
             _ => None,
         };
         let at = time
-            .and_then(|t| t.to_unix_millis_in(self.time_zone.zone()))
+            .and_then(|t| t.to_unix_millis_strict_in(self.time_zone))
             .and_then(|ms| i64::try_from(ms).ok())
             .and_then(|ms| Timestamp::from_millisecond(ms).ok());
         let measured = match point.value {
@@ -172,7 +144,7 @@ impl PointMap {
             "unsupported-value"
         } else if time.is_none() {
             "missing-cp56-time"
-        } else if at.is_none() || time.is_some_and(|t| t.is_substituted() || !self.time_zone.agrees(t)) {
+        } else if at.is_none() || time.is_some_and(|t| t.is_substituted()) {
             "invalid-time"
         } else if at.is_some_and(|t| t > arrived_at) {
             "future-time"
@@ -243,11 +215,13 @@ pub enum Transport {
 
 impl Transport {
     /// IEC 62351-3 from PEM files: the trust anchors, the master's certificate chain and its
-    /// key. Each handshake's outcome (version, suite and peer, or the named refusal) goes to
-    /// `on_event`.
+    /// key. Each handshake's outcome (version, suite, key exchange and peer, or the named
+    /// refusal) goes to `on_event`. The configuration uses the process's installed rustls
+    /// `CryptoProvider`: this crate links none, so the application installs one at startup
+    /// (fmsd installs aws-lc-rs, which offers X25519MLKEM768 first).
     ///
     /// # Errors
-    /// A file that cannot be read or holds no usable certificate or key.
+    /// No installed provider, or a file that cannot be read or holds no usable certificate or key.
     pub fn tls(
         ca: &std::path::Path,
         cert: &std::path::Path,
@@ -277,8 +251,8 @@ pub async fn run(endpoint: SocketAddr, transport: Transport, map: PointMap, tx: 
         Transport::Plain => Client::builder(),
         Transport::Tls { config, server_name } => Client::builder().tls(&server_name, config),
     };
-    // Only `shutdown` is called on the handle: this module never sends a request.
-    let (session, mut events) = builder.session(endpoint).spawn();
+    // `listen` hands out no session handle, so nothing here can send a request to the station.
+    let mut events = builder.session(endpoint).listen();
     let receive = async {
         let mut up = None;
         while let Some(event) = events.next().await {
@@ -296,8 +270,8 @@ pub async fn run(endpoint: SocketAddr, transport: Transport, map: PointMap, tx: 
             }
         }
     };
+    // Dropping the events, which `receive` owns, ends the session.
     tokio::select! { () = tx.closed() => {}, () = receive => {} }
-    session.shutdown();
 }
 
 #[cfg(test)]
@@ -313,7 +287,7 @@ mod tests {
             feeder: "North".into(),
             topology_revision: "v1".into(),
             source: "rtu-T1".into(),
-            time_zone: StationClock::Utc,
+            time_zone: TimeZone::Utc,
             points: vec![PointBinding { ca: 1, ioa: 100, target: Target::Asset("T1".into()), unit: Unit::W, direction: Direction::ExportPositive }],
         }
     }
@@ -361,7 +335,7 @@ mod tests {
 
     #[test]
     fn reads_central_european_station_time() -> Result<()> {
-        let cet = PointMap { time_zone: StationClock::CetCest, ..map() };
+        let cet = PointMap { time_zone: TimeZone::CentralEurope, ..map() };
         for (at, local) in [("2026-07-01T10:00:00Z", "2026-07-01 12:00:00.000 SU"), ("2026-01-15T10:00:00Z", "2026-01-15 11:00:00.000")] {
             let at: Timestamp = at.parse()?;
             let tag = Cp56Time2a::from_unix_millis_in(at.as_millisecond().try_into()?, TimeZone::CentralEurope).ok_or("invalid fixture date")?;
@@ -394,16 +368,28 @@ mod tests {
 
     #[test]
     fn the_session_only_listens() {
-        // Receive only (constitution VI, IX): no request goes to the station, not even an
-        // interrogation. Adding one is a decision for people.
+        // Receive only (constitution VI, IX): `listen` returns events and no handle that could
+        // send a command or an interrogation. Adding one is a decision for people.
         let source = include_str!("iec104.rs").split("#[cfg(test)]").next().unwrap_or_default();
-        for request in
-            ["command", "select_and_execute", "interrogate", "read", "clock_sync", "counter_interrogate", "test_command", "reset_process", "parameter"]
-        {
-            assert!(!source.contains(&format!("session.{request}(")), "iec104.rs sends {request}");
-            assert!(!source.contains(&format!(".{request}(CommonAddress")), "iec104.rs sends {request}");
+        assert!(source.contains(".listen();"));
+        for sender in [".spawn()", "Session::", "Client::connect", ".connect_async("] {
+            assert!(!source.contains(sender), "iec104.rs opens a sending handle via {sender}");
         }
-        assert!(source.contains("session.shutdown()"));
+    }
+
+    #[test]
+    fn station_clock_reads_as_commissioned() -> Result<()> {
+        let read = |text: &str| serde_json::from_value::<TimeZone>(serde_json::Value::from(text));
+        assert_eq!(read("cet-cest")?, TimeZone::CentralEurope);
+        assert_eq!(read("+01:00")?, TimeZone::Fixed(60));
+        assert!(read("Europe/Berlin").is_err());
+        let fixed = PointMap { time_zone: TimeZone::Fixed(60), ..map() };
+        let at: Timestamp = "2026-07-01T10:00:00Z".parse()?;
+        let tag = Cp56Time2a::from_unix_millis_in(at.as_millisecond().try_into()?, TimeZone::Fixed(60)).ok_or("invalid fixture date")?;
+        assert_eq!(fixed.observe(Point { time: Some(WireTime::Cp56(tag)), ..point(at)? }, at).at, Some(at));
+        // A fixed offset never writes SU.
+        assert_eq!(fixed.observe(Point { time: Some(WireTime::Cp56(tag.with_summer_time(true))), ..point(at)? }, at).quality, "invalid-time");
+        Ok(())
     }
 
     #[test]

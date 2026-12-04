@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { FeederFigure, geography } from "./FeederMap";
 import { Link, navigate, nodeUrl } from "./navigation";
 import type { Schema } from "./read";
 
@@ -64,7 +65,17 @@ function indexFeeder(model: Model) {
     const { x, y } = point(id);
     return `M${x} ${y}h0.01`;
   }).join(" ");
-  return { children, parent, nodes, point, segment, dots, drawing: model.grid.lines.map(segment).join(" ") };
+  return {
+    children,
+    parent,
+    nodes,
+    width: 320,
+    height: 100,
+    point,
+    segment,
+    dots,
+    drawing: model.grid.lines.map(segment).join(" "),
+  };
 }
 type Index = ReturnType<typeof indexFeeder>;
 
@@ -169,6 +180,7 @@ function Branches({ lines, index, names }: { lines: Line[]; index: Index; names:
 
 export function Network({ model, node }: { model: Model; node: string | null }) {
   const index = useMemo(() => indexFeeder(model), [model]);
+  const map = useMemo(() => geography(model), [model]);
   const { grid } = model;
   const root = grid.transformer;
   const label = (id: string) => displayName(model.asset_names, id);
@@ -192,8 +204,6 @@ export function Network({ model, node }: { model: Model; node: string | null }) 
   for (let l = incoming; l; l = index.parent.get(l.from)) route.push(l);
   route.reverse();
   const lines = index.children.get(current) ?? [];
-  const marker = index.point(current);
-  const origin = index.point(root.node);
   return (
     <section className="model-section" aria-labelledby="network-title">
       <header className="section-head">
@@ -234,24 +244,19 @@ export function Network({ model, node }: { model: Model; node: string | null }) 
         </div>
         <aside className="node-panel" aria-label="Selected node">
           <h3>{label(current)}</h3>
-          <figure className="feeder-map">
-            <svg
-              viewBox="0 0 320 100"
-              role="img"
-              aria-label={`Whole feeder. Selected node ${label(current)} is ${selected.depth} line sections from transformer ${label(root.id)}.`}
-            >
-              <path d={index.drawing} className="map-grid" />
-              <path d={index.dots} className="map-nodes" />
-              <path d={route.map(index.segment).join(" ")} className="map-route" />
-              <rect x={origin.x - 3} y={origin.y - 3} width="6" height="6" />
-              <circle cx={marker.x} cy={marker.y} r="4" />
-            </svg>
-            <figcaption>
-              {incoming
+          <FeederFigure
+            schematic={index}
+            map={map}
+            route={route}
+            current={current}
+            root={root.node}
+            label={`Selected node ${label(current)} is ${selected.depth} line sections from transformer ${label(root.id)}.`}
+            caption={
+              incoming
                 ? `${sectionCount(selected.depth)} from ${label(root.id)}`
-                : `Whole feeder · ${lines.length} outgoing lines`}
-            </figcaption>
-          </figure>
+                : `Whole feeder · ${lines.length} outgoing lines`
+            }
+          />
           {incoming && (
             <details key={current} className="supply-path">
               <summary>Supply path from {label(root.id)}</summary>

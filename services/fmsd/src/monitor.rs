@@ -56,6 +56,10 @@ pub(super) struct Options {
     /// New replay bundle. Atomically checkpointed after each decision tick.
     #[arg(long)]
     capture: PathBuf,
+    /// The header in which the operator's authenticating reverse proxy names the person, as
+    /// for `fmsd serve`.
+    #[arg(long, value_name = "NAME")]
+    identity_header: Option<axum::http::HeaderName>,
     /// Loopback operator desk port (0 chooses a free port). Requires FMS_REVIEW_TOKEN.
     #[arg(long, default_value_t = 8787)]
     port: u16,
@@ -437,8 +441,8 @@ pub(super) async fn run(mut options: Options) -> Result<()> {
             *security.lock().map_err(|_| "security state poisoned")? = format!("{TLS} · connecting to {name}");
             Transport::tls(&dir.join("ca.pem"), &dir.join("cert.pem"), &dir.join("key.pem"), name, move |event| {
                 let text = match event {
-                    SecurityEvent::Established { version, suite, peer_subject, .. } => {
-                        format!("{TLS} · {version} · {suite} · {}", peer_subject.as_deref().unwrap_or("no subject"))
+                    SecurityEvent::Established { version, suite, key_exchange, peer_subject, .. } => {
+                        format!("{TLS} · {version} · {suite} · {key_exchange} · {}", peer_subject.as_deref().unwrap_or("no subject"))
                     }
                     SecurityEvent::Rejected { error, .. } => format!("{TLS} · handshake refused: {error}"),
                     other => format!("{TLS} · {other:?}"),
@@ -466,7 +470,8 @@ pub(super) async fn run(mut options: Options) -> Result<()> {
     let mut session = Session::new(engine, &map, Capture::new(options.capture, &model)?, now);
     session.tick(now)?;
     let (snapshot, rx) = watch::channel(session.view.clone());
-    let app = review::telemetry_router(address, &token, rx).layer(axum::middleware::from_fn_with_state(Arc::clone(&ops), crate::ops::track));
+    let app = review::telemetry_router(address, &token, options.identity_header.clone(), rx)
+        .layer(axum::middleware::from_fn_with_state(Arc::clone(&ops), crate::ops::track));
     metrics.ticks.inc();
     metrics.observe(&session.view);
     ops.ready();

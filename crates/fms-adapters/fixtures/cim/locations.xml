@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns:cim="http://iec.ch/TC57/CIM100#"
+         xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#">
+  <md:FullModel rdf:about="urn:uuid:f3e5e407-da87-429a-b673-000000000100">
+    <md:Model.profile>http://iec.ch/TC57/ns/CIM/GeographicalLocation-EU/3.0</md:Model.profile>
+    <md:Model.DependentOn rdf:resource="urn:uuid:f3e5e407-da87-429a-b673-000000000000"/>
+  </md:FullModel>
+  <cim:CoordinateSystem rdf:ID="_f3e5e407-da87-429a-b673-000000000101">
+    <cim:IdentifiedObject.name>WGS 84</cim:IdentifiedObject.name>
+    <cim:CoordinateSystem.crsUrn>urn:ogc:def:crs:EPSG::4326</cim:CoordinateSystem.crsUrn>
+  </cim:CoordinateSystem>
+  <cim:Location rdf:ID="_f3e5e407-da87-429a-b673-000000000110">
+    <cim:Location.PowerSystemResources rdf:resource="#_f3e5e407-da87-429a-b673-000000000005"/>
+    <cim:Location.CoordinateSystem rdf:resource="#_f3e5e407-da87-429a-b673-000000000101"/>
+  </cim:Location>
+  <cim:PositionPoint rdf:ID="_f3e5e407-da87-429a-b673-000000000111">
+    <cim:PositionPoint.Location rdf:resource="#_f3e5e407-da87-429a-b673-000000000110"/>
+    <cim:PositionPoint.sequenceNumber>1</cim:PositionPoint.sequenceNumber>
+    <cim:PositionPoint.xPosition>9.931200</cim:PositionPoint.xPosition>
+    <cim:PositionPoint.yPosition>53.551800</cim:PositionPoint.yPosition>
+  </cim:PositionPoint>
+  <cim:Location rdf:ID="_f3e5e407-da87-429a-b673-000000000120">
+    <cim:Location.PowerSystemResources rdf:resource="#_f3e5e407-da87-429a-b673-000000000006"/>
+    <cim:Location.CoordinateSystem rdf:resource="#_f3e5e407-da87-429a-b673-000000000101"/>
+  </cim:Location>
+  <cim:PositionPoint rdf:ID="_f3e5e407-da87-429a-b673-000000000121">
+    <cim:PositionPoint.Location rdf:resource="#_f3e5e407-da87-429a-b673-000000000120"/>
+    <cim:PositionPoint.sequenceNumber>1</cim:PositionPoint.sequenceNumber>
+    <cim:PositionPoint.xPosition>9.934900</cim:PositionPoint.xPosition>
+    <cim:PositionPoint.yPosition>53.553900</cim:PositionPoint.yPosition>
+  </cim:PositionPoint>
+  <cim:PositionPoint rdf:ID="_f3e5e407-da87-429a-b673-000000000122">
+    <cim:PositionPoint.Location rdf:resource="#_f3e5e407-da87-429a-b673-000000000120"/>
+    <cim:PositionPoint.sequenceNumber>2</cim:PositionPoint.sequenceNumber>
+    <cim:PositionPoint.xPosition>9.933600</cim:PositionPoint.xPosition>
+    <cim:PositionPoint.yPosition>53.553100</cim:PositionPoint.yPosition>
+  </cim:PositionPoint>
+  <cim:PositionPoint rdf:ID="_f3e5e407-da87-429a-b673-000000000123">
+    <cim:PositionPoint.Location rdf:resource="#_f3e5e407-da87-429a-b673-000000000120"/>
+    <cim:PositionPoint.sequenceNumber>3</cim:PositionPoint.sequenceNumber>
+    <cim:PositionPoint.xPosition>9.932400</cim:PositionPoint.xPosition>
+    <cim:PositionPoint.yPosition>53.552600</cim:PositionPoint.yPosition>
+  </cim:PositionPoint>
+  <cim:PositionPoint rdf:ID="_f3e5e407-da87-429a-b673-000000000124">
+    <cim:PositionPoint.Location rdf:resource="#_f3e5e407-da87-429a-b673-000000000120"/>
+    <cim:PositionPoint.sequenceNumber>4</cim:PositionPoint.sequenceNumber>
+    <cim:PositionPoint.xPosition>9.931200</cim:PositionPoint.xPosition>
+    <cim:PositionPoint.yPosition>53.551800</cim:PositionPoint.yPosition>
+  </cim:PositionPoint>
+  <cim:Location rdf:ID="_f3e5e407-da87-429a-b673-000000000130">
+    <cim:Location.PowerSystemResources rdf:resource="#_f3e5e407-da87-429a-b673-000000000007"/>
+    <cim:Location.CoordinateSystem rdf:resource="#_f3e5e407-da87-429a-b673-000000000101"/>
+  </cim:Location>
+  <cim:PositionPoint rdf:ID="_f3e5e407-da87-429a-b673-000000000131">
+    <cim:PositionPoint.Location rdf:resource="#_f3e5e407-da87-429a-b673-000000000130"/>
+    <cim:PositionPoint.sequenceNumber>1</cim:PositionPoint.sequenceNumber>
+    <cim:PositionPoint.xPosition>9.931200</cim:PositionPoint.xPosition>
+    <cim:PositionPoint.yPosition>53.551800</cim:PositionPoint.yPosition>
+  </cim:PositionPoint>
+  <cim:PositionPoint rdf:ID="_f3e5e407-da87-429a-b673-000000000132">
+    <cim:PositionPoint.Location rdf:resource="#_f3e5e407-da87-429a-b673-000000000130"/>
+    <cim:PositionPoint.sequenceNumber>2</cim:PositionPoint.sequenceNumber>
+    <cim:PositionPoint.xPosition>9.930100</cim:PositionPoint.xPosition>
+    <cim:PositionPoint.yPosition>53.551000</cim:PositionPoint.yPosition>
+  </cim:PositionPoint>
+  <cim:PositionPoint rdf:ID="_f3e5e407-da87-429a-b673-000000000133">
+    <cim:PositionPoint.Location rdf:resource="#_f3e5e407-da87-429a-b673-000000000130"/>
+    <cim:PositionPoint.sequenceNumber>3</cim:PositionPoint.sequenceNumber>
+    <cim:PositionPoint.xPosition>9.929300</cim:PositionPoint.xPosition>
+    <cim:PositionPoint.yPosition>53.549900</cim:PositionPoint.yPosition>
+  </cim:PositionPoint>
+  <cim:PositionPoint rdf:ID="_f3e5e407-da87-429a-b673-000000000134">
+    <cim:PositionPoint.Location rdf:resource="#_f3e5e407-da87-429a-b673-000000000130"/>
+    <cim:PositionPoint.sequenceNumber>4</cim:PositionPoint.sequenceNumber>
+    <cim:PositionPoint.xPosition>9.928000</cim:PositionPoint.xPosition>
+    <cim:PositionPoint.yPosition>53.549400</cim:PositionPoint.yPosition>
+  </cim:PositionPoint>
+</rdf:RDF>

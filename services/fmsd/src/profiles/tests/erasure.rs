@@ -52,7 +52,8 @@ fn a_document_the_profile_does_not_allow_is_refused() -> Result {
     let refused = |v: Value| erasure::read(v).err().map(|e| e.field);
     let mut extra = data.clone();
     extra.as_object_mut().ok_or("a document")?.insert("name".into(), json!("Erika Mustermann"));
-    assert_eq!(refused(extra).as_deref(), Some("data"), "a name has no place in an erasure");
+    let read = erasure::read(extra).map_err(|e| e.to_string())?;
+    assert!(!serde_json::to_string(&read)?.contains("Erika"), "open for reading, and a name the profile does not know is never kept");
     let mut blank = data.clone();
     set(&mut blank, "/subject/id", json!("  "))?;
     assert_eq!(refused(blank).as_deref(), Some("subject.id"));
