@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Removed
+
+- Dependabot.
+
 ## [0.8.0] — 2026-12-04
 
 ### Added
