@@ -31,4 +31,15 @@ The first command compares the same synthetic feeder day with and without contro
 
 Use `just desk` for frontend development. Run `just venv` once to install the power-flow oracle, then `just ci` for the workspace checks. [Operator guide](https://hupe1980.github.io/fms/docs/operator/) · [CLI reference](https://hupe1980.github.io/fms/docs/cli/) · [Changelog](CHANGELOG.md)
 
+## Part of the Open Utility Stack
+
+fms is the platform for the grid operator's flexibility management in the [Open Utility
+Stack](https://hupe1980.github.io/open-utility-stack/), open source for energy, e-mobility
+and telco. Its services are a reference implementation: run them as they are, or build
+your own on its published crates. It speaks the stack's role contracts (`flex-request@1`,
+`flex-order@1`, `flex-settlement@1`, `flex-register@1`, `flex-offer@1`), so any system
+that speaks them can work beside it or take its place. See the
+[platforms](https://hupe1980.github.io/open-utility-stack/docs/platforms/) and the
+[contracts](https://hupe1980.github.io/open-utility-stack/docs/contracts/).
+
 Licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
