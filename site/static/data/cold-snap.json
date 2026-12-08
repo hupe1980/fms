@@ -14,7 +14,7 @@
   "day": "cold-snap",
   "estimator_mae_kw": 0.4,
   "floor_violations": 0,
-  "head": "5297dc90c440915bb6ae5d5c434a1d0e6fbe9bb86b317665747318187d911f2a",
+  "head": "f510bd7571add42db854dba9ef466fd7039aef803ce8d88b437544cc645651a2",
   "households": 96,
   "households_reduced": 54,
   "metered_share": 0.3,
@@ -572,7 +572,7 @@
       "reduced": 54,
       "time": "18:45",
       "with": 88.8,
-      "without": 118.6
+      "without": 118.7
     },
     {
       "believed": 90.6,
@@ -726,14 +726,14 @@
   "with": {
     "congested_minutes": 0.0,
     "ev_unserved_kwh": 0.0,
-    "min_voltage": 0.97,
+    "min_voltage": 0.969,
     "peak_asset": "T1",
     "peak_loading_percent": 92.8
   },
   "without": {
     "congested_minutes": 135.0,
     "ev_unserved_kwh": 0.0,
-    "min_voltage": 0.965,
+    "min_voltage": 0.964,
     "peak_asset": "T1",
     "peak_loading_percent": 125.3
   },

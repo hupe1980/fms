@@ -106,6 +106,12 @@ The example reads the public `1-LV-urban6--0-no_sw` network locally. Its LV tree
 
 ![Urban benchmark showing the supply route to bus 24 across five line sections and the number of premises further downstream.](../../images/simbench-topology.png)
 
+## Read why a limit was set
+
+Open a power-limit incident and expand **Why this limit?** below the command evidence. It reads the incident’s opening evidence record and states, in order: the limit, its target, regime, decision time and expiry; the trigger with the congested asset’s estimate (± one standard deviation, with its quality) against the decision threshold and the relief needed; how many measurements from how many sources fed the estimate and when they were measured; the protected floor with its calculation and Annex 1 clause (Ziff. 4.5.1 or 4.5.2), when the record carries one; and the rule set and evidence sequence number. Every number is copied from the record, nothing is recomputed. An incident that did not open with a limit says so instead.
+
+REST clients read the same explanation from `GET /api/v1/incidents/{id}/explanation`, MCP clients call `explain_limit` with `{"incident": "<id>"}` (level `read`). The JSON carries the structured fields and the text as German (`de`) and English (`en`) sentences. It sits behind the same access gate as the incident detail; an unknown incident answers 404.
+
 ## Integrate a control room or AI client
 
 Use `GET /api/v1/feeder` or MCP `get_feeder` for the snapshot topology, revisions and rules. Search inventory with `GET /api/v1/premises` or MCP `list_premises`. Use `q` for text search, `node` to filter by network node or `premises` for an exact, case-sensitive premises ID. Each page contains up to 25 results.

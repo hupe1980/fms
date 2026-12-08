@@ -171,7 +171,7 @@ fn bounded_input_preview_prioritizes_electrical_identities_and_never_substitutes
 }
 
 fn recorded_command() -> Result<Command> {
-    let log = fms::evidence::Log::from_jsonl(include_str!("../../fixtures/partial-delivery.jsonl"))?;
+    let log = fms_core::evidence::Log::from_jsonl(include_str!("../../fixtures/partial-delivery.jsonl"))?;
     log.records()
         .iter()
         .find_map(|r| match &r.event {
@@ -189,7 +189,7 @@ fn retained_history_keeps_twenty_originals_and_excludes_redelivery() -> Result<(
     // A clock-driven or operator-supplied command can have no measurement references.
     command.reason.inputs.clear();
     for seq in 1..=22 {
-        command.msg = fms::command::MessageId(seq);
+        command.msg = fms_core::command::MessageId(seq);
         session.view.record_proposal(command.clone(), seq);
     }
     command.attempt = 2;

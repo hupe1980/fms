@@ -1,0 +1,23 @@
+# The fms operator desk on a demo replay: `just demo`, then open http://127.0.0.1:8787/.
+# The demo is synthetic evidence: no token, no private data. The desk answers only on the
+# host's loopback.
+name: fms-demo
+services:
+  fmsd:
+    image: ghcr.io/hupe1980/fmsd:${FMS_VERSION:-0.9.0}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["serve", "--demo", "${FMS_DEMO:-feeder-trends}", "--port", "8787", "--bind-all", "--ops-listen", "0.0.0.0:9464"]
+    ports:
+      - "127.0.0.1:8787:8787"
+      - "127.0.0.1:9464:9464"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/fmsd", "probe", "127.0.0.1:9464"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

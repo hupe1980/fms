@@ -19,5 +19,5 @@ jobs:
         with:
           command: check advisories
       - name: npm audit (desk)
-        working-directory: desk
+        working-directory: web/desk
         run: npm audit --audit-level=high

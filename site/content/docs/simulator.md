@@ -15,8 +15,10 @@ The generated feeder has a 400 kVA transformer and four branches of NAYY 4×150 
 - wallboxes with a real energy need, so curtailed charging comes back later;
 - PV and storage.
 
-Heat that was not delivered is half made up later. The truth is the loss-corrected flow model
-that the grid oracle test checks.
+Heat that was not delivered is half made up later. The truth is an AC power flow of the feeder
+([gridflow](https://crates.io/crates/gridflow)), with each cable's R and X. It is independent
+of the linear model the FMS estimates and decides on. [Benchmarks](@/docs/benchmark.md) runs
+the same core on measured feeder load.
 
 ## What the FMS sees
 

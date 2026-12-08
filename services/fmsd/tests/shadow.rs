@@ -1,7 +1,7 @@
 //! Verify the shadow command through its process boundary.
 
-use fms::engine::{Alarm, Output};
-use fms::evidence::{Log, Record};
+use fms_core::engine::{Alarm, Output};
+use fms_core::evidence::{Log, Record};
 use std::fs;
 use std::process::Command;
 

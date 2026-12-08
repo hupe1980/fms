@@ -1,6 +1,6 @@
 //! A read-only projection of one verified feeder replay.
 
-use fms::{
+use fms_core::{
     dispatch::State,
     engine::{Alarm, Output},
     evidence::ReceiptStage,
@@ -48,8 +48,8 @@ pub struct Review {
     pub delivered: std::sync::atomic::AtomicUsize,
     pub delivery_enabled: std::sync::atomic::AtomicBool,
     pub events: Vec<(u64, usize, &'static str)>,
-    peer_records: BTreeMap<(fms::model::ConnectionId, fms::command::MessageId), (usize, u64)>,
-    messages: BTreeMap<(fms::model::ConnectionId, fms::command::MessageId), usize>,
+    peer_records: BTreeMap<(fms_core::model::ConnectionId, fms_core::command::MessageId), (usize, u64)>,
+    messages: BTreeMap<(fms_core::model::ConnectionId, fms_core::command::MessageId), usize>,
     activity: BTreeMap<String, usize>,
     ids: HashMap<String, usize>,
     order: Vec<usize>,
@@ -75,7 +75,7 @@ impl Review {
         let mut last_command = BTreeMap::new();
         let mut events = Vec::new();
         let mut feeder_ticks = Vec::new();
-        let mut trends = crate::trends::Store::new(fms::rules::RuleSet::bk6_22_300().max_data_age);
+        let mut trends = crate::trends::Store::new(fms_core::rules::RuleSet::bk6_22_300().max_data_age);
         let mut peer_records = BTreeMap::new();
         for r in log.records() {
             // A single recovery record can end both the channel outage and the last limit.
@@ -218,7 +218,7 @@ impl Review {
                 closed: None,
                 outcome: outcome.into(),
                 opened_at: r.at,
-                local_time: r.at.to_zoned_datetime(fms::time::berlin()).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+                local_time: r.at.to_zoned_datetime(fms_core::time::berlin()).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
                 history: vec![r.seq],
                 rehearsal: None,
             });
@@ -377,8 +377,8 @@ impl Review {
                     .then(|| json!({"seq": r.seq, "at": r.at, "offset": (index / PAGE) * PAGE}))
             });
             let unit = match c.reason.kind {
-                fms::state::CongestionKind::Thermal => "kW",
-                fms::state::CongestionKind::Voltage => "p.u.",
+                fms_core::state::CongestionKind::Thermal => "kW",
+                fms_core::state::CongestionKind::Voltage => "p.u.",
             };
             json!({
                 "message_id": c.msg, "asset": c.reason.asset, "cause": c.reason.cause, "rule_set": c.reason.rule_set,
@@ -454,8 +454,8 @@ mod tests {
     fn identically_named_shortfalls_close_only_their_own_incident() -> Result<(), Box<dyn std::error::Error>> {
         let at = "2026-01-15T17:00:00Z".parse()?;
         let mut log = Log::new();
-        log.append(at, Output::Alarm(Alarm::Shortfall { asset: "voltage".into(), missing: fms::prelude::Kw(2.0) }));
-        log.append(at, Output::Alarm(Alarm::VoltageShortfall { node: "voltage".into(), missing_pu: fms::units::PerUnit(0.01) }));
+        log.append(at, Output::Alarm(Alarm::Shortfall { asset: "voltage".into(), missing: fms_core::prelude::Kw(2.0) }));
+        log.append(at, Output::Alarm(Alarm::VoltageShortfall { node: "voltage".into(), missing_pu: fms_core::units::PerUnit(0.01) }));
         log.append(at, Output::Alarm(Alarm::VoltageShortfallCleared { node: "voltage".into() }));
         let review = Review::build(log, "West".into(), false, false);
         let [thermal, voltage] = review.incidents.as_slice() else { return Err("expected separate incidents".into()) };
@@ -479,7 +479,7 @@ mod tests {
         let i = replay.find(id).ok_or("opening ID changed")?;
         assert_eq!(i.local_time, "2026-10-25T02:30:00+02:00");
         let closure = replay.record(i.closed.ok_or("missing closure")?).ok_or("missing record")?;
-        assert_eq!(closure.at.to_zoned_datetime(fms::time::berlin()).strftime("%H:%M%:z").to_string(), "02:30+01:00");
+        assert_eq!(closure.at.to_zoned_datetime(fms_core::time::berlin()).strftime("%H:%M%:z").to_string(), "02:30+01:00");
         assert_eq!(replay.open_conditions, 0);
         Ok(())
     }

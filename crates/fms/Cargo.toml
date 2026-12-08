@@ -1,34 +1,26 @@
 [package]
 name = "fms"
+description = "The FMS command line: simulate feeders, verify and report the evidence log, check rule sets and SR-IDs, publish § 14a figures, benchmark the grid-state estimate"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Low-voltage feeder estimation, flexibility control and evidence for distribution grid operators"
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-keywords = ["energy", "flexibility", "dso", "smart-grid", "enwg"]
-categories = ["science", "simulation", "command-line-utilities"]
+keywords = ["energy", "flexibility", "dso", "smart-grid", "cli"]
+categories = ["command-line-utilities", "science"]
 include = ["/src/**", "/README.md"]
 
-[features]
-default = ["cli"]
-sim = []
-cli = ["sim", "dep:clap", "dep:tempfile"]
-
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = { workspace = true, features = ["raw_value"] }
+fms-core = { workspace = true, features = ["sim"] }
+clap.workspace = true
+tempfile = "3"
 sha2 = "0.11"
-jiff = { workspace = true, features = ["static"] }
-tempfile = { version = "3", optional = true }
-clap = { workspace = true, optional = true }
-
-[[bin]]
-name = "fms"
-path = "src/bin/fms.rs"
-required-features = ["cli"]
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+jiff.workspace = true
+rubo4e = { version = "0.15", default-features = false, features = ["identifiers"] }
 
 [lints]
 workspace = true

@@ -10,9 +10,9 @@
 //!   sender; the document must come from its UFTP domain. Accepted events go to the
 //!   [inbox], deduplicated on (sender, `source`, `id`). Nothing is ordered because
 //!   an event arrived: ordering stays the planner's command.
+use crate::hex;
 use crate::inbox::{self, Admission, Inbox, Stored};
 use crate::profiles::register::{self, Register};
-use crate::{hex, review::webhook};
 use axum::{
     Extension, Json, Router,
     body::Body,
@@ -22,20 +22,15 @@ use axum::{
     routing::{get, post},
 };
 use clap::Args;
+use fms_service::webhook::{self, Keys};
 use hyper_util::{rt::TokioIo, server::conn::auto, service::TowerToHyperService};
 use prometheus_client::{
     encoding::EncodeLabelSet,
     metrics::{counter::Counter, family::Family, gauge::Gauge},
 };
-use rustls::{
-    RootCertStore, ServerConfig,
-    pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
-    server::WebPkiClientVerifier,
-};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use standardwebhooks::Webhook;
 use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, sync::Arc};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -46,7 +41,6 @@ const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// The largest event body accepted.
 const MAX_EVENT_BYTES: usize = 1024 * 1024;
 /// Standard Webhooks' tolerance, either way of fms's clock.
-const TOLERANCE_SECONDS: i64 = 300;
 /// Where each problem `type` is explained.
 const PROBLEMS: &str = "https://hupe1980.github.io/fms/docs/problems/";
 /// Every problem code this service answers with; each has a section on the problems page.
@@ -126,7 +120,7 @@ enum Peer {
 struct Sender {
     id: String,
     uftp_domain: String,
-    keys: Vec<Webhook>,
+    keys: Keys,
 }
 
 /// What the routes share.
@@ -192,32 +186,12 @@ fn load(o: &Options, env: impl Fn(&str) -> Option<String>) -> Result<(Register, 
                 return Err(format!("{at}: {id} has a webhook secret, but no --inbox keeps what it delivers").into());
             }
             let value = env(var).ok_or_else(|| format!("{at}: {var} is not set"))?;
-            let keys = webhook::signers(var, &value)?;
+            let keys = Keys::parse(var, &value)?;
             let uftp_domain = r.providers.iter().find(|p| &p.id == id).map(|p| p.uftp_domain.clone()).unwrap_or_default();
             senders.push(Sender { id: id.clone(), uftp_domain, keys });
         }
     }
     Ok((r, pins, senders))
-}
-
-fn tls(o: &Options) -> Result<ServerConfig> {
-    let pem = |name: &str| o.tls_dir.join(name);
-    let mut roots = RootCertStore::empty();
-    for ca in CertificateDer::pem_file_iter(pem("ca.pem"))? {
-        roots.add(ca?)?;
-    }
-    let chain = CertificateDer::pem_file_iter(pem("cert.pem"))?.collect::<std::result::Result<Vec<_>, _>>()?;
-    let key = PrivateKeyDer::from_pem_file(pem("key.pem"))?;
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    // A certificate is optional at the handshake: the events route authenticates by signature,
-    // the register route answers only a pinned one. One that is presented must chain to ca.pem.
-    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), Arc::clone(&provider)).allow_unauthenticated().build()?;
-    let mut config = ServerConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13])?
-        .with_client_cert_verifier(verifier)
-        .with_single_cert(chain, key)?;
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    Ok(config)
 }
 
 /// An RFC 9457 problem document; `code` is the anchor of its explanation.
@@ -249,23 +223,8 @@ async fn document(State(market): State<Arc<Market>>, Extension(peer): Extension<
 
 /// Which sender signed, or why none did. Checked before the body is parsed.
 fn authenticate<'a>(senders: &'a [Sender], headers: &HeaderMap, body: &[u8], now: i64) -> std::result::Result<&'a Sender, String> {
-    for name in ["webhook-id", "webhook-timestamp", "webhook-signature"] {
-        if headers.get(name).is_none() {
-            return Err(format!("{name} is missing: sign the delivery with Standard Webhooks"));
-        }
-    }
-    let ts = headers.get("webhook-timestamp").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<i64>().ok());
-    match ts {
-        None => return Err("webhook-timestamp is not a number of seconds".into()),
-        Some(ts) if (now - ts).abs() > TOLERANCE_SECONDS => {
-            return Err(format!("webhook-timestamp is {} s from fms's clock; at most {TOLERANCE_SECONDS} s are accepted", now - ts));
-        }
-        Some(_) => {}
-    }
-    senders
-        .iter()
-        .find(|s| s.keys.iter().any(|k| k.verify_with_timestamp(body, headers, now).is_ok()))
-        .ok_or_else(|| "the signature does not verify under any provider's secret".into())
+    webhook::check(headers, now)?;
+    senders.iter().find(|s| s.keys.verify(body, headers, now)).ok_or_else(|| "the signature does not verify under any provider's secret".into())
 }
 
 async fn deliver(State(market): State<Arc<Market>>, headers: HeaderMap, body: Body) -> Response {
@@ -333,18 +292,18 @@ pub(super) async fn serve(mut o: Options) -> Result<()> {
     let connections = Family::<Outcome, Counter>::default();
     let deliveries = Family::<Outcome, Counter>::default();
     let held = Gauge::default();
-    let ops = crate::ops::Ops::new("market", |r| {
+    let ops = crate::ops::new("market", |r| {
         r.register("market_connections", "Market connections by outcome", connections.clone());
         r.register("market_deliveries", "Event deliveries by outcome", deliveries.clone());
         r.register("market_inbox_events", "Events held in the inbox", held.clone());
     });
     crate::ops::listen(&std::mem::take(&mut o.ops), &ops).await?;
-    let (register, pins, senders) = load(&o, |var| std::env::var(var).ok())?;
-    let inbox = o.inbox.as_deref().map(Inbox::open).transpose()?;
+    let (register, pins, senders) = load(&o, |var| fms_service::secret(var).ok().flatten().map(|s| s.expose().to_owned()))?;
+    let inbox = o.inbox.as_deref().map(Inbox::open).transpose().map_err(|e| e as Box<dyn std::error::Error>)?;
     if let Some(i) = &inbox {
         held.set(i64::try_from(i.len()).unwrap_or(i64::MAX));
     }
-    let acceptor = TlsAcceptor::from(Arc::new(tls(&o)?));
+    let acceptor = TlsAcceptor::from(Arc::new(fms_service::tls::server(&o.tls_dir).map_err(|e| e as Box<dyn std::error::Error>)?));
     let listener = TcpListener::bind(o.listen).await?;
     let events = match (&o.inbox, &inbox) {
         (Some(path), Some(i)) => format!("events from {} providers into {} ({} held)", senders.len(), path.display(), i.len()),
@@ -408,11 +367,11 @@ mod tests {
     use super::*;
     use base64::{Engine as _, engine::general_purpose::STANDARD};
 
-    fn sender(secret: &str, id: &str) -> Sender {
-        Sender { id: id.into(), uftp_domain: "agr.example".into(), keys: webhook::signers("V", secret).unwrap_or_default() }
+    fn sender(secret: &str, id: &str) -> Result<Sender> {
+        Ok(Sender { id: id.into(), uftp_domain: "agr.example".into(), keys: Keys::parse("V", secret)? })
     }
 
-    fn signed(key: &Webhook, id: &str, ts: i64, body: &[u8]) -> HeaderMap {
+    fn signed(key: &Keys, id: &str, ts: i64, body: &[u8]) -> HeaderMap {
         let mut h = HeaderMap::new();
         h.insert("webhook-id", id.parse().unwrap_or(header::HeaderValue::from_static("x")));
         h.insert("webhook-timestamp", ts.to_string().parse().unwrap_or(header::HeaderValue::from_static("0")));
@@ -426,10 +385,10 @@ mod tests {
         let a = format!("whsec_{}", STANDARD.encode([1u8; 32]));
         let b = format!("whsec_{}", STANDARD.encode([2u8; 32]));
         let rotated = format!("whsec_{}", STANDARD.encode([3u8; 32]));
-        let senders = [sender(&a, "A"), sender(&format!("{rotated} {b}"), "B")];
+        let senders = [sender(&a, "A")?, sender(&format!("{rotated} {b}"), "B")?];
         let body = br#"{"id":"o-1"}"#;
         let now = 1_764_500_000;
-        let (ka, kb, kr) = (Webhook::new(&a)?, Webhook::new(&b)?, Webhook::new(&rotated)?);
+        let (ka, kb, kr) = (Keys::parse("A", &a)?, Keys::parse("B", &b)?, Keys::parse("R", &rotated)?);
         assert_eq!(authenticate(&senders, &signed(&ka, "m1", now, body), body, now).map(|s| s.id.as_str()), Ok("A"));
         assert_eq!(authenticate(&senders, &signed(&kb, "m1", now, body), body, now).map(|s| s.id.as_str()), Ok("B"));
         assert_eq!(authenticate(&senders, &signed(&kr, "m1", now, body), body, now).map(|s| s.id.as_str()), Ok("B"), "either secret of a rotation");
@@ -438,7 +397,7 @@ mod tests {
         assert!(authenticate(&senders, &signed(&ka, "m1", now + 301, body), body, now).is_err_and(|e| e.contains("-301 s")));
         assert!(authenticate(&senders, &signed(&ka, "m1", now - 300, body), body, now).is_ok());
         assert!(authenticate(&senders, &HeaderMap::new(), body, now).is_err_and(|e| e.contains("webhook-id is missing")));
-        let stranger = Webhook::from_bytes(vec![9u8; 32])?;
+        let stranger = Keys::parse("S", &format!("whsec_{}", STANDARD.encode([9u8; 32])))?;
         let refused = authenticate(&senders, &signed(&stranger, "m1", now, body), body, now).err().unwrap_or_default();
         assert!(!refused.contains('A') && !refused.contains(&a), "no party or secret in the detail: {refused}");
         Ok(())

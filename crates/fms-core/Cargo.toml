@@ -1,0 +1,52 @@
+[package]
+name = "fms-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The decision core of FMS, a § 14a EnWG Flexibilitätsmanagementsystem: feeder estimation, Mindestleistung floors, limits and a hash-chained evidence log, pure and deterministic"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["energy", "flexibility", "dso", "smart-grid", "enwg"]
+categories = ["science", "simulation"]
+include = ["/src/**", "/README.md"]
+
+[features]
+## The feeder simulator: synthetic days and the reference feeders.
+sim = ["dep:gridflow"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = "0.11"
+metering = { version = "0.34", default-features = false }
+rubo4e = { version = "0.15", default-features = false, features = ["identifiers"] }
+jiff = { workspace = true, features = ["static"] }
+gridflow = { version = "0.2", optional = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+metering = { version = "0.34", default-features = false }
+
+[[test]]
+name = "evidence"
+required-features = ["sim"]
+
+[[test]]
+name = "grid_oracle"
+required-features = ["sim"]
+
+[[test]]
+name = "sim"
+required-features = ["sim"]
+
+[[test]]
+name = "sim_timing"
+required-features = ["sim"]
+
+[[test]]
+name = "site"
+required-features = ["sim"]

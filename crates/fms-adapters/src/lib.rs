@@ -1,7 +1,7 @@
 //! Feeder import, telemetry and dispatch adapters for the FMS decision engine.
 
-use fms::engine::Output;
-use fms::evidence::{Log, Record};
+use fms_core::engine::Output;
+use fms_core::evidence::{Log, Record};
 
 /// Select the commands and releases a transport would see, including retries in original order.
 /// Each record retains its sequence number and hash for lookup in the full evidence log.

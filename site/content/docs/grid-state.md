@@ -38,12 +38,14 @@ Power Grid Model, loads it near its rating, and solves the full AC equations in 
 
 ```console
 $ pip install pandapower power-grid-model
-$ FMS_REQUIRE_ORACLES=1 cargo test --release -p fms --test grid_oracle -- --nocapture
+$ FMS_REQUIRE_ORACLES=1 cargo test --release -p fms-core --test grid_oracle -- --nocapture
 ```
 
-In the simulator the transformer estimate is within 0.2–1.3 kW of the truth on a 400 kVA
-transformer, and its stated 95 % interval holds the truth in at least 99 % of cycles. A test
-fails if the interval ever covers less than 95 %.
+In the simulator, the truth is an AC power flow. There the transformer estimate is within
+0.2–1.3 kW on a 400 kVA transformer, and its stated 95 % interval holds the truth in at least
+99 % of cycles. A test fails if the interval ever covers less than 95 %. Against the FNN bounds,
+the 99th percentile of the current error is 4–6 % of the rating and of the voltage error 0.2–0.3 %
+of U<sub>n</sub> ([Benchmarks](@/docs/benchmark.md)).
 
 ## Determined or not
 

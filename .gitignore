@@ -54,9 +54,9 @@ rustc-ice-*.txt
 __pycache__/
 /leitstelle.sqlite
 /review.cursor*
-/desk/node_modules/
-/desk/test-results/
-/desk/playwright-report/
+/web/desk/node_modules/
+/web/desk/test-results/
+/web/desk/playwright-report/
 
 # Private certificates for the documented local Control Measures rehearsal.
 /.fms-msb-lab/

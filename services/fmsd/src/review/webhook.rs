@@ -1,11 +1,10 @@
 //! Sequential at-least-once delivery for an immutable source, resumable across restarts.
 use super::{Result, model::Review};
 use crate::hex;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use fms_service::webhook::Keys;
 use reqwest::{Client, Url, redirect::Policy};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use standardwebhooks::Webhook;
 use std::{
     fs::{File, OpenOptions},
     io::Write,
@@ -22,8 +21,8 @@ pub fn start(s: Arc<Review>, url: String, path: PathBuf, base: String, metrics: 
     {
         return Err("Webhook requires HTTPS or literal loopback HTTP, without embedded credentials".into());
     }
-    let signers =
-        signers("FMS_WEBHOOK_SECRET", &std::env::var("FMS_WEBHOOK_SECRET").map_err(|_| "Set FMS_WEBHOOK_SECRET to whsec_ followed by a base64 key")?)?;
+    let secret = fms_service::secret("FMS_WEBHOOK_SECRET")?.ok_or("Set FMS_WEBHOOK_SECRET (or FMS_WEBHOOK_SECRET_FILE) to whsec_ followed by a base64 key")?;
+    let keys = Keys::parse("FMS_WEBHOOK_SECRET", secret.expose())?;
     let lock = OpenOptions::new().create(true).truncate(false).write(true).open(path.with_added_extension("lock"))?;
     lock.try_lock().map_err(|_| "Delivery checkpoint is already in use")?;
     let first_hash = s.log.records().first().map_or("", |r| r.hash.as_str());
@@ -70,8 +69,8 @@ pub fn start(s: Arc<Review>, url: String, path: PathBuf, base: String, metrics: 
             let mut delay = 1;
             loop {
                 let ts = jiff::Timestamp::now().as_second();
-                let sig = match signers.iter().map(|w| w.sign(&id, ts, bytes.as_bytes())).collect::<std::result::Result<Vec<_>, _>>() {
-                    Ok(signatures) => signatures.join(" "),
+                let sig = match keys.sign(&id, ts, bytes.as_bytes()) {
+                    Ok(header) => header,
                     Err(e) => {
                         eprintln!("Webhook stopped: {e}");
                         return;
@@ -113,60 +112,4 @@ pub fn start(s: Arc<Review>, url: String, path: PathBuf, base: String, metrics: 
         eprintln!("Webhook replay caught up");
     });
     Ok(())
-}
-
-/// The Standard Webhooks keys in the variable `var`: one or more `whsec_` secrets separated by
-/// spaces, each a base64 key of 24 to 64 bytes. During a rotation, list the new and the old
-/// secret; a sender signs with each, a receiver accepts any of them. Errors name the variable,
-/// never the value.
-pub(crate) fn signers(var: &str, value: &str) -> Result<Vec<Webhook>> {
-    let secrets: Vec<&str> = value.split_whitespace().collect();
-    if secrets.is_empty() || secrets.len() > 4 {
-        return Err(format!("{var} holds one to four whsec_ secrets separated by spaces").into());
-    }
-    secrets
-        .into_iter()
-        .map(|secret| {
-            let key = STANDARD.decode(secret.strip_prefix("whsec_").ok_or_else(|| format!("{var}: expected whsec_ secrets"))?)?;
-            if !(24..=64).contains(&key.len()) {
-                return Err(format!("A webhook signing key has {} bytes; Standard Webhooks asks for 24 to 64", key.len()).into());
-            }
-            Ok(Webhook::from_bytes(key)?)
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The Standard Webhooks reference vector, and a rotation that signs with both secrets.
-    #[test]
-    fn signs_as_the_specification_and_rotates_with_several_secrets() -> Result<()> {
-        let id = "msg_p5jXN8AQM9LWM0D4loKWxJek";
-        let body = br#"{"test": 2432232314}"#;
-        let [reference] = signers("FMS_WEBHOOK_SECRET", "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw")?.try_into().map_err(|_| "one signer")?;
-        assert_eq!(reference.sign(id, 1_614_265_330, body)?, "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=");
-        let next = format!("whsec_{}", STANDARD.encode([7u8; 32]));
-        let both = signers("FMS_WEBHOOK_SECRET", &format!("{next} whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"))?;
-        let header = both.iter().map(|w| w.sign(id, 1_614_265_330, body)).collect::<std::result::Result<Vec<_>, _>>()?.join(" ");
-        assert!(header.ends_with(" v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="), "{header}");
-        let mut headers = axum::http::HeaderMap::new();
-        headers.insert("webhook-id", id.parse()?);
-        headers.insert("webhook-timestamp", "1614265330".parse()?);
-        headers.insert("webhook-signature", header.parse()?);
-        for w in &both {
-            w.verify_with_timestamp(body, &headers, 1_614_265_330)?;
-        }
-        for bad in [
-            "",
-            "whsec_",
-            &format!("whsec_{}", STANDARD.encode([1u8; 16])),
-            &format!("whsec_{}", STANDARD.encode([1u8; 65])),
-            "MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
-        ] {
-            assert!(signers("FMS_WEBHOOK_SECRET", bad).is_err(), "{bad:?}");
-        }
-        Ok(())
-    }
 }

@@ -13,9 +13,9 @@ for line in tree.splitlines():
     package, _, feature_list = line.partition("|")
     name = package.split()[0]
     features = feature_list.removesuffix(" (*)").strip().split(",")
-    if name in {"fms-lab", "rcgen", "axum-server", "openadr", "cls-eedi"}:
-        sys.exit(f"Lab dependency in fmsd: {line}")
-    if name == "fms" and "sim" in features:
+    if name in {"fms-lab", "rcgen", "axum-server", "openadr", "cls-eedi", "fms"}:
+        sys.exit(f"Lab or CLI dependency in fmsd: {line}")
+    if name == "fms-core" and "sim" in features:
         sys.exit(f"Simulator enabled in fmsd: {line}")
     if name == "energy-api" and "server" in features:
         sys.exit(f"Lab router enabled in fmsd: {line}")

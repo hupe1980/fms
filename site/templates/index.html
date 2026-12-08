@@ -66,7 +66,7 @@
 
 <section class="section">
   <h2>Seven reference days</h2>
-  <p>Each row compares the same synthetic day with and without control. <code>fms sim all</code> prints this table.</p>
+  <p>Each row compares the same synthetic day with and without control, against an AC power flow of the feeder. <code>fms sim all</code> prints this table; <a href="{{ get_url(path='@/docs/benchmark.md') }}"><code>fms bench</code></a> checks the estimate against the FNN accuracy bounds and runs measured FeederBW load.</p>
   <table>
     <thead><tr><th>Day</th><th>What happens</th><th>Congested min</th><th>Peak %</th><th>Households reduced</th><th>Below floor</th></tr></thead>
     <tbody>
@@ -79,6 +79,11 @@
     {% endfor %}
     </tbody>
   </table>
+</section>
+
+<section class="section">
+  <h2>Run it, or build your own</h2>
+  <p><code>fmsd</code> is the reference implementation: the operator desk, REST, MCP, signed webhooks and the market service in one binary. To build a different service, take its parts: <code>fms-core</code> decides, <code>fms-adapters</code> speaks CGMES, IEC 104, Control Measures and OpenADR, <code>fms-events</code> names the events with their schemas, and <code>fms-service</code> brings secrets, Standard Webhooks, probes and an inbox. <a href="{{ get_url(path='@/docs/build-a-service.md') }}">Build a service</a></p>
 </section>
 
 {% endblock content %}

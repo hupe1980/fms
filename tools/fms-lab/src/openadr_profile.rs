@@ -1,10 +1,10 @@
 //! Local producer, VTN and simulated meters for the dedicated flexible-load profile.
 use crate::openadr_peer;
-use fms::{
+use fms_adapters::openadr::{MeterScope, SiteCapBinding};
+use fms_core::{
     commission::{Commissioning, Premises},
     prelude::*,
 };
-use fms_adapters::openadr::{MeterScope, SiteCapBinding};
 use jiff::Timestamp;
 use openadr::{
     client::{BusinessLogic, Client, Query},
@@ -101,9 +101,9 @@ fn receipt<'a>(reports: &'a [Report], event: &ObjectId) -> Result<&'a Report> {
 }
 
 // Both HTTP roles are built with the exact registry release pinned in the workspace manifest.
-const OPENADR_RELEASE: &str = "openadr 0.13.0";
+const OPENADR_RELEASE: &str = "openadr 0.14.1";
 /// The independent library the receiving peer decodes the cap with.
-const PEER_DECODER: &str = "flexibility 0.5.0";
+const PEER_DECODER: &str = "flexibility 0.6.0";
 
 async fn exchange(base: &str, tokens: &[String; 3], at: Timestamp, missed: bool) -> Result<serde_json::Value> {
     let [publisher, target, comparison] = tokens;
@@ -130,11 +130,19 @@ async fn exchange(base: &str, tokens: &[String; 3], at: Timestamp, missed: bool)
     {
         return Err("observed meter readings do not match the requested rehearsal".into());
     }
+    // Lift the cap the way a release does when it comes before the end: delete the event, then
+    // read as the addressed VEN, which must no longer see it.
+    SiteCapBinding::lift(&client, &event.id).await.map_err(|e| -> Box<dyn Error> { e })?;
+    let ven = Client::<openadr::client::VirtualEndNode>::builder(base)?.bearer_token(target).build()?;
+    if ven.events().list().await?.iter().any(|e| e.id == event.id) {
+        return Err("the VEN still sees the lifted cap".into());
+    }
     Ok(serde_json::json!({
         "schema": "fms.openadr-site-cap.v1", "publisher_version": OPENADR_RELEASE, "peer_version": OPENADR_RELEASE, "peer_decoder": PEER_DECODER,
         "target": TARGET, "comparison_target": COMPARISON, "transformer": order.reason.asset, "message_id": order.msg.0.to_string(),
         "program_id": program.id, "event_id": event.id, "report_id": ack.id, "peer_status": "EVENT_RECEIVED",
-        "start": order.decided_at, "end": order.valid_until, "cap_kw": order.limit, "samples": samples
+        "start": order.decided_at, "end": order.valid_until, "cap_kw": order.limit, "samples": samples,
+        "event_name": event.content.event_name, "lifted": true
     }))
 }
 
@@ -199,6 +207,25 @@ mod tests {
         route.meter_scope = MeterScope::DedicatedFlexibleLoad;
         route.ems = COMPARISON.into();
         assert!(route.event(&order, at).is_err());
+        Ok(())
+    }
+
+    /// F43: a VEN can probe other VENs' targets, so neither the event nor its target may name
+    /// the household.
+    #[test]
+    fn the_event_and_its_target_name_no_household() -> Result<()> {
+        let at: Timestamp = "2026-11-24T12:00:00Z".parse()?;
+        let order = decision(at)?;
+        let mut route = binding("p1".parse()?)?;
+        let event = route.event(&order, at).map_err(|e| -> Box<dyn Error> { e })?;
+        let name = event.event_name.clone().unwrap_or_default();
+        assert_eq!(name, format!("fms-{}", order.msg.0));
+        assert!(!name.contains(TARGET) && !name.contains("H1"), "{name}");
+        for named in ["51238696781", "DE00014545768S0000000000000003054", "C1137355923", "site/C1137355923", "ems-51238696781"] {
+            route.target = named.parse()?;
+            let refused = route.event(&order, at).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(refused.contains("opaque target"), "{named}: {refused}");
+        }
         Ok(())
     }
 }

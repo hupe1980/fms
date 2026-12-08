@@ -17,7 +17,7 @@ mod review;
 mod trends;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use fms::evidence::Log;
+use fms_core::evidence::Log;
 use sha2::{Digest, Sha256};
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -123,6 +123,13 @@ enum Command {
     },
     /// Locate the first changed decision or observation in two offline feeder exports.
     Compare(intake::compare::Options),
+    /// Exit 0 when the ops listener at ADDR answers /readyz with 200: a container healthcheck
+    /// for an image without a shell.
+    Probe {
+        /// The --ops-listen address.
+        #[arg(default_value = "127.0.0.1:9464")]
+        addr: std::net::SocketAddr,
+    },
     /// Verify an evidence log and print its dispatch records as JSON Lines.
     Shadow {
         /// Path to evidence.jsonl from an FMS reference day.
@@ -201,6 +208,7 @@ fn run(args: Args) -> Result<ExitCode, Box<dyn std::error::Error>> {
             return Ok(ExitCode::SUCCESS);
         }
         Command::Compare(options) => return intake::compare::run(options),
+        Command::Probe { addr } => return Ok(if ops::ready(addr) { ExitCode::SUCCESS } else { ExitCode::FAILURE }),
         Command::Serve(options) => {
             return tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(review::serve(options)).map(|()| ExitCode::SUCCESS);
         }

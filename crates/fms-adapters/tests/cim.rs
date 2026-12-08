@@ -1,8 +1,8 @@
 //! Regression coverage for the offline feeder projection.
 #![cfg(feature = "cim")]
 
-use fms::grid::Topology;
 use fms_adapters::cim::{Bindings, MAX_XML_BYTES, import_grid};
+use fms_core::grid::Topology;
 use serde::Deserialize;
 
 const XML: &str = include_str!("../fixtures/cim/feeder.xml");

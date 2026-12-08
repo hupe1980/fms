@@ -45,3 +45,10 @@ reports the remaining thermal shortfall in kW. A voltage shortfall records the a
 
 An operator's instruction is an input with an author and a note. It is floored like any other
 command, held until the operator releases it, and recorded.
+
+## Why, from the record
+
+Every command carries its reason: the trigger, the asset's estimate and threshold, the relief
+needed, the inputs behind the estimate, and the floor with its clause. The desk's **Why this
+limit?**, `GET /api/v1/incidents/{id}/explanation` and the MCP tool `explain_limit` read it back
+in German and English. They never compute it again. [Read why a limit was set](@/docs/operator.md#read-why-a-limit-was-set)

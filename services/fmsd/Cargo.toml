@@ -11,10 +11,12 @@ homepage.workspace = true
 readme = "README.md"
 
 [dependencies]
-fms.workspace = true
+fms-core.workspace = true
 fms-adapters = { workspace = true, features = ["iec104", "cim"] }
-uftp = { version = "0.3", default-features = false }
-flexibility = { version = "0.5", features = ["uftp"] }
+fms-events = { workspace = true, features = ["envelope"] }
+fms-service = { workspace = true, features = ["mcp", "tls"] }
+uftp = { version = "0.4", default-features = false }
+flexibility = { version = "0.6", features = ["uftp"] }
 clap.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 serde_path_to_error = "0.1"

@@ -1,8 +1,7 @@
 //! Exercise the reporting owner's private review and the public CSV boundary.
-#![cfg(feature = "cli")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use fms::{prelude::*, sim};
+use fms_core::{prelude::*, sim};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use std::{
@@ -21,7 +20,7 @@ fn span(unit: &str, target: &str, from: &str, until: &str) -> Value {
 }
 
 fn sample_log(orders: &[(&str, &str)]) -> (Log, Vec<Value>) {
-    static EXAMPLE: OnceLock<fms::command::Command> = OnceLock::new();
+    static EXAMPLE: OnceLock<fms_core::command::Command> = OnceLock::new();
     let template = EXAMPLE.get_or_init(|| {
         let run = sim::run(&sim::day("cold-snap").unwrap(), 1).unwrap();
         run.log

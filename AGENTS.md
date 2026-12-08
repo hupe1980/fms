@@ -6,13 +6,16 @@ FMS is a Flexibilitätsmanagementsystem for distribution grids (§ 14a EnWG, BK6
 
 | Path | What |
 |---|---|
-| `crates/fms` | The published decision core and the `fms` CLI. Pure: no socket, database or clock (constitution I). No stack profiles, URNs or `contracts/` here. |
+| `crates/fms-core` | The published decision core. Pure: no socket, database or clock (constitution I). No stack profiles, URNs or `contracts/` here. |
+| `crates/fms` | The published `fms` CLI on fms-core. |
+| `crates/fms-events` | Published: fms's own event types, classifications and JSON Schemas (the crate owns them; the site serves copies), CloudEvents envelopes on cloudevents-kit. `no_std` without features. |
+| `crates/fms-service` | Published: secrets, Standard Webhooks, ops, inbox, access gate, clock, problems. No fms domain type, no stack name. |
 | `crates/fms-adapters` | Published protocol adapters: CIM import, IEC 104 telemetry (IEC 62351-3), Control Measures, OpenADR. No stack contract |
 | `services/fmsd` | The edge service, with the stack's documents in `src/profiles/` (`flex-*@1` and the market loop, `flex-register@1`, `erasure@1`): operator desk, REST (`openapi.json`), MCP, signed webhooks, probes and metrics (`ops.rs`), the one event catalogue, offline commands (`erasure`, `import-cim`, …). Image: `Dockerfile` |
-| `desk/` | The operator desk (React, TypeScript, biome, Playwright) |
+| `web/desk/` | The operator desk (React, TypeScript, biome, Playwright) |
 | `tools/fms-lab` | Protocol rehearsals against real peer crates |
 | `specs/` | Spec Kit features; `.specify/memory/constitution.md` holds principles I–IX |
-| `site/` | Zola docs; event schemas are under `site/static/schemas/events/v1/` |
+| `site/` | Zola docs; event schemas are served from `site/static/schemas/events/v1/`, copies of `crates/fms-events/schemas/v1/` (a test keeps them equal) |
 
 ## Build and test
 
@@ -35,11 +38,11 @@ The `flex` tests run the umbrella's `contracts/check.py` when `../open-utility-s
 - **G7, CE-6.** Every emitted event declares its schema and classification in one table, `services/fmsd/src/review/events.rs`, which builds every envelope and checks every inbound one. `fms-adapters` returns documents only. Anything about one connection in a home is `confidential` / `GDPR` / `standard`. An unknown inbound classification is refused.
 - **G8.** Webhooks are signed with Standard Webhooks (`whsec_` secrets); never log or commit a secret.
 - **G9.** Depend on standalone and standards crates, never on another platform's crate. The one exception is `energy-api` (mako's), until mako publishes it standalone.
-- **D-018.** No published crate knows the stack: only fmsd (its `profiles` module and event catalogue) and the unpublished `fms-lab` speak its contracts. `published_crates_know_no_stack_contract` fails on a URN or profile name in `fms` or `fms-adapters`.
+- **D-018.** No published crate knows the stack: only fmsd (its `profiles` module and event catalogue) and the unpublished `fms-lab` speak its contracts. `published_crates_know_no_stack_contract` fails on a URN or profile name in any published crate (`fms-core`, `fms`, `fms-adapters`, `fms-events`, `fms-service`).
 
 ## Never touch without a human
 
 - **The IEC 104 command direction** (anything that sends to a device). `crates/fms-adapters/src/iec104.rs` receives telemetry only, in plain text on loopback or over IEC 62351-3 mutual TLS; adding a command is a decision for people (constitution VI, IX).
-- **The evidence log** (`crates/fms/src/evidence.rs`, the hash chain, any `evidence.jsonl`). Never rewrite, truncate or "fix" records. Reports derive from it (constitution VIII).
-- **Dated rule sets** (`crates/fms/src/rules.rs`). They are legal data with validity dates (constitution IV). A new edition is a new value, never an edit to a published one.
+- **The evidence log** (`crates/fms-core/src/evidence.rs`, the hash chain, any `evidence.jsonl`). Never rewrite, truncate or "fix" records. Reports derive from it (constitution VIII).
+- **Dated rule sets** (`crates/fms-core/src/rules.rs`). They are legal data with validity dates (constitution IV). A new edition is a new value, never an edit to a published one.
 - **Commits, tags and releases.** Prepare them; a person lands them.

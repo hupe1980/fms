@@ -1,6 +1,6 @@
 //! Timestamped meter and decision rows in an FMS feeder export.
-use fms::command::InputRef;
-use fms::prelude::*;
+use fms_core::command::InputRef;
+use fms_core::prelude::*;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +21,7 @@ pub struct Row {
     /// Time when the row became available to the engine.
     pub arrived_at: Timestamp,
     /// Original meter sample or a decision tick.
-    #[serde(deserialize_with = "fms::replay_json::event")]
+    #[serde(deserialize_with = "fms_core::replay_json::event")]
     pub event: Event,
 }
 
@@ -51,7 +51,7 @@ pub enum Event {
 
 impl Row {
     /// Apply a validated row at its arrival time and optionally inspect the decision snapshot.
-    pub fn advance(&self, engine: &mut Engine, observe: impl FnOnce(Option<&fms::state::Snapshot>)) -> Vec<Output> {
+    pub fn advance(&self, engine: &mut Engine, observe: impl FnOnce(Option<&fms_core::state::Snapshot>)) -> Vec<Output> {
         match &self.event {
             Event::Withdraw { observation, .. } => {
                 engine.withdraw_measurement(observation);

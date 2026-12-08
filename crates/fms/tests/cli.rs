@@ -115,8 +115,8 @@ fn unknown_days_and_oversized_inputs_are_errors_not_panics() {
 
 #[test]
 fn explain_preserves_a_recorded_limit_when_the_capture_ends_at_its_decision() {
-    use fms::engine::Output;
-    use fms::evidence::Log;
+    use fms_core::engine::Output;
+    use fms_core::evidence::Log;
 
     let legacy = Log::from_jsonl(include_str!("../../../services/fmsd/tests/fixtures/legacy-voltage.jsonl")).unwrap();
     let dir = scratch("explain-last-decision");
@@ -142,4 +142,58 @@ fn explain_preserves_a_recorded_limit_when_the_capture_ends_at_its_decision() {
     assert!(o.status.success());
     assert!(text(&o).contains("No original limit is recorded"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_measured_feeder_head_drives_a_synthetic_feeder_with_and_without_control() {
+    let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/feederbw");
+    let dir = scratch("feederbw");
+    let o = fms(&[
+        "bench",
+        "feeder",
+        "--load",
+        data.join("F168.csv").to_str().unwrap(),
+        "--meta",
+        data.join("metadata.csv").to_str().unwrap(),
+        "--out",
+        dir.to_str().unwrap(),
+    ]);
+    assert!(o.status.success(), "{}", text(&o));
+    let summary: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(summary["topology"], "synthetic");
+    assert!(summary["load"].as_str().unwrap().contains("CC BY 4.0"));
+    assert_eq!(summary["days"], 7);
+    assert_eq!(summary["floor_violations"], 0);
+    let run = std::fs::read_to_string(dir.join("run.jsonl")).unwrap();
+    assert_eq!(run.lines().count(), 7 * 288);
+    // At night, before the synthetic wallboxes and heat pumps peak, the uncontrolled feeder
+    // draws what the feeder head measured.
+    for line in run.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).filter(|v| v["t"].as_str().unwrap()[11..13] < *"04") {
+        let (head, drawn) = (line["head_kw"].as_f64().unwrap(), line["without_percent"].as_f64().unwrap() / 100.0 * 250.0);
+        assert!((drawn - head).abs() <= 0.03 * head + 0.5, "{line}");
+    }
+    assert!(summary["uncontrolled_energy_ratio"].as_f64().unwrap() >= 0.95);
+}
+
+#[test]
+fn a_feeder_load_file_is_refused_at_its_first_bad_line() {
+    let dir = scratch("feederbw-bad");
+    let meta = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/feederbw/metadata.csv");
+    for (body, why) in [
+        ("t,p\n", ":1: expected the header"),
+        ("timestamp_utc,p_kw\n2025-01-12T23:00:00Z,1.0\n2025-01-12T23:00:00Z,2.0\n", ":3: timestamps must increase"),
+        ("timestamp_utc,p_kw\n2025-01-12T23:00:00Z,NaN\n", ":2: p_kw must be finite"),
+        ("timestamp_utc,p_kw\n2025-01-13 00:00,1\n", ":2: timestamp"),
+    ] {
+        let load = dir.join("F168.csv");
+        std::fs::write(&load, body).unwrap();
+        let o = fms(&["bench", "feeder", "--load", load.to_str().unwrap(), "--meta", meta.to_str().unwrap(), "--out", dir.to_str().unwrap()]);
+        assert_eq!(o.status.code(), Some(2), "{why}");
+        assert!(text(&o).contains(why), "{why}: {}", text(&o));
+    }
+    let load = dir.join("F168.csv");
+    std::fs::File::create(&load).unwrap().set_len(64 * 1024 * 1024 + 1).unwrap();
+    let o = fms(&["bench", "feeder", "--load", load.to_str().unwrap(), "--meta", meta.to_str().unwrap(), "--out", dir.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(text(&o).contains("more than 64 MiB"), "{}", text(&o));
 }

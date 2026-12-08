@@ -1,6 +1,38 @@
 # Changelog
 
-## [Unreleased]
+## [0.9.0] — 2026-12-09
+
+### Added
+
+- `SiteCapBinding::lift` ends a published OpenADR cap early by deleting the event (OpenADR 3.1.0 User Guide §7.9). ⚠ What reaches a device: a VEN subscribed to `DELETE` drops the cap at once.
+- `fms_core::model::TrId`, beside `SrId`.
+- `fms-events`: fms's event types with their `dataschema`, classification and JSON Schema, `no_std` without features; with `envelope`, CloudEvents built and opened on cloudevents-kit 0.2 (a classification below the type's is refused).
+- `fms-service`: secrets from `NAME` or `NAME_FILE`, Standard Webhooks keys, probes and OpenMetrics, the append-only inbox, the access gate, a simulated clock, shutdown and RFC 9457 problems; with `mcp`, a stateless MCP endpoint with pinned revisions, with `tls`, a TLS 1.3 server configuration. Its example `heartbeat` is a whole daemon; [Build a service](https://hupe1980.github.io/fms/docs/build-a-service/) walks through it.
+- `just demo` (and `deploy/compose.yaml`): the desk on a demo replay in a container at http://127.0.0.1:8787/, healthy once `/readyz` answers. `just demo-down`, `just doctor` and `just dev` beside it.
+- `fmsd serve --demo --bind-all` listens on every interface of a container and still answers only to `127.0.0.1:PORT`.
+- `fmsd probe [ADDR]`: exit 0 when the ops listener is ready, the healthcheck of an image without a shell.
+- Each release attaches attested CycloneDX 1.6 SBOMs of `fms` and `fmsd` (BSI TR-03183-2).
+- `FMS_REVIEW_TOKEN_FILE`, `FMS_WEBHOOK_SECRET_FILE` and `<VAR>_FILE` for each market secret read a mounted secret; setting both forms is refused.
+- `fms bench accuracy`: the grid-state estimate against an AC power flow, per FNN Hinweis Netzzustandsermittlung §6 (P99 current error ≤ 10 %, voltage ≤ 2 %), for the three metering configurations; exit 1 on a miss.
+- `fms bench feeder`: limits on a measured FeederBW feeder-head load (CC BY 4.0) on a synthetic feeder sized from its master data, with and without control; `run.jsonl` and `summary.json`. A one-week excerpt of three feeders and `scripts/feederbw-excerpt.py` come with it.
+- Why this limit: the desk's incident panel, `GET /api/v1/incidents/{id}/explanation` and the MCP tool `explain_limit` (`read`) state a limit's trigger, estimate, inputs and floor in German and English, from the evidence record only.
+- `Line::x_ohm`: a cable's reactance; the CIM import fills it.
+
+### Changed
+
+- **Breaking:** the decision core is the crate `fms-core` (`use fms_core::…`, no default features, `sim` adds the simulator); `fms` is the command line alone. `cargo install fms` still installs the `fms` binary.
+- **Breaking:** fmsd builds every event through `fms-events` and reads every inbound one with cloudevents-kit: an event that breaks a CloudEvents rule (an invalid `time`, a duplicate member, an `id` over 256 bytes) is refused with the rule it breaks.
+- The Dockerfile is `deploy/Dockerfile`; the desk's source is `web/desk/`.
+- **Breaking:** the unversioned schema copies under `schemas/events/` are gone; `schemas/events/v1/` serves them.
+- **Breaking:** energy-api 0.53, iec60870 0.6, flexibility 0.6, openadr 0.14 and uftp 0.4. A programme in OpenADR 3.0 form and a sub-second start are refused.
+- **Breaking:** `fms_core::model::SrId` is rubo4e's `SrId`: the same text on the wire, one check-digit rule in the stack. `SrId::check_digit` takes the ten-character base with its `C` and returns a `Result`; `as_str()` is `as_ref()`. The publication checks a Netzbereich ID with rubo4e's `NebeId`.
+- **Breaking:** the erasure confirmation's `dataschema` is `urn:open-utility-stack:erasure:1:confirmation` (D-025, no fragment); the market inbox keeps it under that URN.
+- ⚠ The OpenADR event name is `fms-<message id>`; it no longer carries the connection ID. A target that is, or contains as a word, a MaLo, Messlokation, SR-ID or TR-ID is refused.
+- ⚠ Heat pumps (and cooling units) behind one connection are one SteuVE whoever operates them (Anlage 1 Ziff. 2.4.2); fms grouped them per operator before. A connection with two operators' thermal devices gets one EMS floor instead of two. `Device::operator` stays as the Betreiber in the commissioning evidence.
+- Mindestleistung floors are computed by metering's `grid::para14a`, the code the energy managers enforce. An edition with a minimum other than 4.2 kW, a thermal threshold other than 11 kW or a GZF table metering cannot take is refused when loaded.
+- The simulator's truth is an AC power flow ([gridflow](https://crates.io/crates/gridflow) 0.2) of the feeder, independent of the estimator's LinDistFlow. The reference days' figures hold; their evidence changed.
+- fmsd's MCP endpoint keeps no session and speaks the revisions 2026-07-28 and 2025-11-25 only.
+- IEC 104 reconnects wait 1 s doubling to 60 s with half of each wait random (`fms_adapters::iec104::RECONNECT`), so a station area does not reconnect in step.
 
 ### Removed
 

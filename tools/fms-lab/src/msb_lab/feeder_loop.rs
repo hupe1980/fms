@@ -1,7 +1,7 @@
 //! Synthetic meter inputs to the allocator and authenticated loopback MSB.
 use super::{Dispatch, Exchange, Result, check_business_outcome, whole_second};
 use clap::ValueEnum;
-use fms::{
+use fms_core::{
     commission::{Commissioning, Premises},
     evidence::{DevelopmentFeederTick, FeederDecision, FeederTarget},
     prelude::*,

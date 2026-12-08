@@ -1,6 +1,6 @@
 base_url = "https://hupe1980.github.io/fms"
 title = "fms"
-description = "FMS is a standalone application for low-voltage feeder monitoring, flexibility control and evidence review by distribution grid operators."
+description = "FMS limits controllable devices under § 14a EnWG only when the low-voltage grid needs it, and proves why. Open source, for grid operators."
 default_language = "en"
 compile_sass = false
 minify_html = false

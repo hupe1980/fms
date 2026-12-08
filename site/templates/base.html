@@ -3,8 +3,53 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}{{ config.title }} — Flexibility management for low-voltage grids{% endblock title %}</title>
-  <meta name="description" content="{% block description %}{{ config.description }}{% endblock description %}">
+  {%- set home = current_path is defined and current_path == "/" -%}
+  {%- if page is defined -%}
+    {%- set meta_title = page.title ~ " — FMS" -%}
+    {%- set meta_description = page.description | default(value=config.description) -%}
+  {%- elif section is defined and not home -%}
+    {%- set meta_title = section.title ~ " — FMS" -%}
+    {%- set meta_description = section.description | default(value=config.description) -%}
+  {%- else -%}
+    {%- set meta_title = "FMS — § 14a EnWG flexibility management for low-voltage grids" -%}
+    {%- set meta_description = config.description -%}
+  {%- endif -%}
+  {%- set root = config.base_url ~ "/" -%}
+  {%- set canonical = current_url | default(value=root) -%}
+  {%- set crumb = meta_title | split(pat=" — ") | first -%}
+  <title>{{ meta_title }}</title>
+  <meta name="description" content="{{ meta_description }}">
+  <link rel="canonical" href="{{ canonical }}">
+  <meta property="og:type" content="{% if home %}website{% else %}article{% endif %}">
+  <meta property="og:site_name" content="FMS">
+  <meta property="og:title" content="{{ meta_title }}">
+  <meta property="og:description" content="{{ meta_description }}">
+  <meta property="og:url" content="{{ canonical }}">
+  <meta property="og:image" content="{{ get_url(path='images/operator-desk.png') }}">
+  <meta property="og:image:alt" content="The FMS operator desk: a feeder's transformer loading, incidents and the limits sent">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {%- if home %}
+  {"@context": "https://schema.org", "@type": "SoftwareApplication",
+   "name": "FMS", "alternateName": "Flexibilitätsmanagementsystem",
+   "description": {{ config.description | json_encode() | safe }},
+   "url": {{ canonical | json_encode() | safe }},
+   "applicationCategory": "BusinessApplication", "operatingSystem": "Linux, macOS, Windows",
+   "license": "https://spdx.org/licenses/MIT.html",
+   "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"},
+   "keywords": "§ 14a EnWG, BK6-22-300, steuerbare Verbrauchseinrichtungen, Netzzustandsermittlung, distribution grid operator, low-voltage grid, flexibility management",
+   "sameAs": [{{ config.extra.repo | json_encode() | safe }}, "https://crates.io/crates/fms-core"]}
+  {%- else %}
+  [{"@context": "https://schema.org", "@type": "TechArticle",
+    "headline": {{ meta_title | json_encode() | safe }},
+    "description": {{ meta_description | json_encode() | safe }},
+    "url": {{ canonical | json_encode() | safe }}, "inLanguage": "en",
+    "isPartOf": {"@type": "WebSite", "name": "FMS", "url": {{ root | json_encode() | safe }}}},
+   {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
+    {"@type": "ListItem", "position": 1, "name": "FMS", "item": {{ root | json_encode() | safe }}},
+    {"@type": "ListItem", "position": 2, "name": {{ crumb | json_encode() | safe }}, "item": {{ canonical | json_encode() | safe }}}]}]
+  {%- endif %}
+  </script>
   <link rel="icon" href="{{ get_url(path='favicon.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ get_url(path='css/site.css') }}">
   <link rel="stylesheet" href="{{ get_url(path='giallo-light.css') }}" media="(prefers-color-scheme: light)">

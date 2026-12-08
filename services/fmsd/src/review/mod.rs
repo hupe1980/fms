@@ -3,6 +3,7 @@ mod demo;
 mod desk;
 mod directory;
 pub(crate) mod events;
+mod explain;
 mod mcp;
 mod model;
 mod plants;
@@ -18,19 +19,17 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use clap::{ArgGroup, Args};
-use fms::evidence::Log;
+use fms_core::evidence::Log;
+use fms_service::access::Token;
 pub(super) use model::Review;
 use prometheus_client::{
     encoding::EncodeLabelSet,
     metrics::{counter::Counter, family::Family, gauge::Gauge},
 };
 use rmcp::schemars;
-use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager};
 use serde::Deserialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{io::Read, path::PathBuf, sync::Arc};
-use subtle::ConstantTimeEq;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Args)]
@@ -66,6 +65,11 @@ pub struct Options {
     /// Loopback port (0 chooses an available port).
     #[arg(long, default_value_t = 8787)]
     port: u16,
+    /// Listen on every interface, for a container whose port the host publishes on its own
+    /// loopback (`127.0.0.1:8787:8787`). Only with --demo and a fixed --port: the desk still
+    /// answers only to http://127.0.0.1:PORT.
+    #[arg(long, requires = "demo", conflicts_with = "public_origin")]
+    bind_all: bool,
     /// External HTTPS origin for incident links behind a DSO reverse proxy. Requires FMS_REVIEW_TOKEN.
     #[arg(long)]
     public_origin: Option<String>,
@@ -117,7 +121,7 @@ impl Metrics {
 struct Access {
     authority: String,
     public: Option<reqwest::Url>,
-    token: Option<[u8; 32]>,
+    token: Option<Token>,
     /// The proxy's identity header, when the desk names its operator (spec 044).
     identity: Option<HeaderName>,
 }
@@ -127,17 +131,12 @@ struct Access {
 pub(crate) struct Operator(pub String);
 
 /// The longest operator name accepted, in bytes.
-const MAX_OPERATOR: usize = 128;
+#[cfg(test)]
+const MAX_OPERATOR: usize = fms_service::access::MAX_NAME;
 
 /// The operator `value` names: printable, not blank, at most 128 bytes.
 fn operator(value: &HeaderValue) -> Option<Operator> {
-    let name = value.to_str().ok()?;
-    (!name.trim().is_empty() && name.len() <= MAX_OPERATOR && !name.chars().any(char::is_control)).then(|| Operator(name.trim().to_owned()))
-}
-
-/// `value` as a logfmt value: bare, or quoted when it holds a space, a quote or `=`.
-fn logfmt(value: &str) -> String {
-    if value.contains(|c: char| c.is_whitespace() || c == '"' || c == '=') { serde_json::Value::from(value).to_string() } else { value.to_owned() }
+    fms_service::access::person(value.to_str().ok()?).map(Operator)
 }
 
 /// `GET /api/v1/session`: who the proxy signed in, or `null` when the desk names nobody.
@@ -169,11 +168,11 @@ async fn gate(State(access): State<Access>, mut req: Request, next: Next) -> Res
     {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if let Some(wanted) = access.token {
+    if let Some(wanted) = &access.token {
         let h = req.headers().get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()).unwrap_or("");
         let basic = h.strip_prefix("Basic ").and_then(|v| STANDARD.decode(v).ok()).and_then(|v| String::from_utf8(v).ok());
         let candidate = h.strip_prefix("Bearer ").or_else(|| basic.as_deref().and_then(|s| s.strip_prefix("operator:")));
-        if !candidate.is_some_and(|c| bool::from(wanted.ct_eq(&Sha256::digest(c)))) {
+        if !candidate.is_some_and(|c| wanted.matches(c)) {
             return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Basic realm=\"FMS review\"")]).into_response();
         }
     }
@@ -192,7 +191,7 @@ async fn gate(State(access): State<Access>, mut req: Request, next: Next) -> Res
     let method = req.method().clone();
     let mut res = next.run(req).await;
     if let (Some(Operator(who)), Some(route)) = (&named, route.filter(|r| r.starts_with("/api/") || r == "/mcp")) {
-        eprintln!("access operator={} method={method} route={route} status={}", logfmt(who), res.status().as_u16());
+        eprintln!("access operator={} method={method} route={route} status={}", fms_service::access::logfmt(who), res.status().as_u16());
     }
     res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res.headers_mut().insert(
@@ -214,7 +213,7 @@ pub(super) fn telemetry_router(
     identity: Option<HeaderName>,
     state: tokio::sync::watch::Receiver<crate::monitor::Snapshot>,
 ) -> Router {
-    let auth = Access { authority: addr.to_string(), public: None, token: Some(Sha256::digest(token).into()), identity };
+    let auth = Access { authority: addr.to_string(), public: None, token: Some(Token::new(token)), identity };
     let directory = state.clone();
     let series = state.clone();
     Router::new()
@@ -270,20 +269,27 @@ async fn trend_series(State(s): State<Arc<Review>>, Query(channel): Query<crate:
 async fn detail(State(s): State<Arc<Review>>, Path(id): Path<String>, Query(p): Query<Page>) -> std::result::Result<Json<Value>, StatusCode> {
     s.find(&id).map(|i| Json(s.detail(i, p.offset))).ok_or(StatusCode::NOT_FOUND)
 }
+/// `GET /api/v1/incidents/{id}/explanation`: why the incident's limit is what it is, read from its record.
+async fn explanation(State(s): State<Arc<Review>>, Path(id): Path<String>) -> std::result::Result<Json<Value>, StatusCode> {
+    s.find(&id).map(|i| Json(explain::explain(&s, i))).ok_or(StatusCode::NOT_FOUND)
+}
 fn default_feeder() -> String {
     "Feeder 01".into()
 }
 
 pub async fn serve(mut opt: Options) -> Result<()> {
     let metrics = Metrics::default();
-    let ops = crate::ops::Ops::new("serve", |r| metrics.register(r));
+    let ops = crate::ops::new("serve", |r| metrics.register(r));
     crate::ops::listen(&std::mem::take(&mut opt.ops), &ops).await?;
-    let token = std::env::var("FMS_REVIEW_TOKEN").ok().filter(|s| !s.trim().is_empty());
+    let token = fms_service::secret("FMS_REVIEW_TOKEN")?;
     if (opt.demo.is_none() || opt.public_origin.is_some() || opt.stations.is_some() || opt.identity_header.is_some()) && token.is_none() {
         return Err("Set FMS_REVIEW_TOKEN before serving private data or a public origin".into());
     }
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", opt.port)).await?;
-    let addr = listener.local_addr()?;
+    if opt.bind_all && opt.port == 0 {
+        return Err("--bind-all needs a fixed --port: the host publishes that port on its loopback".into());
+    }
+    let listener = tokio::net::TcpListener::bind((if opt.bind_all { "0.0.0.0" } else { "127.0.0.1" }, opt.port)).await?;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], listener.local_addr()?.port()));
     let public = opt.public_origin.as_deref().map(reqwest::Url::parse).transpose()?;
     if public.as_ref().is_some_and(|u| {
         u.scheme() != "https" || !u.username().is_empty() || u.password().is_some() || u.path() != "/" || u.query().is_some() || u.fragment().is_some()
@@ -291,7 +297,7 @@ pub async fn serve(mut opt: Options) -> Result<()> {
         return Err("Public origin must be a bare HTTPS origin".into());
     }
     let base = public.as_ref().map(|u| u.origin().ascii_serialization()).unwrap_or_else(|| format!("http://{addr}"));
-    let auth = Access { public, authority: addr.to_string(), token: token.map(|t| Sha256::digest(t).into()), identity: opt.identity_header.clone() };
+    let auth = Access { public, authority: addr.to_string(), token: token.map(|t| Token::new(t.expose())), identity: opt.identity_header.clone() };
     let initial_demo = opt.demo.and_then(demo::Case::plant);
     let plant_workspace = !opt.plant_check.is_empty() || opt.plant_check_dir.is_some() || initial_demo.is_some();
     let plant_entry = if opt.plant_check_dir.is_some() { "/plants" } else { "/plant-check" };
@@ -358,11 +364,8 @@ fn feeder_router(opt: Options, local: &str, base: &str, metrics: &Metrics) -> Re
     metrics.records.set(i64::try_from(review.log.records().len()).unwrap_or(i64::MAX));
     let s = Arc::new(review);
     let tools = s.clone();
-    let mcp = StreamableHttpService::new(
-        move || Ok(mcp::Tools::new(tools.clone())),
-        Arc::new(LocalSessionManager::default()),
-        StreamableHttpServerConfig::default().with_json_response(true).disable_allowed_hosts().disable_allowed_origins(),
-    );
+    // Behind the access gate and the Host check below.
+    let mcp = fms_service::mcp::service(move || Ok(mcp::Tools::new(tools.clone())));
     let app = Router::new()
         .route("/", get(desk::shell))
         .route(
@@ -388,6 +391,7 @@ fn feeder_router(opt: Options, local: &str, base: &str, metrics: &Metrics) -> Re
         .route("/api/v1/trends", get(trend_directory))
         .route("/api/v1/trends/series", get(trend_series))
         .route("/api/v1/incidents/{id}", get(detail))
+        .route("/api/v1/incidents/{id}/explanation", get(explanation))
         .route_service("/mcp", mcp)
         .with_state(s.clone());
     let app =
@@ -413,17 +417,12 @@ mod tests {
             assert_eq!(named(bad), None, "{bad:?}");
         }
         assert_eq!(HeaderValue::from_bytes(b"jana\nadmin").ok().and_then(|v| operator(&v)), None, "no forged access line");
-        assert_eq!((logfmt("jana.schulz"), logfmt("Jana Schulz"), logfmt("a=\"b")), ("jana.schulz".into(), "\"Jana Schulz\"".into(), "\"a=\\\"b\"".into()));
     }
 
     #[tokio::test]
     async fn with_an_identity_header_every_request_names_its_operator() {
-        let access = Access {
-            authority: "127.0.0.1:1".into(),
-            public: None,
-            token: Some(Sha256::digest("t").into()),
-            identity: Some(HeaderName::from_static("x-forwarded-user")),
-        };
+        let access =
+            Access { authority: "127.0.0.1:1".into(), public: None, token: Some(Token::new("t")), identity: Some(HeaderName::from_static("x-forwarded-user")) };
         let app = Router::new().route("/api/v1/session", get(session)).layer(middleware::from_fn_with_state(access, gate));
         let call = |user: Option<&'static str>| {
             let mut r = axum::http::Request::builder().uri("/api/v1/session").header(header::HOST, "127.0.0.1:1").header(header::AUTHORIZATION, "Bearer t");

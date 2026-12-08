@@ -5,9 +5,9 @@ use cim_kit::{
     Dataset, Mrid, Object, Value,
     cgmes3::{SCHEMA, attributes as attr, classes},
 };
-use fms::grid::{GridSpec, Line, Transformer};
-use fms::model::NodeId;
-use fms::units::Kw;
+use fms_core::grid::{GridSpec, Line, Transformer};
+use fms_core::model::NodeId;
+use fms_core::units::Kw;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -167,7 +167,9 @@ pub fn import_grid(xml: &[u8], locations: Option<&[u8]>, bindings: &Bindings) ->
             .and_then(Value::as_f64)
             .filter(|r| r.is_finite() && *r >= 0.0)
             .ok_or_else(|| ImportError::new("line-resistance", Some(&id), "supply a finite, non-negative ACLineSegment.r in ohms for the whole section"))?;
-        lines.push(Line { rating: take_rating(&mut ratings, &id)?, id, from: NodeId(from), to: NodeId(to), r_ohm });
+        // The reactance only informs the simulator's AC truth; a section without one gets 0.
+        let x_ohm = object.get(attr::ac_line_segment::x).and_then(Value::as_f64).filter(|x| x.is_finite() && *x >= 0.0).unwrap_or(0.0);
+        lines.push(Line { rating: take_rating(&mut ratings, &id)?, id, from: NodeId(from), to: NodeId(to), r_ohm, x_ohm });
     }
     if let Some((id, _)) = ratings.first_key_value() {
         return Err(ImportError::new("unknown-rating", Some(id), "remove the rating for equipment outside this feeder"));

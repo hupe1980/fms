@@ -1,7 +1,7 @@
 //! Compare aligned decision ticks without retaining either run's event payloads.
 use super::{Event, Prepared, Result, Row, Sources, executable_digest, prepare, read, read_bytes};
 use crate::coverage::{Observation, observation};
-use fms::{evidence::EvidenceHead, prelude::*};
+use fms_core::{evidence::EvidenceHead, prelude::*};
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};

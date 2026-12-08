@@ -5,7 +5,7 @@
 use crate::profiles::erasure::{self, Answer, Holding};
 use crate::{intake, review::events};
 use clap::Args;
-use fms::{evidence::Log, model::ConnectionId};
+use fms_core::{evidence::Log, model::ConnectionId};
 use jiff::{Timestamp, civil::Date};
 use serde_json::json;
 use std::{
@@ -68,7 +68,7 @@ pub(super) fn run(o: &Options) -> Result<ExitCode> {
         let log = Log::from_jsonl(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         for id in &ids {
             let quoted = serde_json::to_string(id)?;
-            let mut ended: Vec<Timestamp> = fms::evidence::documentation(&log, &ConnectionId((*id).to_owned()), now).iter().map(|i| i.end).collect();
+            let mut ended: Vec<Timestamp> = fms_core::evidence::documentation(&log, &ConnectionId((*id).to_owned()), now).iter().map(|i| i.end).collect();
             // Every record naming the connection is part of its documentation, not only reductions.
             for r in log.records() {
                 if serde_json::to_string(&r.event)?.contains(&quoted) {
@@ -96,7 +96,7 @@ pub(super) fn run(o: &Options) -> Result<ExitCode> {
         }
         Answer::Act { mut pending, actions } => {
             if let Some(by) = o.expected_by {
-                if by < fms::time::local_date(now) {
+                if by < fms_core::time::local_date(now) {
                     return Err(format!("--expected-by {by} is in the past").into());
                 }
                 pending.expected_by = Some(by);

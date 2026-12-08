@@ -1,5 +1,5 @@
 //! Scoped read model for the feeder model that supplied a replay.
-use fms::{
+use fms_core::{
     commission::{Commissioning, Premises},
     prelude::*,
 };
@@ -40,7 +40,7 @@ impl Site {
         has(&self.id.0)
             || has(&self.node.0)
             || self.devices.iter().any(|d| has(&d.id) || has(&d.kind))
-            || self.targets.iter().any(|t| has(&t.id.0) || t.resource.as_ref().is_some_and(|r| has(r.as_str())))
+            || self.targets.iter().any(|t| has(&t.id.0) || t.resource.as_ref().is_some_and(|r| has(r.as_ref())))
     }
 }
 #[derive(Deserialize, Serialize)]

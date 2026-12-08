@@ -1,6 +1,6 @@
 //! The same wire fixtures run in the default build and with the lab's unified JSON features.
-use fms::evidence::{Log, Record};
 use fms_adapters::feeder_export::{Event, Row};
+use fms_core::evidence::{Log, Record};
 
 #[test]
 fn recording_keeps_its_original_evidence_head() -> Result<(), Box<dyn std::error::Error>> {
@@ -19,7 +19,7 @@ fn recording_keeps_its_original_evidence_head() -> Result<(), Box<dyn std::error
 fn replay_preserves_numeric_types_and_rejects_malformed_fields() -> Result<(), Box<dyn std::error::Error>> {
     let input = r#"{"id":"r","feeder":"F","arrived_at":"2026-11-25T00:00:00Z","event":{"kind":"measurement","source":"rtu","at":"2026-11-25T00:00:00Z","reading":{"kind":"asset","asset":"T","total":7.5600}}}"#;
     let row: Row = serde_json::from_str(input)?;
-    let Event::Measurement { reading: fms::state::Reading::Asset { total, .. }, .. } = row.event else { return Err("expected asset measurement".into()) };
+    let Event::Measurement { reading: fms_core::state::Reading::Asset { total, .. }, .. } = row.event else { return Err("expected asset measurement".into()) };
     assert_eq!(total.0, 7.56);
     for invalid in [r#""7.56""#, r#"{"$serde_json::private::Number":"7.56"}"#, "7.56,\"total\":7.56", "1e400"] {
         assert!(serde_json::from_str::<Row>(&input.replace("7.5600", invalid)).is_err());

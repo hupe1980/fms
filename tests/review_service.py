@@ -154,6 +154,40 @@ def check_reads(base, source=None):
             assert rpc("tools/call", {"name": "list_premises", "arguments": {"premises": premises}})["structuredContent"] == exact
     for tool, args, expected in [("list_incidents", {}, page), ("list_incidents", {"q":"confirmed"}, get("/api/v1/incidents?q=confirmed")), ("get_incident", {"id": item["id"]}, get("/api/v1" + path))]:
         assert rpc("tools/call", {"name": tool, "arguments": args})["structuredContent"] == expected
+    check_explanation(base, get, rpc, page)
+
+
+def check_explanation(base, get, rpc, page):
+    """explain_limit is declared read; it and its REST route sit behind the gate and copy the record's numbers."""
+    levels = {op["x-mcp"]["tool"]: op["x-mcp"]["level"] for ops in get("/openapi.json")["paths"].values() for op in ops.values() if "x-mcp" in op}
+    assert levels["explain_limit"] == "read", levels
+    for item in page["items"]:
+        explanation = get("/api/v1/incidents/" + item["id"] + "/explanation")
+        assert rpc("tools/call", {"name": "explain_limit", "arguments": {"incident": item["id"]}})["structuredContent"] == explanation
+        assert explanation["incident"] == item["id"] and explanation["de"] and len(explanation["de"]) == len(explanation["en"])
+        command = get("/api/v1/incidents/" + item["id"])["command"]
+        assert explanation["explained"] == (command is not None), explanation
+        if command:
+            assert (explanation["limit_kw"], explanation["floor"]["kw"], explanation["rule_set"], explanation["valid_until"]) == (
+                command["limit_kw"], command["floor_kw"], command["rule_set"], command["valid_until"])
+            assert (explanation["constraint"]["estimate"], explanation["constraint"]["sd"], explanation["constraint"]["threshold"]) == (
+                command["estimate"], command["sd"], command["threshold"])
+            assert explanation["floor"]["calculation"] == (command["assignment"] or {}).get("calculation")
+    for missing in ("/api/v1/incidents/no-such-incident/explanation",):
+        try:
+            get(missing)
+        except urllib.error.HTTPError as e:
+            assert e.code == 404
+        else:
+            raise AssertionError("explained an unknown incident")
+    unknown = rpc("tools/call", {"name": "explain_limit", "arguments": {"incident": "no-such-incident"}}, expect_error=True)
+    assert "Unknown incident" in unknown["message"]
+    try:
+        fetch(base + "/api/v1/incidents/" + page["items"][0]["id"] + "/explanation", {})
+    except urllib.error.HTTPError as e:
+        assert e.code == 401
+    else:
+        raise AssertionError("missing access gate for the explanation")
 
 
 def check_trend_replay(folder):

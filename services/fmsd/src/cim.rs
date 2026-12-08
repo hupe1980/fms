@@ -1,8 +1,8 @@
 //! Offline commissioning of one operator-supplied feeder extract.
 use crate::hex;
 use clap::Args;
-use fms::rules::RuleSet;
 use fms_adapters::cim::{self, Bindings};
+use fms_core::rules::RuleSet;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};

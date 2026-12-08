@@ -1,0 +1,36 @@
+# FMS
+
+> FMS limits controllable devices under § 14a EnWG only when the low-voltage grid needs it, and proves why. Open source, for grid operators.
+
+FMS (Flexibilitätsmanagementsystem) is a deterministic decision core for distribution grid operators: it estimates a low-voltage feeder's state, limits controllable devices (heat pumps, wallboxes, storage) to the floors of BNetzA BK6-22-300 only when the grid needs it, and records every decision in a hash-chained evidence log. Rust crates `fms-core`, `fms`, `fms-adapters`, `fms-events`, `fms-service`; the `fmsd` edge service with an operator desk, REST, MCP (read and propose only) and signed webhooks.
+
+## Docs
+
+- [Getting started](https://hupe1980.github.io/fms/docs/getting-started/): Run the operator desk, simulate a feeder day and verify the evidence.
+- [How it works](https://hupe1980.github.io/fms/docs/how-it-works/): Follow a measurement through estimation, control, dispatch tracking and evidence.
+- [Operator workspace](https://hupe1980.github.io/fms/docs/operator/): Explore feeder topology, registered equipment and replay configuration, then trace incidents to their evidence.
+- [The rules](https://hupe1980.github.io/fms/docs/rules/): BNetzA BK6-22-300 and the VDE FNN Hinweise, as the engine executes them — clause by clause.
+- [Grid state](https://hupe1980.github.io/fms/docs/grid-state/): How FMS estimates load and voltage, accounts for losses and rejects implausible measurements.
+- [Live feeder telemetry](https://hupe1980.github.io/fms/docs/telemetry/): Commission an operator RTU, follow a shadow proposal and reproduce it offline.
+- [Decision](https://hupe1980.github.io/fms/docs/decision/): How the engine allocates reductions, restores demand and reports a remaining shortfall.
+- [Evidence](https://hupe1980.github.io/fms/docs/evidence/): Verify a recorded decision, explain it to a customer and review a reporting month.
+- [Benchmarks](https://hupe1980.github.io/fms/docs/benchmark/): Check the FMS grid-state estimate against an AC power flow and the FNN accuracy bounds, and run limits on measured FeederBW feeder load.
+- [Simulator](https://hupe1980.github.io/fms/docs/simulator/): Run seven feeder scenarios with simulated loads, delayed measurements and lossy command delivery.
+- [CLI reference](https://hupe1980.github.io/fms/docs/cli/): Choose an FMS command for simulation, commissioning, replay or protocol development.
+- [Library](https://hupe1980.github.io/fms/docs/library/): Embed the decision engine and supply its topology, observations and clock.
+- [Build a service](https://hupe1980.github.io/fms/docs/build-a-service/): A daemon beside fms on its published crates: events with types, signed webhooks, probes, secrets and a clean stop.
+- [Security](https://hupe1980.github.io/fms/docs/security/): Controls for grid decisions, evidence integrity and local protocol credentials.
+- [Replay a feeder in Chronix](https://hupe1980.github.io/fms/docs/chronix/): Query a five-minute reference day, compare congestion windows, and rebuild the chart in a fresh tenant.
+- [Steuerbarkeitscheck for generation and storage](https://hupe1980.github.io/fms/docs/steuerbarkeitscheck/): Review a synthetic individual plant test from its setpoint, meter readings and actual feed-in retrieval.
+- [Pilot the operator desk](https://hupe1980.github.io/fms/docs/desk-pilot/): Rehearse shift handover and measure fleet lookup performance on your hardware.
+- [Import a feeder model](https://hupe1980.github.io/fms/docs/feeder-import/): Review a radial CIM equipment extract, apply the grid operator’s commissioned ratings and trace the feeder on the desk.
+- [Commission and replay a feeder](https://hupe1980.github.io/fms/docs/feeder-replay/): Validate assignments, compare feeder inputs and trace a decision to its source.
+- [Rehearse a protocol exchange](https://hupe1980.github.io/fms/docs/protocol-lab/): Exercise local Control Measures and OpenADR peers and inspect the recorded outcomes.
+- [Ask the flexibility market](https://hupe1980.github.io/fms/docs/flexibility-market/): Turn a day-ahead congestion forecast into a UFTP flexibility request, order the cheapest aggregator offers and settle what was delivered.
+- [Problems](https://hupe1980.github.io/fms/docs/problems/): What each problem document from fmsd market means and what to do about it.
+- [Floor calculator](https://hupe1980.github.io/fms/floor/): What a connection is owed under § 14a: the Mindestleistung of BK6-22-300 Ziff. 4.5, for one EMS or Direktansteuerung.
+
+## Optional
+
+- [Source](https://github.com/hupe1980/fms): MIT or Apache-2.0
+- [fms-core on crates.io](https://crates.io/crates/fms-core): the decision core as a library

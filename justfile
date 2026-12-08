@@ -17,6 +17,33 @@ default:
 ci: fmt-check lint purity desk-check test oracle msrv deny doc site-check
     @echo "✅ all checks passed"
 
+# 🩺 Check the tools this workspace needs, with what to install when one is missing
+doctor:
+    #!/usr/bin/env bash
+    set -u
+    ok=0
+    check() { if command -v "$1" >/dev/null; then printf '✅ %-8s %s\n' "$1" "$($1 --version 2>&1 | head -1)"; else printf '❌ %-8s %s\n' "$1" "$2"; ok=1; fi; }
+    check cargo "install Rust {{msrv}} or newer: https://rustup.rs"
+    check node "install Node.js 22.12 or newer (the desk)"
+    check uv "install uv (the power-flow oracle, threatspec): https://docs.astral.sh/uv/"
+    check zola "install Zola (the site): https://www.getzola.org"
+    check docker "optional: install Docker for \`just demo\`"
+    rustc --version | awk -v want={{msrv}} '{ split($2, v, "."); split(want, w, "."); if (v[1] < w[1] || (v[1] == w[1] && v[2] < w[2])) { print "❌ rustc " $2 " is older than " want; exit 1 } }' || ok=1
+    exit $ok
+
+# 🐳 The operator desk on a demo replay in a container: http://127.0.0.1:8787/ (`just demo build` builds the image here)
+demo mode="pull":
+    docker compose -f deploy/compose.yaml up --detach --wait {{ if mode == "build" { "--build" } else { "" } }}
+    @echo "Open http://127.0.0.1:8787/ · metrics at http://127.0.0.1:9464/metrics · stop with: just demo-down"
+
+# 🐳 Stop the demo
+demo-down:
+    docker compose -f deploy/compose.yaml down
+
+# 🧑‍💻 The desk against a live fmsd with hot reload (alias of `just desk`)
+dev demo="feeder-trends":
+    just desk {{demo}}
+
 # 🎨 Format
 fmt:
     cargo fmt --all
@@ -36,10 +63,10 @@ purity:
     core="units time model commission rules grid state command engine dispatch evidence congestion"
     fail=0
     for m in $core; do
-        hits="$(grep -n -E 'SystemTime::now|Instant::now|Timestamp::now|Zoned::now|std::(fs|env|net|process|thread)|\bunsafe\b' "crates/fms/src/$m.rs" \
+        hits="$(grep -n -E 'SystemTime::now|Instant::now|Timestamp::now|Zoned::now|std::(fs|env|net|process|thread)|\bunsafe\b' "crates/fms-core/src/$m.rs" \
             | grep -vE ':[[:space:]]*(///|//!|//)' || true)"
         if [ -n "$hits" ]; then
-            echo "❌ crates/fms/src/$m.rs reached for ambient state:" >&2
+            echo "❌ crates/fms-core/src/$m.rs reached for ambient state:" >&2
             echo "$hits" >&2
             fail=1
         fi
@@ -82,21 +109,23 @@ doc:
 
 # 🌐 Regenerate the site's data from the library (chart, reference days, floor vectors)
 site-data:
-    FMS_UPDATE_SITE=1 cargo test --release --test site
+    FMS_UPDATE_SITE=1 cargo test --release -p fms-core --features sim --test site
+    python3 site/llms.py
 
 # 🌐 Fail if the site's data is stale, then build it
 site-check:
-    cargo test --release --test site
+    cargo test --release -p fms-core --features sim --test site
+    python3 site/llms.py --check
     cd site && zola build
 
 # 🌐 Serve the site locally with live reload
 site:
     cd site && zola serve
 
-# 📦 The crate as crates.io would get it: its file list, then a build from only those files
+# 📦 The crates as crates.io would get them: their file lists, then a build from only those files
 publishable:
-    cargo package -p fms --list --allow-dirty
-    cargo publish -p fms --dry-run --allow-dirty
+    cargo package -p fms-core -p fms-events -p fms-service -p fms-adapters -p fms --list --allow-dirty
+    cargo publish -p fms-core -p fms-events -p fms-service -p fms-adapters -p fms --dry-run --allow-dirty
 
 # 🍺 Render the Homebrew formula from fake checksums and syntax-check it — the tap job's rehearsal
 formula:
@@ -136,7 +165,7 @@ release-check: ci publishable formula
 
 # Start the operator desk with hot reload for a bundled demo.
 desk $demo="feeder-trends":
-    cd desk && npm ci && node scripts/dev.mjs "$demo"
+    cd web/desk && npm ci && node scripts/dev.mjs "$demo"
 
 # Measure authenticated plant search and evidence reads with a synthetic fleet.
 fleet-check $plants="10000":
@@ -150,8 +179,8 @@ fleet-retest-check $plants="5000":
 
 # Verify the API types, production bundle and keyboard investigation.
 desk-check:
-    cd desk && npm ci && npm run generate && npm run check && npm run build
-    cd desk && npx playwright install chromium && npm test
+    cd web/desk && npm ci && npm run generate && npm run check && npm run build
+    cd web/desk && npx playwright install chromium && npm test
 
 # Trace an FMS order through the released CLS.EEDI peer.
 cls-eedi-check:

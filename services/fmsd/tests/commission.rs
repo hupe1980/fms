@@ -1,7 +1,7 @@
 //! Offline commissioning acceptance at the CLI and engine boundaries.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use fms::{
+use fms_core::{
     commission::{Commissioning, Premises},
     prelude::*,
 };
@@ -80,7 +80,7 @@ fn commissioned_limit_and_release_keep_their_original_registration() {
         let mut engine = engine(&v);
         let mut destination = engine.targets()[&id].clone();
         let body = "C123456789";
-        let foreign: SrId = format!("{body}{}", SrId::check_digit(body).unwrap()).parse().unwrap();
+        let foreign = SrId::from_base(body).unwrap();
         for limit in [Some(Kw(9.0)), None] {
             let events = engine.step(Input::Operator { author: "test".into(), connection: id.clone(), limit, note: String::new() }, at);
             let event = events.iter().find(|e| matches!(e, Output::Command(_) | Output::Release(_))).unwrap();
@@ -129,8 +129,13 @@ fn grouped_thermal_devices_and_ambiguous_membership() {
     assert_eq!(preview["targets"][1]["floor"]["total"], 4.2);
     let mut siblings = v.clone();
     siblings["connections"][0]["devices"][2]["operator"] = json!("another-operator");
-    // Neither independent 3 kW heat pump qualifies.
-    assert!(layout(&siblings).unwrap_err().contains("ineligible"));
+    // Ziff. 2.4.2: heat pumps behind one connection are one SteuVE whoever operates them.
+    assert!(layout(&siblings).is_ok());
+    let mut lone = siblings.clone();
+    lone["connections"][0]["devices"].as_array_mut().unwrap().truncate(2);
+    lone["connections"][0]["targets"][1]["members"] = json!([lone["connections"][0]["devices"][1]["id"]]);
+    // A lone 3 kW heat pump is under the 4.2 kW threshold.
+    assert!(layout(&lone).unwrap_err().contains("ineligible"));
     let mut split = v.clone();
     split["connections"][0]["targets"][1]["members"] = json!(["WB-a"]);
     split["connections"][0]["targets"].as_array_mut().unwrap().push(json!({"id":"other","mode":"direct","members":["WB-b"]}));

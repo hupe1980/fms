@@ -1,7 +1,7 @@
 //! Translation at the Control Measures v1 boundary for one aggregate EMS resource.
 
 use energy_api::models::electricity::{CommandControl, CommandRegular, LocationId, MaximumPowerValue, ReasonNegative, SrId};
-use fms::prelude::{Connection, ConnectionId, ControlMode, Input, MessageId, Output};
+use fms_core::prelude::{Connection, ConnectionId, ControlMode, Input, MessageId, Output};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
@@ -87,7 +87,7 @@ impl Order {
             return Err("an aggregate EMS power limit requires a continuously controllable EMS resource".into());
         }
         let sr = target.resource.as_ref().ok_or("connection has no SR-ID")?;
-        let location = LocationId::ControllableResource(SrId::new(sr.as_str()).map_err(|e| e.to_string())?);
+        let location = LocationId::ControllableResource(SrId::new(sr.as_ref()).map_err(|e| e.to_string())?);
         let from = wire_time(at)?;
         let (op, field, data, connection, msg, until, assignment) = match event {
             Output::Command(c) => {

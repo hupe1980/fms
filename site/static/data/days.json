@@ -15,7 +15,7 @@
     "day": "cold-snap",
     "estimator_mae_kw": 0.4,
     "floor_violations": 0,
-    "head": "5297dc90c440915bb6ae5d5c434a1d0e6fbe9bb86b317665747318187d911f2a",
+    "head": "f510bd7571add42db854dba9ef466fd7039aef803ce8d88b437544cc645651a2",
     "households": 96,
     "households_reduced": 54,
     "metered_share": 0.3,
@@ -52,14 +52,14 @@
     "with": {
       "congested_minutes": 0.0,
       "ev_unserved_kwh": 0.0,
-      "min_voltage": 0.97,
+      "min_voltage": 0.969,
       "peak_asset": "T1",
       "peak_loading_percent": 92.8
     },
     "without": {
       "congested_minutes": 135.0,
       "ev_unserved_kwh": 0.0,
-      "min_voltage": 0.965,
+      "min_voltage": 0.964,
       "peak_asset": "T1",
       "peak_loading_percent": 125.3
     },
@@ -81,7 +81,7 @@
     "day": "wallbox-evening",
     "estimator_mae_kw": 0.3,
     "floor_violations": 0,
-    "head": "881596c23ad38fcc51e65a396c5dedbcb493976c1d4470f6f95ab8d4d050999c",
+    "head": "66e4984d67e48286f22aac489cab311df6857cca9457a9e1e6c1be22feb2a821",
     "households": 96,
     "households_reduced": 66,
     "metered_share": 0.3,
@@ -118,14 +118,14 @@
     "with": {
       "congested_minutes": 0.0,
       "ev_unserved_kwh": 0.0,
-      "min_voltage": 0.945,
+      "min_voltage": 0.944,
       "peak_asset": "L4-01",
       "peak_loading_percent": 93.6
     },
     "without": {
       "congested_minutes": 50.0,
       "ev_unserved_kwh": 0.0,
-      "min_voltage": 0.937,
+      "min_voltage": 0.935,
       "peak_asset": "L4-01",
       "peak_loading_percent": 112.6
     },
@@ -193,7 +193,7 @@
     "day": "channel-outage",
     "estimator_mae_kw": 0.5,
     "floor_violations": 0,
-    "head": "709918e3c65b828790f8dfc2b5d1eae7445c0d45799e2461d76bf651e0078efd",
+    "head": "1c29f44d75fc4f19b719c228aa3ca8ceee23c26d0365bf134e930ab81f124d7f",
     "households": 96,
     "households_reduced": 54,
     "metered_share": 0.3,
@@ -230,14 +230,14 @@
     "with": {
       "congested_minutes": 0.0,
       "ev_unserved_kwh": 0.0,
-      "min_voltage": 0.969,
+      "min_voltage": 0.968,
       "peak_asset": "T1",
       "peak_loading_percent": 94.2
     },
     "without": {
       "congested_minutes": 130.0,
       "ev_unserved_kwh": 0.0,
-      "min_voltage": 0.965,
+      "min_voltage": 0.964,
       "peak_asset": "T1",
       "peak_loading_percent": 125.9
     },
@@ -309,7 +309,7 @@
     "day": "beyond-14a",
     "estimator_mae_kw": 0.6,
     "floor_violations": 0,
-    "head": "77aa035f2771f5bdcb3f41783779cb0e370b8b49a7c33e855cad4ab4bca6b806",
+    "head": "7c3fcc487602d8209558a4e8755d676ad7a694d8d3c58292ad190ec77853d06d",
     "households": 96,
     "households_reduced": 73,
     "metered_share": 0.3,
@@ -346,14 +346,14 @@
     "with": {
       "congested_minutes": 195.0,
       "ev_unserved_kwh": 0.0,
-      "min_voltage": 0.951,
+      "min_voltage": 0.95,
       "peak_asset": "T1",
       "peak_loading_percent": 123.2
     },
     "without": {
       "congested_minutes": 215.0,
       "ev_unserved_kwh": 0.0,
-      "min_voltage": 0.928,
+      "min_voltage": 0.925,
       "peak_asset": "T1",
       "peak_loading_percent": 160.6
     },
@@ -419,7 +419,7 @@
     "without": {
       "congested_minutes": 135.0,
       "ev_unserved_kwh": 0.0,
-      "min_voltage": 0.965,
+      "min_voltage": 0.964,
       "peak_asset": "T1",
       "peak_loading_percent": 126.0
     },

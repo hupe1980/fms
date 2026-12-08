@@ -1,10 +1,10 @@
 //! Bounded views of active-power observations. The capture and evidence log retain original rows.
-use fms::{
+use fms_adapters::feeder_export::{Event, Row};
+use fms_core::{
     command::{InputRef, ReadingTarget},
     evidence::DevelopmentFeederTick,
     state::Reading,
 };
-use fms_adapters::feeder_export::{Event, Row};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

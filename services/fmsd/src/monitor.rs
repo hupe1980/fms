@@ -6,15 +6,15 @@ mod tests;
 use crate::{intake, review, trends};
 use capture::Capture;
 use clap::Args;
-use fms::{
+use fms_adapters::{
+    feeder_export::{Event, Row},
+    iec104::{self, Observation, PointMap, SecurityEvent, Target, Transport, Update},
+};
+use fms_core::{
     command::{Cause, InputRef, ReadingTarget},
     evidence::EvidenceHead,
     prelude::*,
     state::{CongestionKind, Quality},
-};
-use fms_adapters::{
-    feeder_export::{Event, Row},
-    iec104::{self, Observation, PointMap, SecurityEvent, Target, Transport, Update},
 };
 use jiff::Timestamp;
 use prometheus_client::{
@@ -424,7 +424,7 @@ const TLS: &str = "IEC 62351-3";
 
 pub(super) async fn run(mut options: Options) -> Result<()> {
     let metrics = Metrics::default();
-    let ops = crate::ops::Ops::new("monitor", |r| metrics.register(r));
+    let ops = crate::ops::new("monitor", |r| metrics.register(r));
     crate::ops::listen(&std::mem::take(&mut options.ops), &ops).await?;
     if options.station.port() == 0 {
         return Err("give the IEC 104 station a nonzero port".into());
@@ -455,7 +455,7 @@ pub(super) async fn run(mut options: Options) -> Result<()> {
             .map_err(|e| format!("{}: {e}", dir.display()))?
         }
     };
-    let token = std::env::var("FMS_REVIEW_TOKEN").ok().filter(|t| !t.trim().is_empty()).ok_or("set FMS_REVIEW_TOKEN before monitoring a feeder")?;
+    let token = fms_service::secret("FMS_REVIEW_TOKEN")?.ok_or("set FMS_REVIEW_TOKEN (or FMS_REVIEW_TOKEN_FILE) before monitoring a feeder")?;
     let mut map_bytes = Vec::new();
     std::fs::File::open(&options.map)?.take(128 * 1024 + 1).read_to_end(&mut map_bytes)?;
     if map_bytes.len() > 128 * 1024 {
@@ -470,7 +470,7 @@ pub(super) async fn run(mut options: Options) -> Result<()> {
     let mut session = Session::new(engine, &map, Capture::new(options.capture, &model)?, now);
     session.tick(now)?;
     let (snapshot, rx) = watch::channel(session.view.clone());
-    let app = review::telemetry_router(address, &token, options.identity_header.clone(), rx)
+    let app = review::telemetry_router(address, token.expose(), options.identity_header.clone(), rx)
         .layer(axum::middleware::from_fn_with_state(Arc::clone(&ops), crate::ops::track));
     metrics.ticks.inc();
     metrics.observe(&session.view);

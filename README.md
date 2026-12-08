@@ -19,15 +19,20 @@ cargo run --locked --release -p fmsd -- serve --demo feeder-trends --port 0
 
 The first command compares the same synthetic feeder day with and without control. The second prints the local operator desk URL. Open **View active power trend** to inspect the station and premises readings. [Getting started](https://hupe1980.github.io/fms/docs/getting-started/)
 
+With Docker instead, `just demo` serves the desk at http://127.0.0.1:8787/.
+
 ## Workspace
 
 | Component | Purpose |
 |---|---|
-| [fms](https://github.com/hupe1980/fms/tree/main/crates/fms) | Decision engine, simulator and command-line tools for evidence and reporting |
+| [fms-core](https://github.com/hupe1980/fms/tree/main/crates/fms-core) | The decision core: estimation, Mindestleistung floors, limits and the evidence log. Pure: no socket, file or clock |
+| [fms](https://github.com/hupe1980/fms/tree/main/crates/fms) | The command line: simulate feeders, verify and report evidence, check rule sets and SR-IDs |
 | [fms-adapters](https://github.com/hupe1980/fms/tree/main/crates/fms-adapters) | Feeder import, IEC 104 telemetry with IEC 62351-3, Control Measures and OpenADR |
+| [fms-events](https://github.com/hupe1980/fms/tree/main/crates/fms-events) | fms's event types, classifications and JSON Schemas; CloudEvents envelopes. `no_std` without features |
+| [fms-service](https://github.com/hupe1980/fms/tree/main/crates/fms-service) | What a daemon beside fms needs: secrets, Standard Webhooks, probes and metrics, an inbox, an access gate, a clock |
 | [fmsd](https://github.com/hupe1980/fms/tree/main/services/fmsd) | Edge service with the operator desk (feeder map included), read API, MCP, signed webhooks, the flexibility market service (register and signed event inbox), probes and metrics, and offline commands such as answering an `erasure@1`. Image: `ghcr.io/hupe1980/fmsd` (amd64, arm64) |
 | [fms-lab](https://github.com/hupe1980/fms/tree/main/tools/fms-lab) | Development peers and controller rehearsals |
-| [desk](https://github.com/hupe1980/fms/tree/main/desk) | React source for the operator interface embedded in `fmsd` |
+| [web/desk](https://github.com/hupe1980/fms/tree/main/web/desk) | React source for the operator interface embedded in `fmsd` |
 
 Use `just desk` for frontend development. Run `just venv` once to install the power-flow oracle, then `just ci` for the workspace checks. [Operator guide](https://hupe1980.github.io/fms/docs/operator/) · [CLI reference](https://hupe1980.github.io/fms/docs/cli/) · [Changelog](CHANGELOG.md)
 
@@ -35,8 +40,9 @@ Use `just desk` for frontend development. Run `just venv` once to install the po
 
 fms is the platform for the grid operator's flexibility management in the [Open Utility
 Stack](https://hupe1980.github.io/open-utility-stack/), open source for energy, e-mobility
-and telco. Its services are a reference implementation: run them as they are, or build
-your own on its published crates. It speaks the stack's role contracts (`flex-request@1`,
+and telco. `fmsd` is the reference implementation: run it as it is, or build your own
+service on `fms-core`, `fms-adapters`, `fms-events` and `fms-service`
+([Build a service](https://hupe1980.github.io/fms/docs/build-a-service/)). It speaks the stack's role contracts (`flex-request@1`,
 `flex-order@1`, `flex-settlement@1`, `flex-register@1`, `flex-offer@1`), so any system
 that speaks them can work beside it or take its place. See the
 [platforms](https://hupe1980.github.io/open-utility-stack/docs/platforms/) and the

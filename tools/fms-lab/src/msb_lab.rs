@@ -15,11 +15,11 @@ use axum::{
 };
 use clap::{Args, ValueEnum};
 use energy_api::server::control_measures;
-use fms::{
+use fms_adapters::msb::{IssueError, Order, ReceiveError, Reply};
+use fms_core::{
     evidence::{DevelopmentReceipt, ReceiptStage},
     prelude::*,
 };
-use fms_adapters::msb::{IssueError, Order, ReceiveError, Reply};
 use jiff::{SignedDuration, Timestamp};
 use reqwest::{Client, redirect::Policy};
 use sha2::{Digest, Sha256};
@@ -359,7 +359,7 @@ impl Exchange {
                 return Err("deadline elapsed without a terminal business outcome".into());
             }
             if reply.reference != order.transaction()
-                || reply.location.to_string() != context.resource.as_str()
+                || reply.location.to_string() != context.resource.as_ref()
                 || reply.transaction == reply.reference
                 || Some(reply.transaction) == preliminary_transaction
             {

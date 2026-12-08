@@ -91,7 +91,7 @@ fn evidence_alone_is_retained_and_nothing_held_is_none_held() {
     let confirmed: Value = serde_json::from_str(&out).unwrap();
     for (name, value) in [
         ("type", "de.fms.erasure.confirmed"),
-        ("dataschema", "urn:open-utility-stack:erasure:1#/$defs/Confirmation"),
+        ("dataschema", "urn:open-utility-stack:erasure:1:confirmation"),
         ("id", &format!("{ERASURE}/fms")),
         ("source", "urn:fms:feeder:elm"),
         ("subject", "p-1"),

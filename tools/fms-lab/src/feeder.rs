@@ -1,9 +1,9 @@
 //! Commission the mixed feeder used in the operator and delayed-grid exercises.
-use fms::{
+use fms_adapters::feeder_export::{Event, MIXED_FEEDER, Row};
+use fms_core::{
     commission::{Commissioning, Premises},
     prelude::*,
 };
-use fms_adapters::feeder_export::{Event, MIXED_FEEDER, Row};
 use jiff::Timestamp;
 use serde::Deserialize;
 use std::collections::BTreeSet;

@@ -2454,6 +2454,222 @@
             "type": "string"
           }
         }
+      },
+      "Explanation": {
+        "type": "object",
+        "description": "A limit explained from its evidence record. With explained: false only incident, explained, sequence, de and en are present.",
+        "properties": {
+          "incident": {
+            "type": "string"
+          },
+          "explained": {
+            "type": "boolean"
+          },
+          "sequence": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Sequence of the opening evidence record."
+          },
+          "record_hash": {
+            "type": "string"
+          },
+          "connection": {
+            "type": "string"
+          },
+          "message_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit_kw": {
+            "type": "number"
+          },
+          "floor_kw": {
+            "type": "number"
+          },
+          "at_floor": {
+            "type": "boolean",
+            "description": "The computation asked for less and the limit was held at the floor."
+          },
+          "regime": {
+            "type": "string"
+          },
+          "decided_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "valid_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rule_set": {
+            "type": "string"
+          },
+          "trigger": {
+            "type": "object",
+            "properties": {
+              "cause": {
+                "type": "string",
+                "enum": [
+                  "relieve",
+                  "renew",
+                  "plan",
+                  "restore",
+                  "operator"
+                ]
+              },
+              "author": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "cause",
+              "author"
+            ]
+          },
+          "constraint": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "thermal",
+                  "voltage"
+                ]
+              },
+              "asset": {
+                "type": "string"
+              },
+              "voltage_node": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "kW",
+                  "p.u."
+                ]
+              },
+              "estimate": {
+                "type": "number"
+              },
+              "sd": {
+                "type": "number"
+              },
+              "quality": {
+                "type": "string",
+                "enum": [
+                  "pseudo",
+                  "reconciled",
+                  "measured"
+                ]
+              },
+              "threshold": {
+                "type": "number"
+              },
+              "needed": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kind",
+              "asset",
+              "voltage_node",
+              "unit",
+              "estimate",
+              "sd",
+              "quality",
+              "threshold",
+              "needed"
+            ]
+          },
+          "inputs": {
+            "type": "array",
+            "description": "The measurements the decision used, as recorded.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "connection": {
+                      "type": "string"
+                    },
+                    "asset": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "source",
+                "at",
+                "target"
+              ]
+            }
+          },
+          "floor": {
+            "type": "object",
+            "properties": {
+              "kw": {
+                "type": "number"
+              },
+              "calculation": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "clause": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Annex 1 clause the calculation cites, such as Ziff. 4.5.2."
+              }
+            },
+            "required": [
+              "kw",
+              "calculation",
+              "clause"
+            ]
+          },
+          "de": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The explanation as German sentences."
+          },
+          "en": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The explanation as English sentences."
+          }
+        },
+        "required": [
+          "incident",
+          "explained",
+          "sequence",
+          "de",
+          "en"
+        ]
       }
     }
   },
@@ -2711,6 +2927,45 @@
         },
         "x-mcp": {
           "tool": "get_incident",
+          "level": "read"
+        }
+      }
+    },
+    "/api/v1/incidents/{id}/explanation": {
+      "get": {
+        "operationId": "explain_limit",
+        "summary": "Why this limit?",
+        "description": "Explains the limit that opened an incident, read from its evidence record: the congested asset, its estimate against the threshold, the measurement inputs, the protected floor with its Annex 1 clause, validity and rule set. Every number is copied from the record; nothing is computed. An incident that did not open with a limit returns explained: false and a sentence saying so.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The explanation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Explanation"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown incident"
+          },
+          "401": {
+            "description": "Credential required"
+          }
+        },
+        "x-mcp": {
+          "tool": "explain_limit",
           "level": "read"
         }
       }

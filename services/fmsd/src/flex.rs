@@ -9,7 +9,7 @@ use crate::profiles::flex::{
 use crate::{hex, intake, review::events};
 use clap::{Args, Subcommand};
 use flexibility::{MeasurementPoint, Power, Provenance, Rounding, Schedule, Series, Window};
-use fms::{
+use fms_core::{
     congestion::{self, Assessment, Demand, IspForecast},
     model::NodeId,
     units::Kw,
@@ -162,7 +162,7 @@ fn gather(files: &[PathBuf], inboxes: &[PathBuf], schema: &str) -> Result<Vec<Gi
         events.push(Given { label: path.display().to_string(), event: serde_json::from_slice(&bounded(path, MAX_EVENT_BYTES)?)?, from_inbox: false });
     }
     for path in inboxes {
-        for (i, event) in crate::inbox::read(path, schema)?.into_iter().enumerate() {
+        for (i, event) in crate::inbox::read(path, schema).map_err(|e| e as Box<dyn std::error::Error>)?.into_iter().enumerate() {
             events.push(Given { label: format!("{} event {}", path.display(), i + 1), event, from_inbox: true });
         }
     }

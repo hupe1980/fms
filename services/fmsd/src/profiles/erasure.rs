@@ -17,7 +17,7 @@
 //!
 //! The module reads and returns documents; fmsd selects the event and builds the envelope.
 
-use fms::time::local_date;
+use fms_core::time::local_date;
 use jiff::{Timestamp, ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

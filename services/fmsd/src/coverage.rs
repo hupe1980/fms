@@ -1,5 +1,5 @@
 //! Observation accounting for a bounded feeder replay.
-use fms::{
+use fms_core::{
     prelude::ConnectionId,
     state::{Quality, Snapshot},
 };
@@ -55,7 +55,7 @@ impl Coverage {
     pub fn new(digest: String, ids: impl Iterator<Item = ConnectionId>) -> Self {
         Self {
             input_sha256: digest,
-            evidence_head: fms::evidence::GENESIS.into(),
+            evidence_head: fms_core::evidence::GENESIS.into(),
             ticks: 0,
             inactive_ticks: 0,
             ticks_with_unobserved: 0,

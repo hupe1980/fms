@@ -3,7 +3,7 @@ use crate::hex;
 use fms_adapters::ingress::{MAX_BYTES, MAX_LINE, MAX_ROWS, Observation, Operation};
 
 use clap::Args;
-use fms::{
+use fms_core::{
     engine::Output,
     evidence::{Log, ReceiptStage},
 };
@@ -115,7 +115,7 @@ fn controller(log: &Log) -> Result<Vec<Expected>> {
                 let reference = Uuid::parse_str(&r.order_reference).map_err(|_| "invalid controller order reference")?;
                 let key = (&r.connection, r.msg);
                 let order: &mut Expected = commands.get_mut(&key).ok_or("receipt without a preceding engine order")?;
-                if matches!(order.operation, Operation::Release {}) != r.release || order.resource.as_deref() != Some(r.resource.as_str()) {
+                if matches!(order.operation, Operation::Release {}) != r.release || order.resource.as_deref() != Some(r.resource.as_ref()) {
                     return Err("controller receipt differs from the commissioned order".into());
                 }
                 if r.stage == ReceiptStage::Submission {
@@ -147,7 +147,7 @@ fn controller(log: &Log) -> Result<Vec<Expected>> {
         let expected = Expected {
             evidence_seq: record.seq,
             operation,
-            resource: assignment.as_ref().and_then(|a| a.resource.as_ref()).map(|s| s.as_str().to_owned()),
+            resource: assignment.as_ref().and_then(|a| a.resource.as_ref()).map(|s| s.as_ref().to_owned()),
             stage: None,
             issue_checked_at: None,
             reference: None,

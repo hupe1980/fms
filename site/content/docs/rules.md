@@ -13,7 +13,7 @@ outside these bounds: a rule set is configuration, and configuration can be edit
 |---|---|
 | Non-public charging points, heat pumps incl. Heizstab, space cooling, storage when charging | Ziff. 2.4.1 |
 | Netzanschlussleistung **above** 4.2 kW, on low voltage | Ziff. 2.4.1 |
-| Several heat pumps (or cooling units) of one operator behind one connection are **one** SteuVE if their sum is above 4.2 kW | Ziff. 2.4.2 |
+| Several heat pumps (or cooling units) behind one connection are **one** SteuVE if their sum is above 4.2 kW, whoever operates them | Ziff. 2.4.2 |
 | Qualifying devices commissioned from 1 January 2024 participate, subject to the documented special-rights and space-use exceptions | Ziff. 3.1.b |
 | Eligible pre-2024 devices with a prior §14a reduced charge enter by 1 January 2029. Other eligible legacy devices can transfer voluntarily. Night storage retains its separate regime. | Ziff. 10.1–10.4 |
 | Technical exemption requires evidenced inability to control, unreasonable retrofit effort and commissioning by 31 December 2026 | Ziff. 10.6 |
@@ -27,6 +27,8 @@ outside these bounds: a rule set is configuration, and configuration can be edit
 | Relay (W4) | holds every SteuVE at the minimum | FNN Hinweis 2a |
 
 The operator chooses direct or EMS control per eligible unit. Each commissioned target receives a separate, whole-watt protected floor. [Mixed-premises walkthrough](@/docs/feeder-replay.md#commission-direct-and-ems-targets)
+
+fms computes the floors with [metering](https://crates.io/crates/metering)'s `grid::para14a`, the same code the energy managers in the stack use, so the floor fms documents is the floor a device enforces. A test compares both over every device mix up to the thresholds. An edition whose numbers metering cannot compute (a minimum other than 4.2 kW, a thermal threshold other than 11 kW, a GZF table without 2 to 9 devices) is refused when it is loaded.
 
 A `Limit` can only be built through the floor computation. A request below the floor is
 raised to it, and the command records that it was.

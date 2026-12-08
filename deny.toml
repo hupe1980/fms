@@ -4,6 +4,10 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    # paste: unmaintained proc-macro, compile time only; reached via gridflow → faer → gemm (fms-core's `sim` feature).
+    { id = "RUSTSEC-2024-0436", reason = "compile-time proc-macro under the optional sim feature; no maintained replacement in faer yet" },
+]
 
 [licenses]
 version = 2

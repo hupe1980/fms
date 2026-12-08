@@ -2,86 +2,30 @@
 //! and the one check for an event it receives. Envelopes are built only through [`envelope`],
 //! so an event without a declared classification or schema cannot leave; the profile mappings
 //! in `fms-adapters` return documents only.
-use serde_json::{Value, json};
+use fms_events::envelope::{Envelope, explain, to_json};
+pub use fms_events::{
+    Classification, EventType, PersonalData,
+    envelope::{Actor, Cause},
+};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 
-/// Where fms's own closed JSON Schemas are published, major in the path (CE-3):
-/// `site/static/schemas/events/v1/`. The unversioned copies one level up stay served until
-/// 2027-12-01 (CE-11); nothing is emitted with them.
-const SCHEMAS: &str = "https://hupe1980.github.io/fms/schemas/events/v1";
-
-/// CE-6, as the umbrella catalogue states it for each profile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Classification {
-    /// No person in it: a feeder incident, a flexibility request.
-    Internal,
-    /// Commercially confidential, no person: offers, orders, settlements.
-    Confidential,
-    /// About a person or a connection in a home: `confidential`, `GDPR`, `standard`.
-    PersonalConfidential,
-}
-
-/// Where an event type's `dataschema` lives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Schema {
-    /// fms's own schema, published at `SCHEMAS/<type>.json` (`…/events/v1/<type>.json`).
-    Own,
-    /// An Open Utility Stack profile (or one of its documents), by URN.
-    Profile(&'static str),
-}
-
-pub struct EventType {
-    pub name: &'static str,
-    pub schema: Schema,
-    pub classification: Classification,
-}
-
-/// Every type fmsd may emit. Subjects (CE-4): an incident's id; a flexibility request's
-/// congestion point; an order's and its settlement's `client_reference`; an erasure's subject id.
-/// A settlement's `id` is `<message_id>/<client_reference>`: one FlexSettlement message settles
-/// several orders.
+/// Every type fmsd may emit: fms's own from `fms-events`, and the stack's profiles. Subjects
+/// (CE-4): an incident's id; a flexibility request's congestion point; an order's and its
+/// settlement's `client_reference`; an erasure's subject id. A settlement's `id` is
+/// `<message_id>/<client_reference>`: one FlexSettlement message settles several orders.
 pub const TYPES: [EventType; 6] = [
-    EventType { name: "de.fms.incident.opened", schema: Schema::Own, classification: Classification::Internal },
-    EventType { name: "de.fms.incident.resolved", schema: Schema::Own, classification: Classification::Internal },
-    EventType { name: "de.fms.flex.request.sent", schema: Schema::Profile("urn:open-utility-stack:flex-request:1"), classification: Classification::Internal },
-    EventType { name: "de.fms.flex.order.sent", schema: Schema::Profile("urn:open-utility-stack:flex-order:1"), classification: Classification::Confidential },
-    EventType {
-        name: "de.fms.flex.settlement.sent",
-        schema: Schema::Profile("urn:open-utility-stack:flex-settlement:1"),
-        classification: Classification::Confidential,
-    },
-    EventType {
-        name: "de.fms.erasure.confirmed",
-        schema: Schema::Profile("urn:open-utility-stack:erasure:1#/$defs/Confirmation"),
-        classification: Classification::PersonalConfidential,
-    },
+    fms_events::INCIDENT_OPENED,
+    fms_events::INCIDENT_RESOLVED,
+    profile("de.fms.flex.request.sent", "urn:open-utility-stack:flex-request:1", Classification::Internal, None),
+    profile("de.fms.flex.order.sent", "urn:open-utility-stack:flex-order:1", Classification::Confidential, None),
+    profile("de.fms.flex.settlement.sent", "urn:open-utility-stack:flex-settlement:1", Classification::Confidential, None),
+    profile("de.fms.erasure.confirmed", "urn:open-utility-stack:erasure:1:confirmation", Classification::Confidential, Some(PersonalData::Standard)),
 ];
 
-/// What caused an event (CE-7).
-pub struct Cause<'a> {
-    pub correlation_id: &'a str,
-    pub causation_id: &'a str,
-}
-
-/// Who caused an event (CE-10, AUT-6): a person, named by `authid`, or the service on its own.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Actor {
-    /// A person who ran the command: `authtype: user`, `authid`.
-    Person(String),
-    /// The service itself (an incident it observed): neither attribute.
-    Service,
-}
-
-impl Actor {
-    /// The longest `authid` accepted, in bytes.
-    pub const MAX_ID: usize = 128;
-
-    /// A person named by `id`: 1–128 bytes, printable, no control characters, not only space.
-    pub fn person(id: &str) -> Result<Actor, String> {
-        if id.trim().is_empty() || id.len() > Self::MAX_ID || id.chars().any(char::is_control) {
-            return Err(format!("--actor: give who runs this, 1–{} printable characters", Self::MAX_ID));
-        }
-        Ok(Actor::Person(id.to_owned()))
-    }
+const fn profile(name: &'static str, dataschema: &'static str, classification: Classification, personal: Option<PersonalData>) -> EventType {
+    EventType { name, dataschema, classification, personal }
 }
 
 /// `--actor`, shared by the commands a person runs: required, from the flag or `FMS_ACTOR`.
@@ -93,62 +37,30 @@ pub struct ActorArg {
 }
 
 fn parse_actor(id: &str) -> Result<Actor, String> {
-    Actor::person(id)
+    Actor::person(id).map_err(|e| format!("--actor: {e}"))
 }
 
-/// A structured CloudEvent of a declared type; `subject` is also the partition key (CE-5).
-/// The actor is required, so no person-caused event can leave unnamed (CE-10).
+/// A structured CloudEvent of a declared type, built by `fms-events` on cloudevents-kit:
+/// `subject` is also the partition key (CE-5), the classification is the type's (CE-6) and
+/// the actor is required, so no person-caused event can leave unnamed (CE-10).
 #[allow(clippy::too_many_arguments, reason = "every CloudEvent attribute the catalogue requires, none optional by accident")]
 pub fn envelope(
     name: &str,
     id: &str,
     source: &str,
     subject: &str,
-    time: impl serde::Serialize,
+    time: jiff::Timestamp,
     data: Value,
     cause: Option<&Cause<'_>>,
     actor: &Actor,
 ) -> Result<Value, String> {
     let declared = TYPES.iter().find(|t| t.name == name).ok_or_else(|| format!("{name} is not a declared event type"))?;
-    let dataschema = match declared.schema {
-        Schema::Own => format!("{SCHEMAS}/{name}.json"),
-        Schema::Profile(urn) => urn.to_owned(),
-    };
-    let mut event = json!({
-        "specversion": "1.0",
-        "id": id,
-        "source": source,
-        "type": name,
-        "dataschema": dataschema,
-        "subject": subject,
-        "partitionkey": subject,
-        "time": time,
-        "datacontenttype": "application/json",
-        "data": data,
-    });
-    let attrs = event.as_object_mut().ok_or("an envelope is an object")?;
-    match declared.classification {
-        Classification::Internal => {
-            attrs.insert("dataclassification".into(), "internal".into());
-        }
-        Classification::Confidential => {
-            attrs.insert("dataclassification".into(), "confidential".into());
-        }
-        Classification::PersonalConfidential => {
-            attrs.insert("dataclassification".into(), "confidential".into());
-            attrs.insert("dataregulation".into(), "GDPR".into());
-            attrs.insert("datacategory".into(), "standard".into());
-        }
-    }
+    let mut e = Envelope::new(declared, id, source, subject, time, data, actor.clone());
     if let Some(c) = cause {
-        attrs.insert("correlationid".into(), c.correlation_id.into());
-        attrs.insert("causationid".into(), c.causation_id.into());
+        e = e.cause(*c);
     }
-    if let Actor::Person(id) = actor {
-        attrs.insert("authtype".into(), "user".into());
-        attrs.insert("authid".into(), id.as_str().into());
-    }
-    Ok(event)
+    let event = e.build().map_err(|r| explain(&r))?;
+    serde_json::from_slice(&to_json(&event)).map_err(|e| e.to_string())
 }
 
 /// W3C Trace Context: the trace an event or a request belongs to and the span that made it.
@@ -218,8 +130,9 @@ pub struct Inbound {
     pub data: Value,
 }
 
-/// Select `event` by `dataschema` alone (G2, CE-3), never by sender or `type`, and refuse a
-/// missing or unknown classification (CE-6), as the extension requires.
+/// Select `event` by `dataschema` alone (G2, CE-3), never by sender or `type`, read it as a
+/// CloudEvent within cloudevents-kit's limits, and refuse a missing or unknown classification
+/// (CE-6).
 pub fn accept(event: &Value, schema: &str) -> Result<Inbound, String> {
     let attr = |name: &str| event.get(name).and_then(Value::as_str);
     if attr("specversion") != Some("1.0") {
@@ -228,22 +141,11 @@ pub fn accept(event: &Value, schema: &str) -> Result<Inbound, String> {
     if attr("dataschema") != Some(schema) {
         return Err(format!("dataschema: {:?} is not {schema}", attr("dataschema")));
     }
-    for (name, known) in [
-        ("dataclassification", &["public", "internal", "confidential", "restricted"][..]),
-        ("dataregulation", &["GDPR"][..]),
-        ("datacategory", &["standard", "sensitive", "special-category"][..]),
-    ] {
-        match (event.get(name), name) {
-            (None, "dataclassification") => return Err("dataclassification: the event declares no classification".into()),
-            (None, _) => {}
-            (Some(v), _) if v.as_str().is_some_and(|v| known.contains(&v)) => {}
-            (Some(v), _) => return Err(format!("{name}: {v} is not a value fms recognises")),
-        }
-    }
-    let id = attr("id").filter(|s| !s.trim().is_empty()).ok_or("id: the event has no id")?;
-    let data = event.get("data").cloned().ok_or("data: the event carries no document")?;
+    let bytes = serde_json::to_vec(event).map_err(|e| e.to_string())?;
+    let read = fms_events::envelope::open(&bytes).map_err(|r| explain(&r))?;
+    let data = read.data_as::<Value>().map_err(|r| explain(&r))?;
     let trace = attr("traceparent").and_then(Trace::parse);
-    Ok(Inbound { id: id.to_owned(), correlation_id: attr("correlationid").map(str::to_owned), trace, data })
+    Ok(Inbound { id: read.id().to_owned(), correlation_id: attr("correlationid").map(str::to_owned), trace, data })
 }
 
 #[cfg(test)]
@@ -253,30 +155,30 @@ mod tests {
 
     type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
-    fn at<'a>(e: &'a Value, name: &str) -> Option<&'a str> {
+    fn attr<'a>(e: &'a Value, name: &str) -> Option<&'a str> {
         e.get(name).and_then(Value::as_str)
+    }
+
+    fn at(t: &str) -> jiff::Timestamp {
+        t.parse().unwrap_or_default()
     }
 
     #[test]
     fn own_types_have_a_closed_published_schema_and_undeclared_types_are_refused() -> Result {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../site/static/schemas/events");
-        let read = |path: PathBuf| -> std::result::Result<Value, Box<dyn std::error::Error>> { Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?) };
-        for t in TYPES.iter().filter(|t| t.schema == Schema::Own) {
-            let schema = read(root.join("v1").join(format!("{}.json", t.name)))?;
-            let mut unversioned = read(root.join(format!("{}.json", t.name)))?;
-            if let (Some(o), Some(id)) = (unversioned.as_object_mut(), schema.get("$id")) {
-                o.insert("$id".into(), id.clone());
-            }
-            assert_eq!(unversioned, schema, "the deprecated copy of {} is the same schema", t.name);
-            assert_eq!(schema.get("$id").and_then(Value::as_str), Some(format!("{SCHEMAS}/{}.json", t.name).as_str()));
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../site/static/schemas/events/v1");
+        for t in &fms_events::ALL {
+            let schema: Value = serde_json::from_str(fms_events::schema(t).ok_or("no schema")?)?;
+            let published: Value = serde_json::from_str(&std::fs::read_to_string(root.join(format!("{}.json", t.name)))?)?;
+            assert_eq!(published, schema, "the site publishes the crate's schema of {}", t.name);
+            assert_eq!(schema.get("$id").and_then(Value::as_str), Some(t.dataschema));
             assert_eq!(schema.get("additionalProperties"), Some(&Value::Bool(false)), "{} is closed", t.name);
-            let event = envelope(t.name, "i.1.opened", "urn:fms:input:x", "i", "2026-11-29T00:00:00Z", json!({}), None, &Actor::Service)?;
-            assert_eq!(at(&event, "dataclassification"), Some("internal"));
+            let event = envelope(t.name, "i.1.opened", "urn:fms:input:x", "i", at("2026-11-29T00:00:00Z"), json!({}), None, &Actor::Service)?;
+            assert_eq!(attr(&event, "dataclassification"), Some("internal"));
             assert_eq!((event.get("authtype"), event.get("authid")), (None, None), "the service names no person");
             assert_eq!(event.get("dataschema"), schema.get("$id"));
             assert_eq!(event.get("partitionkey"), event.get("subject"));
         }
-        assert!(envelope("de.fms.incident.reopened", "x", "s", "i", "t", json!({}), None, &Actor::Service).is_err());
+        assert!(envelope("de.fms.incident.reopened", "x", "s", "i", jiff::Timestamp::UNIX_EPOCH, json!({}), None, &Actor::Service).is_err());
         Ok(())
     }
 
@@ -292,20 +194,32 @@ mod tests {
             "m-1",
             "urn:fms",
             reference,
-            "2026-11-30T10:00:00Z",
+            at("2026-11-30T10:00:00Z"),
             order.clone(),
             Some(&cause),
             &Actor::person("jana.schulz")?,
         )?;
-        assert_eq!((at(&e, "authtype"), at(&e, "authid")), (Some("user"), Some("jana.schulz")));
-        assert_eq!((at(&e, "dataschema"), at(&e, "dataclassification")), (Some("urn:open-utility-stack:flex-order:1"), Some("confidential")));
-        assert_eq!((at(&e, "dataregulation"), at(&e, "causationid")), (None, Some("offer-7")));
-        let e = envelope("de.fms.flex.request.sent", "m-0", "urn:fms", "cp", "2026-11-30T10:00:00Z", json!({}), None, &Actor::Service)?;
-        assert_eq!((at(&e, "dataclassification"), e.get("correlationid")), (Some("internal"), None));
-        let e = envelope("de.fms.erasure.confirmed", "e/fms", "urn:fms", "party-1", "2026-11-30T10:00:00Z", json!({}), None, &Actor::Service)?;
-        let personal = (at(&e, "dataclassification"), at(&e, "dataregulation"), at(&e, "datacategory"));
+        assert_eq!((attr(&e, "authtype"), attr(&e, "authid")), (Some("user"), Some("jana.schulz")));
+        assert_eq!((attr(&e, "dataschema"), attr(&e, "dataclassification")), (Some("urn:open-utility-stack:flex-order:1"), Some("confidential")));
+        assert_eq!((attr(&e, "dataregulation"), attr(&e, "causationid")), (None, Some("offer-7")));
+        let e = envelope("de.fms.flex.request.sent", "m-0", "urn:fms", "cp", at("2026-11-30T10:00:00Z"), json!({}), None, &Actor::Service)?;
+        assert_eq!((attr(&e, "dataclassification"), e.get("correlationid")), (Some("internal"), None));
+        let e = envelope("de.fms.erasure.confirmed", "e/fms", "urn:fms", "party-1", at("2026-11-30T10:00:00Z"), json!({}), None, &Actor::Service)?;
+        let personal = (attr(&e, "dataclassification"), attr(&e, "dataregulation"), attr(&e, "datacategory"));
         assert_eq!(personal, (Some("confidential"), Some("GDPR"), Some("standard")));
-        assert_eq!(at(&e, "dataschema"), Some("urn:open-utility-stack:erasure:1#/$defs/Confirmation"));
+        assert_eq!(attr(&e, "dataschema"), Some("urn:open-utility-stack:erasure:1:confirmation"));
+        Ok(())
+    }
+
+    /// D-025: CloudEvents types `dataschema` as an absolute URI; cloudevents-kit refuses one
+    /// with a fragment, so no declared type may carry one.
+    #[test]
+    fn no_dataschema_has_a_fragment() -> Result {
+        for t in &TYPES {
+            let e = envelope(t.name, "x", "urn:fms", "s", at("2026-12-08T00:00:00Z"), json!({}), None, &Actor::Service)?;
+            let schema = attr(&e, "dataschema").ok_or("dataschema")?;
+            assert!(!schema.contains('#'), "{}: {schema}", t.name);
+        }
         Ok(())
     }
 
@@ -334,7 +248,7 @@ mod tests {
         let child = t.child("order-1");
         assert_eq!((child.trace_id, child == t.child("order-1"), child.span_id == t.span_id), (t.trace_id, true, false));
         let e = traced(json!({"id": "x"}), Some(&child));
-        assert_eq!(at(&e, "traceparent").map(|s| s.starts_with("00-4bf92f3577b34da6a3ce929d0e0e4736-")), Some(true));
+        assert_eq!(attr(&e, "traceparent").map(|s| s.starts_with("00-4bf92f3577b34da6a3ce929d0e0e4736-")), Some(true));
         assert_eq!(traced(json!({"id": "x"}), None).get("traceparent"), None, "no trace, no attribute");
         Ok(())
     }

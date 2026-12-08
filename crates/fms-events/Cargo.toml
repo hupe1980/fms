@@ -1,0 +1,28 @@
+[package]
+name = "fms-events"
+description = "The events of the FMS Flexibilitätsmanagementsystem: types, classifications, JSON Schemas and a CloudEvents envelope"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["cloudevents", "energy", "flexibility", "dso", "events"]
+categories = ["no-std", "encoding"]
+include = ["/src/**", "/schemas/**", "/README.md"]
+
+[features]
+## Build, open and check CloudEvents of these types (cloudevents-kit, serde_json, jiff).
+envelope = ["dep:cloudevents-kit", "dep:serde_json", "dep:jiff"]
+
+[dependencies]
+cloudevents-kit = { version = "0.2", default-features = false, features = ["json", "jiff"], optional = true }
+serde_json = { workspace = true, optional = true }
+jiff = { workspace = true, optional = true }
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

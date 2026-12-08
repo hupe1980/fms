@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -72,12 +73,35 @@ def partial_delivery_demo(binary, directory):
         (["--bundle", "private.json"], "FMS_REVIEW_TOKEN"),
         (["--demo", "partial-delivery", "--public-origin", "https://desk.example"], "FMS_REVIEW_TOKEN"),
         (["--demo", "partial-delivery", "--stations", "private.json"], "FMS_REVIEW_TOKEN"),
+        (["--bind-all"], "--demo"),
+        (["--demo", "partial-delivery", "--bind-all"], "fixed --port"),
+        (["--demo", "partial-delivery", "--bind-all", "--public-origin", "https://desk.example"], "cannot be used with"),
     ]:
         result = subprocess.run(
             [binary, "serve", "--port", "0", *flags], cwd=directory, env=env,
             capture_output=True, text=True, encoding="utf-8", timeout=5,
         )
         assert result.returncode and diagnostic in result.stderr, (flags, result.stderr)
+
+    # In a container the demo listens on every interface but answers only to 127.0.0.1:PORT.
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    container = subprocess.Popen(
+        [binary, "serve", "--demo", "partial-delivery", "--port", str(port), "--bind-all"],
+        cwd=directory, env=env, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+    )
+    try:
+        assert container.stderr.readline().strip() == f"FMS operator workspace at http://127.0.0.1:{port}/"
+        assert fetch(f"http://127.0.0.1:{port}/api/v1/feeder", headers={})[0].get_content_type() == "application/json"
+        try:
+            fetch(f"http://127.0.0.1:{port}/api/v1/feeder", headers={"Host": f"evil.example:{port}"})
+            raise AssertionError("a foreign Host reached the demo desk")
+        except HTTPError as e:
+            assert e.code == 403
+    finally:
+        container.terminate()
+        container.wait(timeout=5)
 
     server = subprocess.Popen(
         [binary, "serve", "--demo", "partial-delivery", "--port", "0"],

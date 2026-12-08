@@ -1,5 +1,5 @@
 //! Minimal receiver-side observations. Both capture and offline import use this format.
-use fms::model::SrId;
+use fms_core::model::SrId;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

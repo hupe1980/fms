@@ -9,6 +9,6 @@
 !services/**
 !tools/
 !tools/**
-!desk/dist/
-!desk/dist/**
+!web/desk/dist/
+!web/desk/dist/**
 **/target

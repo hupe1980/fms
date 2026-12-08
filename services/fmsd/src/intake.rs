@@ -2,12 +2,12 @@
 pub(super) mod compare;
 
 use crate::hex;
-use fms::{
+use fms_adapters::feeder_export::{Event, Row};
+use fms_core::{
     command::{InputRef, ReadingTarget},
     commission::{Commissioning, Premises},
     prelude::*,
 };
-use fms_adapters::feeder_export::{Event, Row};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

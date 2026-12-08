@@ -1,6 +1,6 @@
 +++
 title = "Ask the flexibility market"
-description = "Turn a day-ahead congestion forecast into a UFTP flexibility request, take the aggregators' offers into an inbox, order the cheapest that cover the need and settle what was delivered."
+description = "Turn a day-ahead congestion forecast into a UFTP flexibility request, order the cheapest aggregator offers and settle what was delivered."
 weight = 17
 +++
 

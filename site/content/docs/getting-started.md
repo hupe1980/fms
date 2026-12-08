@@ -4,6 +4,14 @@ description = "Run the operator desk, simulate a feeder day and verify the evide
 weight = 1
 +++
 
+## Run the demo in a container
+
+```sh
+just demo        # or: docker compose -f deploy/compose.yaml up --wait
+```
+
+Open <http://127.0.0.1:8787/>. The container serves a synthetic feeder replay, needs no token and answers only on your machine's loopback. `just demo-down` stops it; `just demo build` builds the image from source. `just doctor` lists any tool you are missing.
+
 ## Build from source
 
 With Rust 1.96 or newer, run these commands from the workspace root. The desk includes a synthetic feeder and two recorded EMS responses.

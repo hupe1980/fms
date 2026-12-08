@@ -12,8 +12,8 @@ use energy_api::{
     models::electricity::{CommandControl, LocationId, ReasonNegative},
     server::control_measures::{self, ControlMeasuresHandler},
 };
-use fms::{prelude::*, sim};
 use fms_adapters::msb::{Order, Reply};
+use fms_core::{prelude::*, sim};
 use jiff::Timestamp;
 use std::{
     error::Error as StdError,

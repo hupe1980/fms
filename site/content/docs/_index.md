@@ -1,5 +1,6 @@
 +++
 title = "Documentation"
+description = "Run, integrate and check FMS: the operator desk, feeder import, live telemetry, evidence, the flexibility market, benchmarks and the Rust crates."
 sort_by = "weight"
 +++
 
@@ -21,9 +22,10 @@ sort_by = "weight"
 - [Protocol lab](@/docs/protocol-lab.md) — exercise Control Measures and OpenADR with local peers.
 - [Chronix](@/docs/chronix.md) — query the exported time series.
 - [Shift handover](@/docs/desk-pilot.md) — rehearse evidence handoff and measure fleet lookup times.
+- [Benchmarks](@/docs/benchmark.md) — the estimate against an AC power flow and the FNN bounds; limits on measured FeederBW load.
 
 ## Understand the engine
 
 - [Control cycle](@/docs/how-it-works.md) · [Grid state estimation](@/docs/grid-state.md) · [Control decisions](@/docs/decision.md)
 - [Regulatory rules](@/docs/rules.md) · [Floor calculator](@/floor.md) · [Security controls](@/docs/security.md)
-- [Command reference](@/docs/cli.md) · [Rust library](@/docs/library.md)
+- [Command reference](@/docs/cli.md) · [Rust library](@/docs/library.md) · [Build a service](@/docs/build-a-service.md)

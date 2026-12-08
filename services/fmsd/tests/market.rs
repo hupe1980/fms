@@ -196,7 +196,7 @@ async fn partners_read_the_register_and_deliver_to_the_inbox() {
     fresh["id"] = json!("agr-offer-2");
     let fresh = serde_json::to_vec(&fresh).unwrap();
     let stranger = Webhook::new(&secret(9)).unwrap();
-    for (key, at, why) in [(None, now, "missing"), (Some(&stranger), now, "does not verify"), (Some(&agr), now - 301, "301 s")] {
+    for (key, at, why) in [(None, now, "missing"), (Some(&stranger), now, "does not verify"), (Some(&agr), now - 301, "s from the receiver's clock")] {
         let (status, problem) = deliver(ca, port, key, at, &fresh).await;
         assert_eq!(status, 401, "{why}: {problem}");
         assert!(problem["detail"].as_str().unwrap().contains(why), "{problem}");
@@ -207,7 +207,7 @@ async fn partners_read_the_register_and_deliver_to_the_inbox() {
     let big = vec![b' '; 1024 * 1024 + 1];
     assert_eq!(deliver(ca, port, Some(&agr), now, &big).await.0, 413);
     let mut erasure = offer.clone();
-    erasure["dataschema"] = json!("urn:open-utility-stack:erasure:1#/$defs/Confirmation");
+    erasure["dataschema"] = json!("urn:open-utility-stack:erasure:1:confirmation");
     erasure["id"] = json!("an-erasure-confirmation");
     assert_eq!(deliver(ca, port, Some(&agr), now, &serde_json::to_vec(&erasure).unwrap()).await, (202, json!({"outcome": "ignored", "kept": false})));
 

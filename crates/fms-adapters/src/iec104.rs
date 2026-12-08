@@ -1,12 +1,12 @@
 //! Receive commissioned IEC 60870-5-104 active-power measurements for a shadow feeder, in
 //! plaintext from a protected local forward or over IEC 62351-3 mutual TLS. Receive only: this
 //! module never sends a command to a station.
-use fms::{
+use fms_core::{
     prelude::{Kw, Reading},
     state::Measurement,
 };
 use iec60870::{
-    Client, SessionEvent,
+    Backoff, Client, SessionEvent,
     prelude::{Cause, Event, Point, Value},
     station::Timestamp as WireTime,
     tls::{TlsClientConfig, TlsError},
@@ -241,8 +241,13 @@ pub enum Update {
     Sample(Observation),
 }
 
+/// Reconnect delays: 1 s doubling to 60 s, jitter 0.5. Pinned here, not left to the library's
+/// default, because it decides how a whole station area comes back after a network outage.
+pub const RECONNECT: Backoff = Backoff::new(std::time::Duration::from_secs(1), std::time::Duration::from_secs(60)).with_jitter(0.5);
+
 /// Connect to the explicitly configured RTU, receive monitoring points and reconnect after link
-/// loss, waiting 1 s and doubling to 60 s. The session never interrogates: a reply without a
+/// loss, waiting 1 s and doubling to 60 s, half of each wait random ([`RECONNECT`]) so a station
+/// area's links do not return in step after a shared outage. The session never interrogates: a reply without a
 /// time tag would withdraw a good reading. The bounded sender applies backpressure. Dropping
 /// its receiver stops connection attempts and I/O. The caller validates the point map and
 /// commissions every target before starting this task.
@@ -252,7 +257,7 @@ pub async fn run(endpoint: SocketAddr, transport: Transport, map: PointMap, tx: 
         Transport::Tls { config, server_name } => Client::builder().tls(&server_name, config),
     };
     // `listen` hands out no session handle, so nothing here can send a request to the station.
-    let mut events = builder.session(endpoint).listen();
+    let mut events = builder.session(endpoint).backoff(RECONNECT).listen();
     let receive = async {
         let mut up = None;
         while let Some(event) = events.next().await {

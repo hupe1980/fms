@@ -16,8 +16,10 @@ weight = 8
 | `fms publish review --manifest FILE --json` | Review one reporting month. Check the returned status and blockers before export. |
 | `fms publish export --manifest FILE --approval NAME --out NEW.csv` | Export an approved, reconciled field month. |
 | `fms sr-id ID` | Validate or complete a market resource identifier. |
+| `fms bench accuracy --seeds 3` | Measure the grid-state estimate against an AC power flow and the FNN bounds. Exit 1 when one fails. |
+| `fms bench feeder --load F168.csv --meta META.csv --out DIR` | Run limits on a measured FeederBW feeder-head load, with and without control. |
 
-[Reporting inputs and approval](@/docs/evidence.md#review-a-reporting-month) · [Reference days](@/docs/simulator.md)
+[Reporting inputs and approval](@/docs/evidence.md#review-a-reporting-month) · [Reference days](@/docs/simulator.md) · [Benchmarks](@/docs/benchmark.md)
 
 ## Edge service
 
@@ -40,6 +42,9 @@ weight = 8
 | `--actor ID` | On `flex` and `erasure`, required: who runs the command, recorded as each event's `authid` (CE-10). Or set `FMS_ACTOR`. |
 | `--identity-header NAME` | On `serve` and `monitor`: require the authenticating proxy's header naming the person, show them in the desk and log each API request. [Name the operator](@/docs/operator.md#name-the-operator) |
 | `--ops-listen ADDR` | On `serve`, `monitor` and `market`: serve `/livez`, `/readyz` and `/metrics` for an orchestrator. [Probes and metrics](@/docs/operator.md#probes-and-metrics) |
+| `fmsd probe [ADDR]` | Exit 0 when the ops listener at ADDR (default 127.0.0.1:9464) is ready: a container healthcheck. |
+| `--bind-all` | On `serve --demo` with a fixed `--port`: listen on every interface of a container; the desk still answers only to `127.0.0.1:PORT`. |
+| `FMS_REVIEW_TOKEN_FILE`, `FMS_WEBHOOK_SECRET_FILE` | Read the secret from a mounted file instead of the variable; both set is refused. |
 
 [Feeder import](@/docs/feeder-import.md) · [Commissioning and replay](@/docs/feeder-replay.md) · [Live telemetry](@/docs/telemetry.md) · [Flexibility market](@/docs/flexibility-market.md)
 
