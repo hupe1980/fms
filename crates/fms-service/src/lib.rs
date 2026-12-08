@@ -1,4 +1,4 @@
-//! What a daemon beside fms needs, and what `fmsd` is built on: [`secret`]s read from the
+//! What a daemon beside fms needs, and what `fmsd` is built on: [`secret`](mod@secret)s read from the
 //! environment or a file, [`webhook`] signing and verification after Standard Webhooks,
 //! [`ops`] probes and OpenMetrics, an append-only JSON Lines [`inbox`], an [`access`] gate,
 //! a [`clock`] that can be simulated, [`shutdown`] on SIGTERM and RFC 9457 [`problem`]s.

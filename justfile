@@ -92,7 +92,7 @@ venv:
 
 # ⚡ The estimator against pandapower's AC power flow — absence of pandapower is a failure
 oracle:
-    FMS_REQUIRE_ORACLES=1 cargo test --release --test grid_oracle -- --nocapture
+    FMS_REQUIRE_ORACLES=1 cargo test --release -p fms-core --features sim --test grid_oracle -- --nocapture
 
 # 🦀 Build on the minimum supported Rust version
 msrv:

@@ -38,7 +38,7 @@ Power Grid Model, loads it near its rating, and solves the full AC equations in 
 
 ```console
 $ pip install pandapower power-grid-model
-$ FMS_REQUIRE_ORACLES=1 cargo test --release -p fms-core --test grid_oracle -- --nocapture
+$ FMS_REQUIRE_ORACLES=1 cargo test --release -p fms-core --features sim --test grid_oracle -- --nocapture
 ```
 
 In the simulator, the truth is an AC power flow. There the transformer estimate is within
