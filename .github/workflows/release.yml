@@ -185,7 +185,7 @@ jobs:
           toolchain: stable
       - name: CycloneDX 1.6 SBOMs of the fms and fmsd binaries
         run: |
-          cargo install --locked cargo-cyclonedx@0.5
+          cargo install --locked cargo-cyclonedx@0.5.10
           cargo cyclonedx --format json --spec-version 1.6 --override-filename sbom
           cp crates/fms/sbom.json artifacts/fms.cdx.json
           cp services/fmsd/sbom.json artifacts/fmsd.cdx.json

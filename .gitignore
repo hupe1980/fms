@@ -60,3 +60,4 @@ __pycache__/
 
 # Private certificates for the documented local Control Measures rehearsal.
 /.fms-msb-lab/
+sbom.json
