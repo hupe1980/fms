@@ -1,6 +1,6 @@
 +++
 title = "Evidence"
-description = "Verify a recorded decision, explain it to a customer and review a reporting month."
+description = "Verify a recorded decision, document each measure for BK6-22-300 and review a reporting month."
 weight = 6
 +++
 
@@ -43,6 +43,43 @@ For each reduction it shows:
 - when the simulated Steuerbox acknowledged it. In field use, the DSO must establish what the partner response attests.
 
 Nothing about other connections appears.
+
+## Document each measure
+
+BK6-22-300 Anlage 1 Ziff. 7.1 asks the DSO to document every measure: what triggered it, whom it
+addressed and how deeply, and to keep that for two years after it ended (Ziff. 7.3).
+`fms publish document` writes that documentation for one reporting month, from the same
+manifest, evidence log and register as the review:
+
+```sh
+fms publish document --manifest day/reporting-month.json --out day/measures.md
+```
+
+```text
+### M001 · 14.10.2026 18:10 – 14.10.2026 22:45 · netzorientiert · Auslastung von L4-01
+
+Anlass: Schätzwert 177,8 kW (σ 1,8) gegen Grenze 171,0 kW; benötigte Entlastung 15,4 kW.
+Regelwerk bk6-22-300/netzorientiert; 9 Messwerte; Nachweis #1.
+
+| Steuerbare Ressource | SR-ID | tiefste Grenze | Mindestleistung | installiert | Intensität | von | bis | Dauer |
+| H401a | – | 7,6 kW | 7,6 kW | 19,0 kW | 60,2 % | 14.10.2026 18:10 | 14.10.2026 22:45 | 4,58 h |
+…
+```
+
+- **A measure** is one constraint's episode: every limit on the same asset, node or operator
+  instruction, under one regime, whose intervals overlap, is one measure. Its trigger is the
+  first limit's reason, with the evidence sequence to reopen it.
+- **Addressees** are the controlled resources with their SR-ID, deepest limit, floor, installed
+  power, intensity (the share of installed power above the floor that was withheld) and hours.
+- **Retention**: each measure states the date it may be erased, two German calendar years after
+  its end; the erasure confirmation uses the same date.
+- **Präventiv** limits are checked per Netzbereich against Ziff. 10.5: within 24 months of the
+  area's first präventiv use and not after 31.12.2028, at most two hours a day. A breach, or an
+  addressee missing from the register, is a finding, and the command exits 1.
+
+The document is German Markdown, the same bytes for the same inputs; `--json` gives the same
+content for a machine. `--out` never overwrites a file and writes it readable by its owner only,
+because it names connections.
 
 ## Review a reporting month
 

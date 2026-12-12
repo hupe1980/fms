@@ -1,6 +1,6 @@
 +++
 title = "Decision"
-description = "How the engine allocates reductions, restores demand and reports a remaining shortfall."
+description = "How the engine shares a reduction under a named curtailment rule, restores demand and reports a remaining shortfall."
 weight = 5
 +++
 
@@ -21,6 +21,27 @@ publication reports.
 α is solved each cycle against the *unconstrained* projection: the measured flow, plus what every
 reduced household would draw back if released. The target is `trigger · rating · (1 − margin)`.
 When several controllers want the same household, it takes the deepest.
+
+## The rule, named
+
+The formula above is one curtailment rule, Kalai–Smorodinsky: between a *fallback* the law
+guarantees (the Mindestleistung) and a *utopia* each SteuVE would claim if the grid need not be
+shared, everyone keeps the same share λ = 1 − α of the gap (Shilov, Matt and Bolognani,
+arXiv 2612.08945). Fair curtailment schemes differ only in these two points. The fallback is
+fixed by § 14a; the utopia is the operator's choice, and the bundle names it:
+
+```json
+"curtailment": {"utopia": "demand", "version": "2026-12-12"}
+```
+
+- **`installed`** (the default): the same share of the installed headroom, whether a household
+  draws it or not. A household drawing little is cut only once the share reaches its draw.
+- **`demand`**: the same share of what each household actually draws above its floor, as
+  estimated. Relief starts with the first step, and nobody's limit is above their draw.
+
+Any fallback other than `mindestleistung` is refused when the bundle is loaded. With a rule other
+than the default, every limit names it in its reason (`kalai-smorodinsky/mindestleistung→demand@2026-12-12`),
+`fmsd commission` states it, and **Why this limit?** says which rule shared the reduction.
 
 ## Back, step by step
 

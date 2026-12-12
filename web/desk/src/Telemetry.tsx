@@ -417,6 +417,21 @@ export function Telemetry() {
               Snapshot · <Stamp at={data.updated_at} />
             </small>
             {data.diagnostic && <p className="telemetry-notice">{data.diagnostic}</p>}
+            {data.msb ? (
+              <p className="telemetry-transport" title="Commissioned MSB (Control Measures)">
+                MSB {new URL(data.msb.destination).host} · {data.msb.sent} sent · {data.msb.accepted} accepted
+                · {data.msb.confirmed} confirmed
+                {data.msb.refused > 0 && ` · ${data.msb.refused} refused`}
+                {data.msb.withheld > 0 && ` · ${data.msb.withheld} withheld`}
+                {data.msb.unresolved > 0 && ` · ${data.msb.unresolved} unresolved`}
+                {data.msb.last_issue_seconds != null &&
+                  ` · last issue ${Math.round(data.msb.last_issue_seconds)} s of 300 s`}
+              </p>
+            ) : (
+              <p className="telemetry-transport" title="Nothing is sent without --msb">
+                Shadow only · nothing is sent
+              </p>
+            )}
             <Readings
               key={JSON.stringify([data.feeder, data.topology_revision, data.source])}
               snapshot={data}

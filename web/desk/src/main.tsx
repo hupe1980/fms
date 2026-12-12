@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { ControlProfile } from "./ControlProfile";
 import { Coverage } from "./Coverage";
 import { DeskHeader } from "./DeskHeader";
-import { Activity, Configuration, MasterData, MissingModel } from "./Feeder";
+import { Activity, Configuration, Determinability, MasterData, MissingModel } from "./Feeder";
 import { Investigation } from "./Investigation";
 import { Network } from "./Network";
 import {
@@ -361,6 +361,7 @@ function Workspace({ url }: { url: URL }) {
               head={feeder.data.source.head}
               digest={feeder.data.source.input_sha256 ?? null}
             />
+            <Determinability view={feeder.data} />
             <Activity view={feeder.data} />
           </>
         )}

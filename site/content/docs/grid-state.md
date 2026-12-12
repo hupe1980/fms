@@ -1,6 +1,6 @@
 +++
 title = "Grid state"
-description = "How FMS estimates load and voltage, accounts for losses and rejects implausible measurements."
+description = "How FMS estimates load and voltage, rejects implausible measurements, and limits nobody when the grid state is not determinable under VDE FNN Table 1."
 weight = 4
 +++
 
@@ -51,14 +51,25 @@ of U<sub>n</sub> ([Benchmarks](@/docs/benchmark.md)).
 
 The estimate of every asset carries its σ. fms calls it *determined* when 2.326 σ — the 99th
 percentile — is within 10 % of the rating, or within 2 % for voltage, as FNN Hinweis 2e asks. An
-undetermined asset gets no new netzorientierte reduction. The report shows the metered share
-against the 2e table for a radial feeder:
+undetermined asset gets no new netzorientierte reduction.
+
+Before that, the feeder as a whole must be determinable. The FNN Hinweis's table for a radial
+feeder says how many connections must deliver fresh TAF 10 values, depending on what the
+Ortsnetzstation measures:
 
 | At the Ortsnetzstation | Share of connections that must deliver TAF 10 values |
 |---|---|
 | every LV feeder measured | 15 % |
 | the transformer total | 30 % |
 | nothing | 70 % |
+
+Below the share, the grid state is *not determinable*: fms limits nobody, and one
+`NotDeterminable` alarm names the setup, the share and what is required. A refused transformer
+reading does not count as a station measurement. When the share is reached again, a
+`Determinable` alarm closes it. The desk shows the feeder's setup and share above its activity.
+Limits already sent run to their end; none is renewed while the feeder is not determinable. On
+the reference day `dark-station` half the connections are metered and the station measures
+nothing: no limit, one alarm.
 
 ## Bad data
 

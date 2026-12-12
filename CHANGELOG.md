@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.10.0] — 2026-12-12
+
+### Added
+
+- `fmsd monitor --msb FILE` sends limits and releases to a commissioned MSB over Control Measures: mutual TLS, a TR-03116-3 content signature, `initialTransactionId` on a retry, no redirect, no proxy. ⚠ What reaches a device: with `--msb` the destination receives real orders; without it nothing is sent. Answers arrive on a callback listener that requires a client certificate. The desk shows each order's receipts and timing; metrics `fms_dispatch_issue_seconds`, `fms_dispatch_answer_seconds`, `fms_dispatch_unresolved_total`.
+- `fms_adapters::msb::client` (feature `control-measures`): `MsbConfig`, `Sender` and the callback router.
+- ⚠ A limit later than five minutes after its grid result (Anlage 1 Ziff. 4.2) is withheld and recorded, never sent late.
+- ⚠ VDE FNN Netzzustandsermittlung, Table 1: below the required meter share (15 %, 30 % or 70 %, by what the station measures) a feeder is not determinable and nobody is limited. The desk shows the share.
+- A named curtailment rule (`curtailment` in the bundle): Kalai–Smorodinsky with utopia `installed` (default) or `demand`. Each limit names its rule.
+- `fms timing LOG`: grid result to first issue and to answer per limit; exit 1 past five minutes.
+- `fms bench baseline`: fms beside a voltage-feedback controller on the reference days; exit 1 when the baseline wins a day.
+- `fms publish document`: each measure for Ziff. 7.1 with its retention date (Ziff. 7.3) and the präventiv window per area (Ziff. 10.5); exit 1 with findings.
+- Reference day `dark-station`; reference outcomes carry voltage-band shares and curtailed kWh.
+
+### Changed
+
+- **Breaking:** gridflow 0.13, metering 0.36, energy-api 0.54.
+- **Breaking:** `Output::Dispatch` and `Event::Dispatch` carry a commissioned receipt; `Reason` gains `curtailment`.
+- **Breaking:** no fresh measurement is recorded as `not-determinable` (share 0) instead of `stale-data`, and its end as `determinable` instead of `data-restored`. Older logs still read.
+- ⚠ The simulator's gateway share is exact, not a per-connection draw. The demo's confirmed limit is now H304c.
+
 ## [0.9.0] — 2026-12-09
 
 ### Added

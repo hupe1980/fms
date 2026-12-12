@@ -13,7 +13,7 @@ readme = "README.md"
 [dependencies]
 iec60870 = { workspace = true, features = ["tls-aws-lc-rs"] }
 fms-core.workspace = true
-fms-adapters = { workspace = true, features = ["openadr"] }
+fms-adapters = { workspace = true, features = ["openadr", "control-measures"] }
 hyper-util = { version = "0.1", features = ["client-proxy"] }
 openadr = { workspace = true, features = ["ven", "vtn"] }
 clap.workspace = true

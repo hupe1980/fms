@@ -66,6 +66,11 @@ pub(super) struct Options {
     /// Decision interval in seconds, including during loss of telemetry.
     #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..=300))]
     tick_seconds: u64,
+    /// Hand each limit and release to this commissioned MSB (JSON: destination, identity, trust,
+    /// signing, callback). Without it nothing is sent. The destination is the operator's test
+    /// MSB or the lab peer; a field destination is a commissioning decision for people.
+    #[arg(long, value_name = "FILE")]
+    msb: Option<PathBuf>,
     /// Finish after this many ticks, including the opening tick. Leave the desk available.
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=10000))]
     ticks: Option<u64>,
@@ -86,6 +91,7 @@ struct Metrics {
     ticks: Counter,
     proposals: Counter,
     capture_failed: Gauge,
+    dispatch: crate::dispatch::Metrics,
 }
 
 impl Metrics {
@@ -95,6 +101,7 @@ impl Metrics {
         r.register("decision_ticks", "Decision ticks recorded", self.ticks.clone());
         r.register("proposals", "Shadow limit proposals recorded", self.proposals.clone());
         r.register("capture_failed", "1 once the capture has stopped on an error", self.capture_failed.clone());
+        self.dispatch.register(r);
     }
 
     fn observe(&self, view: &Snapshot) {
@@ -239,6 +246,8 @@ pub(crate) struct Snapshot {
     proposals: VecDeque<Proposal>,
     proposal_count: u64,
     head: String,
+    /// The commissioned MSB, when `--msb` is given.
+    msb: Option<crate::dispatch::Status>,
     #[serde(skip)]
     trends: Arc<trends::Store>,
 }
@@ -270,6 +279,8 @@ struct Session {
     view: Snapshot,
     head: EvidenceHead,
     last_arrival: Timestamp,
+    /// Limits and releases decided since the dispatcher last looked.
+    orders: Vec<Output>,
 }
 
 impl Session {
@@ -314,9 +325,10 @@ impl Session {
             proposals: VecDeque::new(),
             proposal_count: 0,
             head: String::new(),
+            msb: None,
             trends: Arc::new(trends),
         };
-        Self { engine, capture, view, head: EvidenceHead::default(), last_arrival: now }
+        Self { engine, capture, view, head: EvidenceHead::default(), last_arrival: now, orders: Vec::new() }
     }
 
     /// Capture each input before applying it through the same code path used by offline replay.
@@ -332,6 +344,9 @@ impl Session {
         }
         for out in row.advance(&mut self.engine, |_| {}) {
             let evidence_seq = self.head.append(now, &out);
+            if matches!(out, Output::Command(_) | Output::Release(_)) {
+                self.orders.push(out.clone());
+            }
             match out {
                 Output::Command(c) => self.view.record_proposal(c, evidence_seq),
                 Output::Rejected { input, reason } => {
@@ -456,6 +471,7 @@ pub(super) async fn run(mut options: Options) -> Result<()> {
         }
     };
     let token = fms_service::secret("FMS_REVIEW_TOKEN")?.ok_or("set FMS_REVIEW_TOKEN (or FMS_REVIEW_TOKEN_FILE) before monitoring a feeder")?;
+    let msb = options.msb.as_deref().map(fms_adapters::msb::client::MsbConfig::load).transpose().map_err(|e| format!("--msb: {e}"))?;
     let mut map_bytes = Vec::new();
     std::fs::File::open(&options.map)?.take(128 * 1024 + 1).read_to_end(&mut map_bytes)?;
     if map_bytes.len() > 128 * 1024 {
@@ -468,7 +484,18 @@ pub(super) async fn run(mut options: Options) -> Result<()> {
     let address = listener.local_addr()?;
     let now = Timestamp::now();
     let mut session = Session::new(engine, &map, Capture::new(options.capture, &model)?, now);
+    let mut dispatch = match &msb {
+        Some(config) => {
+            let (d, inbound) = crate::dispatch::Dispatch::start(config, metrics.dispatch.clone()).await?;
+            session.view.msb = Some(d.status.clone());
+            Some((d, inbound))
+        }
+        None => None,
+    };
     session.tick(now)?;
+    if let Some((d, _)) = &mut dispatch {
+        hand_over(&mut session, d, now);
+    }
     let (snapshot, rx) = watch::channel(session.view.clone());
     let app = review::telemetry_router(address, token.expose(), options.identity_header.clone(), rx)
         .layer(axum::middleware::from_fn_with_state(Arc::clone(&ops), crate::ops::track));
@@ -477,15 +504,46 @@ pub(super) async fn run(mut options: Options) -> Result<()> {
     ops.ready();
     eprintln!("FMS telemetry desk at http://{address}/telemetry");
     session.view.transport = security.lock().map_err(|_| "security state poisoned")?.clone();
-    let collection = collect(session, map, options.station, (transport, security), (options.tick_seconds, options.ticks), snapshot, (&ops, &metrics));
+    let collection = collect(session, dispatch, map, options.station, (transport, security), (options.tick_seconds, options.ticks), snapshot, (&ops, &metrics));
     tokio::select! {
         result = axum::serve(listener, app).into_future() => { result?; Err("telemetry HTTP server stopped".into()) }
         result = collection => result,
     }
 }
 
+/// Give every limit and release decided since the last call to the MSB.
+fn hand_over(session: &mut Session, dispatch: &mut crate::dispatch::Dispatch, now: Timestamp) {
+    for out in std::mem::take(&mut session.orders) {
+        let id = match &out {
+            Output::Command(c) => &c.connection,
+            Output::Release(r) => &r.connection,
+            _ => continue,
+        };
+        if let Some(why) = dispatch.order(&out, session.engine.connections().get(id), now) {
+            session.view.diagnostic = Some(why);
+        }
+    }
+    session.view.msb = Some(dispatch.status.clone());
+}
+
+async fn next<T>(rx: Option<&mut mpsc::Receiver<T>>) -> Option<T> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn next_unbounded<T>(rx: Option<&mut mpsc::UnboundedReceiver<T>>) -> Option<T> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn collect(
     mut session: Session,
+    dispatch: Option<(crate::dispatch::Dispatch, crate::dispatch::Inbound)>,
     map: PointMap,
     station: SocketAddr,
     (transport, security): (Transport, Arc<Mutex<String>>),
@@ -501,13 +559,38 @@ async fn collect(
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let stop = crate::ops::shutdown();
     tokio::pin!(stop);
+    let (mut dispatch, inbound) = dispatch.map_or((None, None), |(d, i)| (Some(d), Some(i)));
+    let (mut receipts, mut answers) = inbound.map_or((None, None), |i| (Some(i.receipts), Some(i.answers)));
     let outcome: Result<()> = async {
         while Some(ticks) != max_ticks {
             tokio::select! {
                 biased;
                 () = &mut stop => { session.tick(Timestamp::now())?; metrics.ticks.inc(); return Ok(()); }
+                Some(receipt) = next_unbounded(receipts.as_mut()) => {
+                    let now = Timestamp::now();
+                    if let Some(d) = &mut dispatch { d.observe(&receipt); }
+                    session.apply(Event::Dispatch(receipt), now)?;
+                    if let Some(d) = &mut dispatch { hand_over(&mut session, d, now); }
+                    snapshot.send_replace(session.view.clone());
+                }
+                Some(answer) = next(answers.as_mut()) => {
+                    let now = Timestamp::now();
+                    if let Some(d) = &mut dispatch {
+                        match d.answer(answer, now) {
+                            Ok(receipt) => {
+                                d.observe(&receipt);
+                                session.apply(Event::Dispatch(receipt), now)?;
+                                hand_over(&mut session, d, now);
+                            }
+                            Err(why) => session.view.diagnostic = Some(format!("MSB answer ignored: {why}")),
+                        }
+                    }
+                    snapshot.send_replace(session.view.clone());
+                }
                 _ = timer.tick() => {
-                    session.tick(Timestamp::now())?;
+                    let now = Timestamp::now();
+                    session.tick(now)?;
+                    if let Some(d) = &mut dispatch { hand_over(&mut session, d, now); }
                     ticks += 1;
                     metrics.ticks.inc();
                     metrics.observe(&session.view);
@@ -523,7 +606,11 @@ async fn collect(
                             v.transport.clone_from(&session.view.transport);
                         });
                     }
-                    Update::Sample(s) => session.sample(s, Timestamp::now())?,
+                    Update::Sample(s) => {
+                        let now = Timestamp::now();
+                        session.sample(s, now)?;
+                        if let Some(d) = &mut dispatch { hand_over(&mut session, d, now); }
+                    }
                 }
             }
         }

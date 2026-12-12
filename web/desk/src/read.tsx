@@ -80,7 +80,12 @@ export function age(at: string) {
   return hours < 48 ? `${Math.floor(hours)} h ago` : `${Math.floor(hours / 24)} days ago`;
 }
 export function Outcome({ outcome }: { outcome: string }) {
-  const tone = ["Confirmed", "Peer reported release"].includes(outcome)
+  const tone = [
+    "Confirmed",
+    "Peer reported release",
+    "Limit confirmed by MSB",
+    "Release confirmed by MSB",
+  ].includes(outcome)
     ? "confirmed"
     : [
           "Unconfirmed",
@@ -93,6 +98,10 @@ export function Outcome({ outcome }: { outcome: string }) {
           "Limit unresolved",
           "Limit withheld",
           "Release unresolved",
+          "Not determinable",
+          "Limit refused by MSB",
+          "Release refused by MSB",
+          "Release withheld",
         ].includes(outcome)
       ? "attention"
       : "";

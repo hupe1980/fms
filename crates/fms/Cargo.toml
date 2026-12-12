@@ -1,6 +1,6 @@
 [package]
 name = "fms"
-description = "The FMS command line: simulate feeders, verify and report the evidence log, check rule sets and SR-IDs, publish § 14a figures, benchmark the grid-state estimate"
+description = "The FMS command line: simulate feeders, verify and time the evidence log, publish § 14a figures and document each measure, benchmark the grid-state estimate and the controller"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

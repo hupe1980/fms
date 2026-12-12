@@ -8,7 +8,7 @@ use fms_core::engine::{Alarm, Engine, Input, Output};
 use fms_core::grid::{GridSpec, Line, Topology, Transformer};
 use fms_core::model::{Connection, ControlMode, Device, DeviceKind};
 use fms_core::rules::RuleSet;
-use fms_core::state::{Measurement, Profile, Reading};
+use fms_core::state::{Measurement, MeteringSetup, Profile, Reading};
 use fms_core::units::Kw;
 use jiff::civil::date;
 use jiff::{SignedDuration, Timestamp};
@@ -146,7 +146,10 @@ fn stale_data_stops_new_reductions_and_says_so() {
     e.step(Input::Profiles(conns.iter().map(|c| Profile { connection: c.id.clone(), total: Kw(11.0), sigma: Kw(1.0), steuve: Kw(11.0) }).collect()), t(0));
     let out = e.step(Input::Tick, t(0));
     assert!(commands(&out).is_empty(), "no measurement, no netzorientierte reduction");
-    assert!(out.iter().any(|o| matches!(o, Output::Alarm(Alarm::StaleData))));
+    assert!(
+        out.iter()
+            .any(|o| matches!(o, Output::Alarm(Alarm::NotDeterminable { setup: MeteringSetup::None, share, required }) if *share == 0.0 && *required == 0.7))
+    );
 }
 
 #[test]
@@ -255,7 +258,7 @@ fn old_and_future_measurements_are_not_used() {
     // Ten minutes old under a five-minute rule set: as good as none.
     let out = measure_at(&mut e, &conns, 11.0, t(-10), t(0));
     assert!(commands(&out).is_empty(), "a stale congestion caused a command");
-    assert!(out.iter().any(|o| matches!(o, Output::Alarm(Alarm::StaleData))));
+    assert!(out.iter().any(|o| matches!(o, Output::Alarm(Alarm::NotDeterminable { .. }))));
     // The same values fresh do cause one — so it was the age that stopped it.
     assert!(!commands(&measure(&mut e, &conns, 11.0, t(1))).is_empty());
     // From the future: refused outright.
@@ -291,21 +294,100 @@ fn an_unknown_asset_is_refused_at_the_door() {
 
 #[test]
 fn an_undetermined_estimate_does_not_reduce_a_determined_one_does() {
-    // No ONS measurement, one meter in twelve: the transformer's σ fails FNN 2e although the mean
-    // is far above the trigger. With narrow profiles the same mean is determined and acted on.
+    // No ONS measurement, nine meters in twelve (FNN Table 1: 70 % without a station measurement).
+    // With wide profiles the three unmetered connections leave the transformer's σ above FNN 2e
+    // although the mean is far above the trigger; with narrow ones the same mean is determined.
     for (sigma, expect) in [(6.0, false), (0.3, true)] {
         let (mut e, conns) = setup(12, RuleSet { max_switch_share: 1.0, ..RuleSet::bk6_22_300() });
         let at = t(0);
-        let m = Measurement {
-            source: "smgw:H00".into(),
-            at,
-            reading: Reading::Connection { connection: conns[0].id.clone(), total: Kw(11.0), steuve: Some(Kw(11.0)) },
-        };
-        e.step(Input::Measurements(vec![m]), at);
+        e.step(Input::Measurements(meters(&conns[..9], 11.0, at)), at);
         e.step(Input::Profiles(conns.iter().map(|c| Profile { connection: c.id.clone(), total: Kw(11.0), sigma: Kw(sigma), steuve: Kw(11.0) }).collect()), at);
         let out = e.step(Input::Tick, at);
         assert_eq!(!commands(&out).is_empty(), expect, "profile σ {sigma} kW");
+        assert!(!out.iter().any(|o| matches!(o, Output::Alarm(Alarm::NotDeterminable { .. }))), "75 % meets Table 1");
     }
+}
+
+fn meters(conns: &[Connection], kw: f64, at: Timestamp) -> Vec<Measurement> {
+    conns
+        .iter()
+        .map(|c| Measurement {
+            source: format!("smgw:{}", c.id),
+            at,
+            reading: Reading::Connection { connection: c.id.clone(), total: Kw(kw), steuve: Some(Kw(kw)) },
+        })
+        .collect()
+}
+
+fn narrow_profiles(conns: &[Connection]) -> Input {
+    Input::Profiles(conns.iter().map(|c| Profile { connection: c.id.clone(), total: Kw(11.0), sigma: Kw(0.3), steuve: Kw(11.0) }).collect())
+}
+
+/// FNN Hinweis 2e Table 1 (radial) decides whether a netzorientierte limit may be issued at all —
+/// however narrow the estimate's spread looks.
+#[test]
+fn below_fnn_table_1_nothing_is_limited_and_it_is_said_once() {
+    let (mut e, conns) = setup(12, RuleSet { max_switch_share: 1.0, ..RuleSet::bk6_22_300() });
+    // One meter in twelve, no station measurement, narrow profiles: not determinable.
+    e.step(Input::Measurements(meters(&conns[..1], 11.0, t(0))), t(0));
+    e.step(narrow_profiles(&conns), t(0));
+    let out = e.step(Input::Tick, t(0));
+    assert!(commands(&out).is_empty());
+    let alarm = out.iter().find_map(|o| if let Output::Alarm(a @ Alarm::NotDeterminable { .. }) = o { Some(a.clone()) } else { None });
+    assert_eq!(alarm, Some(Alarm::NotDeterminable { setup: MeteringSetup::None, share: 0.083, required: 0.7 }));
+    assert_eq!(e.view().determination.map(|d| d.met()), Some(false));
+    // The next cycle in the same state says nothing new.
+    e.step(Input::Measurements(meters(&conns[..1], 11.0, t(1))), t(1));
+    let out = e.step(Input::Tick, t(1));
+    assert!(!out.iter().any(|o| matches!(o, Output::Alarm(_))), "{out:?}");
+    // The transformer and four meters in twelve (33 %, Table 1 asks 30 %): determinable, and acted on.
+    let mut ms = meters(&conns[..4], 11.0, t(2));
+    ms.push(Measurement { source: "rtu:T1".into(), at: t(2), reading: Reading::Asset { asset: "T1".into(), total: Kw(132.0) } });
+    e.step(Input::Measurements(ms), t(2));
+    let out = e.step(Input::Tick, t(2));
+    assert!(out.iter().any(|o| matches!(o, Output::Alarm(Alarm::Determinable { setup: MeteringSetup::Transformer, .. }))), "{out:?}");
+    assert!(!commands(&out).is_empty());
+}
+
+#[test]
+fn a_refused_transformer_reading_does_not_count_as_a_station_measurement() {
+    let (mut e, conns) = setup(12, RuleSet { max_switch_share: 1.0, ..RuleSet::bk6_22_300() });
+    // Four meters at 3 kW and a transformer claiming 132 kW: refused as bad data, so the cycle has
+    // no station measurement and 33 % is below the 70 % Table 1 asks for then.
+    let mut ms = meters(&conns[..4], 3.0, t(0));
+    ms.push(Measurement { source: "rtu:T1".into(), at: t(0), reading: Reading::Asset { asset: "T1".into(), total: Kw(132.0) } });
+    e.step(Input::Measurements(ms), t(0));
+    e.step(Input::Profiles(conns.iter().map(|c| Profile { connection: c.id.clone(), total: Kw(3.0), sigma: Kw(0.3), steuve: Kw(3.0) }).collect()), t(0));
+    let out = e.step(Input::Tick, t(0));
+    assert!(out.iter().any(|o| matches!(o, Output::Rejected { .. })));
+    assert!(out.iter().any(|o| matches!(o, Output::Alarm(Alarm::NotDeterminable { setup: MeteringSetup::None, .. }))), "{out:?}");
+    assert!(commands(&out).is_empty());
+}
+
+/// A limit that cannot be renewed because the state became undeterminable ends at its own end
+/// time; the next limit is a fresh decision.
+#[test]
+fn a_missed_renewal_lets_the_limit_expire_and_the_next_is_fresh() {
+    let (mut e, conns) = setup(12, RuleSet { max_switch_share: 1.0, ..RuleSet::bk6_22_300() });
+    let out = measure(&mut e, &conns, 11.0, t(0));
+    let first = commands(&out).into_iter().next().cloned().expect("a limit");
+    for c in commands(&out) {
+        e.step(Input::Ack { connection: c.connection.clone(), msg: c.msg }, t(0));
+    }
+    // The station and the meters go silent: every later cycle is below Table 1.
+    let mut expired = false;
+    let mut minute = 5;
+    while t(minute) <= first.valid_until {
+        let out = e.step(Input::Tick, t(minute));
+        assert!(commands(&out).is_empty(), "renewed without a determined state at minute {minute}");
+        expired |= out.iter().any(|o| matches!(o, Output::Transition(tr) if tr.connection == first.connection && tr.why == "expired"));
+        minute += 5;
+    }
+    assert!(expired, "the limit ended by itself");
+    assert_eq!(e.state_of(&first.connection), State::Idle);
+    let out = measure(&mut e, &conns, 11.0, t(minute));
+    let next = commands(&out).into_iter().find(|c| c.connection == first.connection).expect("a fresh limit");
+    assert!(next.msg > first.msg && next.decided_at == t(minute) && next.attempt == 1);
 }
 
 #[test]
@@ -588,4 +670,54 @@ fn a_historical_voltage_order_keeps_its_original_hash_and_has_no_recorded_node()
     log.append(t(0), event);
     assert_eq!(log.head(), "8060cd1b80b0337283154ff19c9e32f15a1291a0253579e225d7f39bb9458bc9");
     assert_eq!(Log::from_jsonl(&log.to_jsonl()).unwrap().head(), log.head());
+}
+
+/// Half the households want 11 kW, half 6 kW; both kinds metered, with the transformer.
+fn mixed_demand(e: &mut Engine, conns: &[Connection], at: Timestamp) -> Vec<Output> {
+    let want = |i: usize| if i < conns.len() / 2 { 11.0 } else { 6.0 };
+    let mut ms: Vec<Measurement> = conns
+        .iter()
+        .enumerate()
+        .map(|(i, c)| Measurement {
+            source: format!("smgw:{}", c.id),
+            at,
+            reading: Reading::Connection { connection: c.id.clone(), total: Kw(want(i)), steuve: Some(Kw(want(i))) },
+        })
+        .collect();
+    let sum: f64 = (0..conns.len()).map(want).sum();
+    ms.push(Measurement { source: "rtu:T1".into(), at, reading: Reading::Asset { asset: "T1".into(), total: Kw(sum) } });
+    let mut out = e.step(Input::Measurements(ms), at);
+    let ps = conns.iter().enumerate().map(|(i, c)| Profile { connection: c.id.clone(), total: Kw(want(i)), sigma: Kw(0.3), steuve: Kw(want(i)) }).collect();
+    out.extend(e.step(Input::Profiles(ps), at));
+    out.extend(e.step(Input::Tick, at));
+    out
+}
+
+#[test]
+fn a_demand_referenced_rule_keeps_one_lambda_and_names_itself_on_every_limit() {
+    use fms_core::curtail::{Curtailment, Utopia};
+    let rules = RuleSet { max_switch_share: 1.0, ..RuleSet::bk6_22_300() };
+    let rule = Curtailment { utopia: Utopia::Demand, version: "2027-01".into(), ..Curtailment::default() };
+    let (e, conns) = setup(16, rules.clone());
+    let mut e = e.with_curtailment(rule.clone()).unwrap();
+    // 8 × 11 + 8 × 6 = 136 kW on 100 kVA.
+    let out = mixed_demand(&mut e, &conns, t(0));
+    let cmds = commands(&out);
+    assert_eq!(cmds.len(), 16, "everyone shares, the small ones included");
+    let want = |id: &fms_core::model::ConnectionId| if conns.iter().position(|c| &c.id == id).unwrap() < 8 { 11.0 } else { 6.0 };
+    let lambdas: Vec<f64> = cmds.iter().map(|c| (c.limit.0 - c.floor.0) / (want(&c.connection) - c.floor.0)).collect();
+    assert!(lambdas.iter().all(|l| (l - lambdas[0]).abs() < 0.02 && (0.0..1.0).contains(l)), "one λ: {lambdas:?}");
+    assert!(cmds.iter().all(|c| c.reason.curtailment.as_deref() == Some(rule.label().as_str())));
+
+    // The default names no rule: the limit already says it is fms's.
+    let (mut d, conns) = setup(16, rules);
+    let out = mixed_demand(&mut d, &conns, t(0));
+    assert!(commands(&out).iter().all(|c| c.reason.curtailment.is_none()));
+}
+
+#[test]
+fn a_curtailment_rule_with_a_bad_version_is_refused_at_setup() {
+    use fms_core::curtail::Curtailment;
+    let (e, _) = setup(1, RuleSet::bk6_22_300());
+    assert!(e.with_curtailment(Curtailment { version: "a b".into(), ..Curtailment::default() }).is_err());
 }

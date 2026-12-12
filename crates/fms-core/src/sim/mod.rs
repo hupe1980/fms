@@ -12,9 +12,11 @@
 // the indexing lint the protocol core lives under is relaxed here and only here.
 #![allow(clippy::indexing_slicing)]
 
+mod baseline;
 mod feeder;
 mod truth;
 
+pub use baseline::{Comparison, compare};
 pub use feeder::{Feeder, Household, Shape};
 pub use truth::AcTruth;
 
@@ -184,6 +186,20 @@ pub fn days() -> Vec<Day> {
             loss: 0.02,
         },
         Day {
+            name: "dark-station",
+            title: "Cold snap with a dark Ortsnetzstation: the grid state is not determinable",
+            story: "The cold snap again, but the station measures nothing and only half the households have a gateway. FNN Hinweis Netzzustandsermittlung, Table 1, asks for 70 % without a station measurement. The grid state is not determinable, so netzorientierte Steuerung may not limit anyone: the FMS says so once and sends nothing. The transformer stays overloaded; the remedy is a measurement in the station (then 30 % would do), not a guess.",
+            date: date(2026, 1, 15),
+            temperature: -12.0,
+            shape: WINTER,
+            metered: 0.5,
+            ons: MeteringSetup::None,
+            praeventiv: false,
+            outage: None,
+            lying: false,
+            loss: 0.02,
+        },
+        Day {
             name: "blind-feeder",
             title: "Cold snap on a feeder without measurement: präventive Steuerung",
             story: "The cold snap on a feeder with no gateway and no RTU. Netzorientierte Steuerung is impossible here, so the DSO runs the transitional präventive Steuerung on planning data, at most two hours per household and day. It takes the edge off the evening, and the report shows its price: when the budget runs out the deferred heat comes back — the reason the regime ends in 2028.",
@@ -219,6 +235,32 @@ pub struct Outcome {
     pub min_voltage: f64,
     /// EV energy still owed at midnight, kWh.
     pub ev_unserved_kwh: f64,
+    /// Share of bus × time samples below the rule set's voltage band.
+    #[serde(default)]
+    pub voltage_band_share: f64,
+    /// Share of bus × time samples below 0.95 p.u. (the VFBR paper's limit).
+    #[serde(default)]
+    pub below_095_share: f64,
+    /// SteuVE energy held back by limits, kWh.
+    #[serde(default)]
+    pub curtailed_kwh: f64,
+}
+
+/// Who controls the simulated feeder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Policy {
+    /// Nobody.
+    Off,
+    /// The FMS.
+    Fms,
+    /// Voltage-feedback backoff and restoration ([`baseline`]).
+    VoltageFeedback,
+}
+
+impl From<bool> for Policy {
+    fn from(fms: bool) -> Self {
+        if fms { Policy::Fms } else { Policy::Off }
+    }
 }
 
 /// One point of the day's chart (every 15 minutes).
@@ -433,8 +475,8 @@ pub fn run_with(day: &Day, seed: u64, selection: Selection) -> Result<Run, Setup
 pub fn run_measured(day: &Day, seed: u64, head_kw: &[f64; STEPS_PER_DAY]) -> Result<Run, SetupError> {
     // Measured days may predate the reference days' commissioning; § 14a applies from 2024.
     let feeder = Feeder::generate_commissioned(seed, day.shape, day.metered, date(2024, 1, 1));
-    let base = simulate_at(day, &feeder, seed, false, Selection::Netzbereich, 1.0, Some(head_kw))?;
-    let mut with = simulate_at(day, &feeder, seed, true, Selection::Netzbereich, 1.0, Some(head_kw))?;
+    let base = simulate_at(day, &feeder, seed, Policy::Off, Selection::Netzbereich, 1.0, Some(head_kw))?;
+    let mut with = simulate_at(day, &feeder, seed, Policy::Fms, Selection::Netzbereich, 1.0, Some(head_kw))?;
     let mut report = with.report.take().unwrap_or_default();
     report.without = base.outcome;
     let replay = with.samples.into_iter().zip(base.samples).map(|((at, controlled), (_, baseline))| ReplayPoint { at, controlled, baseline }).collect();
@@ -479,7 +521,7 @@ pub struct Accuracy {
 pub fn accuracy(day: &Day, seed: u64, ons: MeteringSetup, metered: f64, power_factor: f64) -> Result<Accuracy, SetupError> {
     let day = Day { ons, metered, ..day.clone() };
     let feeder = Feeder::generate(seed, day.shape, day.metered);
-    let sim = simulate_at(&day, &feeder, seed, true, Selection::Netzbereich, power_factor, None)?;
+    let sim = simulate_at(&day, &feeder, seed, Policy::Fms, Selection::Netzbereich, power_factor, None)?;
     let p99 = |mut v: Vec<f64>| {
         v.sort_by(f64::total_cmp);
         v.get(((v.len() as f64) * 0.99).ceil() as usize).or(v.last()).copied().unwrap_or(0.0)
@@ -489,7 +531,7 @@ pub fn accuracy(day: &Day, seed: u64, ons: MeteringSetup, metered: f64, power_fa
 }
 
 fn simulate(day: &Day, feeder: &Feeder, seed: u64, fms: bool, selection: Selection) -> Result<Sim, SetupError> {
-    simulate_at(day, feeder, seed, fms, selection, 1.0, None)
+    simulate_at(day, feeder, seed, fms.into(), selection, 1.0, None)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -500,14 +542,17 @@ fn simulate_at(
     day: &Day,
     feeder: &Feeder,
     seed: u64,
-    fms: bool,
+    policy: Policy,
     selection: Selection,
     power_factor: f64,
     head: Option<&[f64; STEPS]>,
 ) -> Result<Sim, SetupError> {
+    let fms = policy == Policy::Fms;
     let mut rules = if day.praeventiv { RuleSet::bk6_22_300_praeventiv(date(2026, 1, 1)) } else { RuleSet::bk6_22_300() };
     rules.selection = selection;
     let topo = Topology::new(feeder.grid.clone()).map_err(|_| SetupError::UnknownNode(ConnectionId::from("?"), "?".into()))?;
+    let mut vfbr = (policy == Policy::VoltageFeedback).then(|| baseline::Vfbr::new(&topo, &feeder.connections));
+    let mut bus_samples = (0usize, 0usize, 0usize);
     let ac = AcTruth::new(&topo, power_factor);
     let mut errors = Errors::default();
     // LinDistFlow only for a minute gridflow cannot solve.
@@ -706,6 +751,17 @@ fn simulate_at(
             }
         }
 
+        // 4'. Or the voltage-feedback baseline, every 15 minutes on the lowest bus voltage it sees.
+        if let Some(v) = &mut vfbr
+            && s % 3 == 0
+        {
+            v.control(last_voltage.values().copied().fold(1.0, f64::min));
+            let until = start.saturating_add(SignedDuration::from_hours(48)).unwrap_or(start);
+            for (i, c) in feeder.connections.iter().enumerate() {
+                boxes[i].limit = v.suspended[i].then(|| (Kw(guard_floor(c).unwrap_or(4.2)), until, MessageId(0)));
+            }
+        }
+
         // 5. The physical step.
         let mut draws = Vec::with_capacity(n);
         for (i, (hh, c)) in feeder.households.iter().zip(&feeder.connections).enumerate() {
@@ -749,6 +805,11 @@ fn simulate_at(
         }
         let min_voltage = truth.voltage.values().copied().fold(1.0, f64::min);
         outcome.min_voltage = outcome.min_voltage.min(min_voltage);
+        for v in truth.voltage.values() {
+            bus_samples.0 += 1;
+            bus_samples.1 += usize::from(*v < rules.v_min.0);
+            bus_samples.2 += usize::from(*v < 0.95);
+        }
         over |= min_voltage < rules.v_min.0;
         samples.push((
             now,
@@ -807,6 +868,10 @@ fn simulate_at(
     outcome.congested_minutes = outcome.congested_minutes.round();
     outcome.peak_loading_percent = round1(outcome.peak_loading_percent);
     outcome.min_voltage = (outcome.min_voltage * 1000.0).round() / 1000.0;
+    let share = |k: usize| if bus_samples.0 == 0 { 0.0 } else { (k as f64 / bus_samples.0 as f64 * 10_000.0).round() / 10_000.0 };
+    outcome.voltage_band_share = share(bus_samples.1);
+    outcome.below_095_share = share(bus_samples.2);
+    outcome.curtailed_kwh = round1(curtailed.iter().sum());
 
     let report = fms.then(|| {
         let mut commands: BTreeMap<String, usize> = BTreeMap::new();
@@ -892,6 +957,8 @@ fn alarm_name(a: &Alarm) -> &'static str {
         Alarm::VoltageShortfallCleared { .. } => "voltage-shortfall-cleared",
         Alarm::StaleData => "stale-data",
         Alarm::DataRestored => "data-restored",
+        Alarm::NotDeterminable { .. } => "not-determinable",
+        Alarm::Determinable { .. } => "determinable",
         Alarm::Deferred { .. } => "deferred",
         Alarm::RuleSetInactive { .. } => "rule-set-inactive",
         Alarm::FeedIn { .. } => "feed-in",

@@ -62,6 +62,7 @@ const initial: Snapshot = {
   proposal_count: 1,
   proposals: [proposal],
   head: "f".repeat(64),
+  msb: null,
 };
 
 function baseURL() {

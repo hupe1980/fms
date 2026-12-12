@@ -15,6 +15,8 @@ const receiptLabels: Record<string, string> = {
   withheld: "Withheld before sending",
 };
 
+const share = (v: unknown) => `${Math.round(Number(v) * 100)}%`;
+
 function recordLabel(
   r: Schema["Record"],
   incident: Schema["Incident"],
@@ -29,7 +31,13 @@ function recordLabel(
   if (e.type === "development-feeder-tick") return "Synthetic transformer observation";
   if (e.type === "development-msb-receipt")
     return `${e.release ? "Release" : "Limit"} · ${receiptLabels[String(e.stage)] ?? "MSB receipt"}`;
+  if (e.type === "dispatch")
+    return `${e.release ? "Release" : "Limit"} · ${receiptLabels[String(e.stage)] ?? "MSB receipt"} · attempt ${e.attempt}`;
   if (e.type === "transition") return `${e.from} → ${e.to}`;
+  if (e.type === "alarm" && e.alarm === "not-determinable")
+    return `Not determinable · ${share(e.share)} of ${share(e.required)} metered`;
+  if (e.type === "alarm" && e.alarm === "determinable")
+    return `Determinable again · ${share(e.share)} metered`;
   if (e.type === "command")
     return r.seq === incident.closed
       ? "Superseded by a new limit"
@@ -214,6 +222,7 @@ export function Investigation({
           <p>Synthetic exchange · equipment power was not measured.</p>
         </section>
       )}
+      {detail.dispatch.length > 0 && <Dispatch detail={detail} page={evidencePage} />}
       {detail.feeder_response && (
         <section aria-label="Feeder response">
           <h3>Feeder response</h3>
@@ -464,5 +473,53 @@ export function Investigation({
         {detail.next_offset !== null && <Link href={evidencePage(detail.next_offset)}>Later records →</Link>}
       </nav>
     </article>
+  );
+}
+
+/** What the commissioned MSB did with the order, and how long each step took (Ziff. 4.2). */
+function Dispatch({ detail, page }: { detail: Schema["IncidentDetail"]; page: (offset: number) => string }) {
+  const issue = detail.dispatch.find(
+    (r) => r.operation === "limit" && r.issue_seconds !== null,
+  )?.issue_seconds;
+  const answer = detail.dispatch.find(
+    (r) => r.operation === "limit" && r.answer_seconds !== null,
+  )?.answer_seconds;
+  return (
+    <section aria-label="MSB dispatch">
+      <h3>MSB dispatch</h3>
+      {(issue != null || answer != null) && (
+        <dl className="facts">
+          {issue != null && (
+            <>
+              <dt>Grid result → first issue</dt>
+              <dd className={issue > 300 ? "over-limit" : undefined}>
+                {seconds.format(issue)} s · 300 s maximum (Ziff. 4.2)
+              </dd>
+            </>
+          )}
+          {answer != null && (
+            <>
+              <dt>First issue → settled answer</dt>
+              <dd>{seconds.format(answer)} s</dd>
+            </>
+          )}
+        </dl>
+      )}
+      <ol className="dispatch-receipts">
+        {detail.dispatch.map((r) => (
+          <li key={r.seq}>
+            <Link href={`${page(r.offset)}#record-${r.seq}`}>
+              {r.operation === "release" ? "Release" : "Limit"} · {receiptLabels[r.stage] ?? r.stage} ·
+              attempt {r.attempt} · #{r.seq}
+            </Link>{" "}
+            <time dateTime={r.observed_at}>{time(r.observed_at)}</time>
+            {r.detail && <p>{r.detail}</p>}
+          </li>
+        ))}
+      </ol>
+      <small className="order-reference">
+        Order ID <code>{detail.dispatch[0]?.order_reference}</code>
+      </small>
+    </section>
   );
 }

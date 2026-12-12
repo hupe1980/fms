@@ -3,7 +3,7 @@ name = "fms-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "The decision core of FMS, a § 14a EnWG Flexibilitätsmanagementsystem: feeder estimation, Mindestleistung floors, limits and a hash-chained evidence log, pure and deterministic"
+description = "The decision core of FMS, a § 14a EnWG Flexibilitätsmanagementsystem: feeder estimation with the VDE FNN determinability gate, Mindestleistung floors, limits and a hash-chained evidence log, pure and deterministic"
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
@@ -20,16 +20,16 @@ sim = ["dep:gridflow"]
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.11"
-metering = { version = "0.34", default-features = false }
+metering = { version = "0.36", default-features = false }
 rubo4e = { version = "0.15", default-features = false, features = ["identifiers"] }
 jiff = { workspace = true, features = ["static"] }
-gridflow = { version = "0.2", optional = true }
+gridflow = { version = "0.13", optional = true }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
-metering = { version = "0.34", default-features = false }
+metering = { version = "0.36", default-features = false }
 
 [[test]]
 name = "evidence"

@@ -21,7 +21,8 @@ fn write_new(path: &Path, pem: &str) -> std::io::Result<()> {
 }
 
 fn leaf(name: &str, issuer: &Issuer<'_, KeyPair>, now: OffsetDateTime) -> Result<(Certificate, KeyPair)> {
-    let mut params = CertificateParams::new(vec![format!("{name}.localhost")])?;
+    // The IP name lets a commissioned sender reach the lab peer at https://127.0.0.1 by chain.
+    let mut params = CertificateParams::new(vec![format!("{name}.localhost"), "127.0.0.1".to_owned()])?;
     params.distinguished_name.push(DnType::CommonName, name);
     params.not_before = now - Duration::minutes(1);
     params.not_after = now + Duration::days(1);
@@ -34,6 +35,35 @@ fn leaf(name: &str, issuer: &Issuer<'_, KeyPair>, now: OffsetDateTime) -> Result
 
 pub(crate) fn generate(out: &Path) -> Result<()> {
     issue(out, ["controller", "msb"])
+}
+
+/// For `fmsd monitor --msb`: a P-256 content-signing leaf (TR-03116-3) under the controller's
+/// issuer, and an msb.json naming the lab peer as destination and the controller's identity for
+/// both directions.
+fn commissioned(out: &Path, issuer: &Issuer<'_, KeyPair>, now: OffsetDateTime) -> Result<()> {
+    let mut params = CertificateParams::new(vec!["controller.localhost".to_owned()])?;
+    params.distinguished_name.push(DnType::CommonName, "controller content signing");
+    params.not_before = now - Duration::minutes(1);
+    params.not_after = now + Duration::days(1);
+    params.use_authority_key_identifier_extension = true;
+    params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+    let cert = params.signed_by(&key, issuer)?;
+    let dir = out.join("controller");
+    write_new(&dir.join("signing.pem"), &cert.pem())?;
+    write_new(&dir.join("signing.key"), &key.serialize_pem())?;
+    let dir = std::fs::canonicalize(&dir)?;
+    let at = |f: &str| dir.join(f).display().to_string();
+    let config = serde_json::json!({
+        "destination": "https://127.0.0.1:8791",
+        "identity": {"cert": at("cert.pem"), "key": at("key.pem")},
+        "trust": [at("ca.pem")],
+        "signing": {"cert": at("signing.pem"), "key": at("signing.key")},
+        "callback": {"listen": "127.0.0.1:8792", "identity": {"cert": at("cert.pem"), "key": at("key.pem")}, "trust": [at("ca.pem")]},
+        "max_attempts": 3
+    });
+    write_new(&dir.join("msb.json"), &serde_json::to_string_pretty(&config)?)?;
+    Ok(())
 }
 
 /// Two leaves under one fresh issuer, each directory with its key, certificate, peer and issuer.
@@ -60,6 +90,27 @@ pub(crate) fn issue(out: &Path, roles: [&str; 2]) -> Result<()> {
         write_new(&dir.join("peer.pem"), &peer.pem())?;
         write_new(&dir.join("ca.pem"), &ca.pem())?;
     }
+    if roles == ["controller", "msb"] {
+        commissioned(out, &issuer, now)?;
+        println!("fmsd monitor --msb {}", out.join("controller").join("msb.json").display());
+    }
     println!("Created 24-hour development identities in {} and {}", out.join(first).display(), out.join(second).display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_controller_gets_a_commissioned_sender_configuration() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let out = temp.path().join("ids");
+        generate(&out)?;
+        let config = fms_adapters::msb::client::MsbConfig::load(&out.join("controller").join("msb.json"))?;
+        assert_eq!(config.destination, "https://127.0.0.1:8791");
+        fms_adapters::msb::client::Sender::new(&config)?;
+        fms_adapters::msb::client::callback_tls(&config.callback)?;
+        Ok(())
+    }
 }

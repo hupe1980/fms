@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { resolve } from "node:path";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
@@ -188,4 +190,52 @@ test("show recorded transformer measurements from the packaged partial-delivery 
   await page.goto(process.env.FMS_DEMO_URL ?? "");
   await expect(trends).toContainText("This recording has no measurement series");
   await expect(trends.getByRole("img")).toHaveCount(0);
+});
+
+test("see that a feeder below the FNN share limits nobody, and why", async ({ browser }) => {
+  // The reference day dark-station: the station measures nothing and half the connections are metered.
+  const log = join(mkdtempSync(join(tmpdir(), "fms-dark-")), "evidence.jsonl");
+  writeFileSync(
+    log,
+    `${JSON.stringify({
+      seq: 1,
+      at: "2026-01-14T23:00:00Z",
+      prev: "0".repeat(64),
+      hash: "f3a993808ec515ca2c2eb72a647454d29cad644e1a874e719563db4640857be1",
+      event: { type: "alarm", alarm: "not-determinable", setup: "none", share: 0.5, required: 0.7 },
+    })}\n`,
+  );
+  const proc = spawn(resolve("../../target/release/fmsd"), ["serve", "--log", log, "--port", "0"], {
+    env: { ...process.env, FMS_REVIEW_TOKEN: "local-browser-test" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  const stopped = once(proc, "exit");
+  try {
+    const first = await createInterface({ input: proc.stderr })[Symbol.asyncIterator]().next();
+    const base = first.value?.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+    if (!base) throw Error("The dark-station replay did not announce its desk");
+    const context = await browser.newContext({
+      httpCredentials: { username: "operator", password: "local-browser-test" },
+    });
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 320, height: 820 });
+    await page.goto(base);
+    const state = page.getByRole("region", { name: /Grid state not determinable/ });
+    await expect(state).toContainText("50%");
+    await expect(state).toContainText("70% required");
+    await expect(state.getByRole("meter")).toHaveAttribute("value", "0.5");
+    await expect(page.getByRole("region", { name: "Feeder overview" })).toContainText(/Open conditions\s*1/);
+    await state.getByRole("link", { name: "evidence #1" }).click();
+    await page.getByRole("link", { name: /Grid state not determinable Not determinable/ }).click();
+    await expect(page).toHaveURL(/\/incidents\/f3a9/);
+    const incident = page.getByRole("article", { name: "Grid state not determinable" });
+    await expect(incident).toContainText("Not determinable · 50% of 70% metered");
+    const check = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    expect(check.violations.map((v) => v.id)).toEqual([]);
+    expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+    await context.close();
+  } finally {
+    proc.kill();
+    await stopped;
+  }
 });

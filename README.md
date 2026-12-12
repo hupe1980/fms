@@ -1,10 +1,10 @@
 # FMS
 
-FMS is a Flexibilitätsmanagementsystem for distribution grid operators. It estimates the loading of a low-voltage feeder, asks the local flexibility market first (UFTP), calculates § 14a limits when it must, and records every input and decision in a hash-chained evidence log. The edge service reads IEC 104 stations over IEC 62351-3 in shadow mode and serves an operator desk, REST, MCP and signed webhooks.
+FMS is a Flexibilitätsmanagementsystem for distribution grid operators. It estimates a low-voltage feeder's loading, asks the flexibility market first (UFTP), and calculates § 14a limits only when the grid needs them and its state is determinable (VDE FNN). Every input and decision goes into a hash-chained evidence log, and each measure is documented for BK6-22-300. The edge service reads IEC 104 stations over IEC 62351-3, sends limits to a commissioned MSB within five minutes, and serves an operator desk, REST, MCP and signed webhooks.
 
 > **Experimental.** These are pre-1.0 releases. APIs can change. Test with your counterparties before production use.
 
-![The operator desk with the incident register searched to H405c: a confirmed power limit of 10.5 kW at its protected floor, with the estimated load, the decision threshold and the rule set behind it.](site/static/images/operator-desk.png)
+![The operator desk with the incident register searched to H304c: a confirmed power limit of 7.56 kW at its protected floor, with the estimated load, the decision threshold and the rule set behind it.](site/static/images/operator-desk.png)
 
 ![Live IEC 104 telemetry for the North station over IEC 62351-3: TLS 1.3 with post-quantum key exchange and the station's certificate subject, fresh 8 kW readings for T1 and H1, and the first sample in the active power trend.](site/static/images/live-telemetry-tls.png)
 
@@ -26,8 +26,8 @@ With Docker instead, `just demo` serves the desk at http://127.0.0.1:8787/.
 | Component | Purpose |
 |---|---|
 | [fms-core](https://github.com/hupe1980/fms/tree/main/crates/fms-core) | The decision core: estimation, Mindestleistung floors, limits and the evidence log. Pure: no socket, file or clock |
-| [fms](https://github.com/hupe1980/fms/tree/main/crates/fms) | The command line: simulate feeders, verify and report evidence, check rule sets and SR-IDs |
-| [fms-adapters](https://github.com/hupe1980/fms/tree/main/crates/fms-adapters) | Feeder import, IEC 104 telemetry with IEC 62351-3, Control Measures and OpenADR |
+| [fms](https://github.com/hupe1980/fms/tree/main/crates/fms) | The command line: simulate feeders, benchmark against AC power flow, measured load and a voltage-feedback baseline, verify and time evidence, report and document measures, check rule sets and SR-IDs |
+| [fms-adapters](https://github.com/hupe1980/fms/tree/main/crates/fms-adapters) | Feeder import, IEC 104 telemetry with IEC 62351-3, Control Measures (with a signing mTLS sender) and OpenADR |
 | [fms-events](https://github.com/hupe1980/fms/tree/main/crates/fms-events) | fms's event types, classifications and JSON Schemas; CloudEvents envelopes. `no_std` without features |
 | [fms-service](https://github.com/hupe1980/fms/tree/main/crates/fms-service) | What a daemon beside fms needs: secrets, Standard Webhooks, probes and metrics, an inbox, an access gate, a clock |
 | [fmsd](https://github.com/hupe1980/fms/tree/main/services/fmsd) | Edge service with the operator desk (feeder map included), read API, MCP, signed webhooks, the flexibility market service (register and signed event inbox), probes and metrics, and offline commands such as answering an `erasure@1`. Image: `ghcr.io/hupe1980/fmsd` (amd64, arm64) |

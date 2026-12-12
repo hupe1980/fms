@@ -17,25 +17,25 @@ for (const width of [1280, 320]) {
     await page.keyboard.press("Tab");
     await expect(page.getByRole("link", { name: "Skip to incidents" })).toBeFocused();
     const search = page.getByLabel("Search incidents");
-    await search.fill("H405c");
+    await search.fill("H304c");
     await search.press("Enter");
-    const row = page.getByRole("link", { name: /Power limit Confirmed H405c/i });
+    const row = page.getByRole("link", { name: /Power limit Confirmed H304c/i });
     await row.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: "Power limit", exact: true })).toBeFocused();
     const command = page.getByRole("region", { name: "Command evidence" });
     await expect(command).toContainText("Protected floor");
-    await expect(command).toContainText("10.5");
+    await expect(command).toContainText("7.56");
     const why = command.getByText("Why this limit?");
     await why.focus();
     await page.keyboard.press("Enter");
     await expect(
-      command.getByRole("listitem").filter({ hasText: /^Limit 10\.5 kW for H405c/ }),
+      command.getByRole("listitem").filter({ hasText: /^Limit 7\.56 kW for H304c/ }),
     ).toBeVisible();
     await expect(
       command.getByText(/Estimated loading of T1: .* above the threshold of 360 kW/),
     ).toBeVisible();
-    await expect(command.getByText("Read from evidence record #25, not computed.")).toBeVisible();
+    await expect(command.getByText("Read from evidence record #27, not computed.")).toBeVisible();
     await expect(command.getByRole("link", { name: /#80/ })).toHaveAttribute("href", /#record-80$/);
     const record = page.getByRole("link", { name: "Original evidence" }).last();
     await record.focus();
@@ -76,14 +76,14 @@ test("a phone opens evidence only after selection and returns to the searched pa
   const register = page.getByRole("region", { name: "Incident register" });
   await expect(register.getByRole("status")).toHaveText("Showing 1–25");
   const search = register.getByRole("searchbox");
-  await search.fill("H405c");
+  await search.fill("H304c");
   await search.press("Enter");
-  await expect(register.getByRole("status")).toContainText("matching “H405c”");
+  await expect(register.getByRole("status")).toContainText("matching “H304c”");
   await expect(search).toBeFocused();
   await page.goBack();
   await expect(search).toHaveValue("");
   await page.goForward();
-  await expect(search).toHaveValue("H405c");
+  await expect(search).toHaveValue("H304c");
   await register.getByRole("link", { name: "All", exact: true }).click();
   await register.getByRole("link", { name: "Next" }).click();
   await expect(register.getByRole("status")).toContainText("Showing 26–");
@@ -110,8 +110,8 @@ test("a phone opens evidence only after selection and returns to the searched pa
 
 test("a phone can recover a shared incident when its register read fails", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 820 });
-  await page.goto("/incidents?q=H405c");
-  const row = page.getByRole("link", { name: /Power limit Confirmed H405c/i });
+  await page.goto("/incidents?q=H304c");
+  const row = page.getByRole("link", { name: /Power limit Confirmed H304c/i });
   const link = new URL((await row.getAttribute("href")) ?? "", page.url());
   // A correctly encoded existing incident hash must survive both HTML and API routing.
   link.pathname = link.pathname.replace(
@@ -128,8 +128,8 @@ test("a phone can recover a shared incident when its register read fails", async
 });
 
 test("blocked or incomplete snapshot links offer an explicit keyboard recovery", async ({ page }) => {
-  await page.goto("/?q=H405c");
-  const row = page.getByRole("link", { name: /Power limit Confirmed H405c/i });
+  await page.goto("/?q=H304c");
+  const row = page.getByRole("link", { name: /Power limit Confirmed H304c/i });
   const selected = new URL((await row.getAttribute("href")) ?? "", page.url());
   for (const variation of ["changed", "missing", "repeated"]) {
     const link = new URL(selected);

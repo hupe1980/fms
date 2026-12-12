@@ -262,3 +262,47 @@ export function Activity({ view }: { view: View }) {
     </section>
   );
 }
+
+const setupLabels: Record<string, string> = {
+  feeders: "every outgoing LV feeder measured",
+  transformer: "transformer measured",
+  none: "no station measurement",
+};
+const requiredShare: Record<string, number> = { feeders: 0.15, transformer: 0.3, none: 0.7 };
+const percent = new Intl.NumberFormat("en-GB", { style: "percent", maximumFractionDigits: 1 });
+
+/** FNN Table 1: is the grid state determinable, and what is missing if not. */
+export function Determinability({ view }: { view: View }) {
+  const d = view.determinable;
+  if (!d) return null;
+  const required = d.required ?? requiredShare[d.setup] ?? 0;
+  return (
+    <section
+      className={`model-section determinability ${d.determinable ? "met" : "unmet"}`}
+      aria-labelledby="determinable-title"
+    >
+      <h2 id="determinable-title">
+        {d.determinable ? "Grid state determinable" : "Grid state not determinable · nothing is limited"}
+      </h2>
+      <p>
+        Station: {setupLabels[d.setup] ?? d.setup}. Connections with fresh gateway values:{" "}
+        <strong>{percent.format(d.share)}</strong> of {percent.format(required)} required (VDE FNN
+        Netzzustandsermittlung, Table 1).
+      </p>
+      <meter
+        aria-label="Share of connections with fresh gateway values"
+        min={0}
+        max={1}
+        low={required}
+        optimum={1}
+        value={d.share}
+      />
+      <p>
+        Since <time dateTime={d.since}>{new Date(d.since).toLocaleString("en-GB")}</time> ·{" "}
+        <Link href={`${address(undefined, "Grid state not determinable", 0, 0, view.source)}`}>
+          evidence #{d.seq}
+        </Link>
+      </p>
+    </section>
+  );
+}

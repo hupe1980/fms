@@ -35,7 +35,8 @@
    "description": {{ config.description | json_encode() | safe }},
    "url": {{ canonical | json_encode() | safe }},
    "applicationCategory": "BusinessApplication", "operatingSystem": "Linux, macOS, Windows",
-   "license": "https://spdx.org/licenses/MIT.html",
+   "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
+   "featureList": ["Grid state estimation checked against VDE FNN accuracy bounds", "§ 14a limits above the Mindestleistung", "No limit when the grid state is not determinable (FNN Table 1)", "Control Measures orders within five minutes, TR-03116-3 signed", "Day-ahead flexibility market over UFTP", "Hash-chained evidence log", "Documentation of each measure (BK6-22-300 Ziff. 7.1)"],
    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"},
    "keywords": "§ 14a EnWG, BK6-22-300, steuerbare Verbrauchseinrichtungen, Netzzustandsermittlung, distribution grid operator, low-voltage grid, flexibility management",
    "sameAs": [{{ config.extra.repo | json_encode() | safe }}, "https://crates.io/crates/fms-core"]}

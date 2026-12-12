@@ -564,6 +564,24 @@ export interface components {
                  */
                 order_reference: string;
             }[];
+            /** @description Every receipt from a commissioned MSB for this incident, in log order: the time from the grid decision to the first issue (Ziff. 4.2: five minutes) and to the settled answer. */
+            dispatch: {
+                /** @enum {string} */
+                operation: "limit" | "release";
+                attempt: number;
+                /** @enum {string} */
+                stage: "submission" | "accepted" | "preliminary" | "reported-success" | "reported-failure" | "withheld" | "unresolved";
+                order_reference: string;
+                /** Format: date-time */
+                observed_at: string;
+                /** @description First issue minus the grid decision; limits only. */
+                issue_seconds: number | null;
+                /** @description Settled answer minus the first issue. */
+                answer_seconds: number | null;
+                detail: string | null;
+                seq: number;
+                offset: number;
+            }[];
             records: components["schemas"]["Record"][];
             next_offset: number | null;
             rejection: {
@@ -670,6 +688,17 @@ export interface components {
             };
             /** @description Opening incident ID of the built-in investigation, when available. */
             featured_incident: string | null;
+            /** @description The latest verdict on whether the grid state is determinable (VDE FNN Hinweis Netzzustandsermittlung, Table 1, radial grids: every outgoing LV feeder measured needs 15 % of connections with fresh gateway values, the transformer 30 %, no station measurement 70 %). Null when the rule set does not ask or no verdict is recorded. While not determinable, fms limits nothing. */
+            determinable: {
+                determinable: boolean;
+                /** @enum {string} */
+                setup: "feeders" | "transformer" | "none";
+                share: number;
+                required: number | null;
+                /** Format: date-time */
+                since: string;
+                seq: number;
+            } | null;
         };
         Premises: {
             id: string;
@@ -849,6 +878,19 @@ export interface components {
             /** @description First-delivery limit proposals in chronological order, oldest first. */
             proposals: components["schemas"]["TelemetryProposal"][];
             head: string;
+            /** @description The commissioned MSB of `fmsd monitor --msb FILE`; null when nothing is sent. */
+            msb: {
+                /** Format: uri */
+                destination: string;
+                sent: number;
+                accepted: number;
+                confirmed: number;
+                refused: number;
+                withheld: number;
+                unresolved: number;
+                /** @description Grid decision to first issue of the latest limit; at most 300 (Ziff. 4.2). */
+                last_issue_seconds: number | null;
+            } | null;
         };
         TrendChannel: {
             source: string;
@@ -1066,6 +1108,8 @@ export interface components {
             /** Format: date-time */
             valid_until?: string;
             rule_set?: string;
+            /** @description The curtailment rule the depth was shared by, when the operator configured one other than fms's default (Kalai-Smorodinsky from the floor to installed power), e.g. kalai-smorodinsky/mindestleistung→demand@2027-01. */
+            curtailment?: string | null;
             trigger?: {
                 /** @enum {string} */
                 cause: "relieve" | "renew" | "plan" | "restore" | "operator";

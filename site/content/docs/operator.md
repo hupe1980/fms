@@ -60,9 +60,9 @@ For a voltage-limited feeder, open the included West example. The recorded decis
 
 ![Network overview showing the transformer and four outgoing lines. Each line links to its downstream node.](../../images/feeder-overview.png)
 
-Open **Incidents**. The bundled synthetic replay stops during a channel outage. Its timestamps belong to the replay. Search for **H405c** and select its confirmed power limit. The requested limit and protected floor are both 10.5 kW. Open the original evidence at record **#80** to see the acknowledgement. **Copy link** opens that record directly for another authorised reader. On a narrow screen, **Incident register** returns to your filtered list. Use the browser print command for handover.
+Open **Incidents**. The bundled synthetic replay stops during a channel outage. Its timestamps belong to the replay. Search for **H304c** and select its confirmed power limit. The requested limit and protected floor are both 7.56 kW. Open the original evidence at record **#80** to see the acknowledgement. **Copy link** opens that record directly for another authorised reader. On a narrow screen, **Incident register** returns to your filtered list. Use the browser print command for handover.
 
-![The operator desk showing connection H405c, its 10.5 kW protected floor and the linked confirmation record](../../images/operator-desk.png)
+![The operator desk showing connection H304c, its 7.56 kW protected floor and the linked confirmation record](../../images/operator-desk.png)
 
 ## Choose a station and feeder
 
@@ -116,7 +116,7 @@ REST clients read the same explanation from `GET /api/v1/incidents/{id}/explanat
 
 Use `GET /api/v1/feeder` or MCP `get_feeder` for the snapshot topology, revisions and rules. Search inventory with `GET /api/v1/premises` or MCP `list_premises`. Use `q` for text search, `node` to filter by network node or `premises` for an exact, case-sensitive premises ID. Each page contains up to 25 results.
 
-Read `GET /api/v1/incidents`, then `GET /api/v1/incidents/{id}`. Follow `next_offset` using `?offset=N` for up to 25 items per page. Add `q=H405c` to search connections, conditions or outcomes across the snapshot before pagination. Download `/openapi.json` for the contract. A Streamable HTTP MCP client can connect to `/mcp` and call `list_incidents` or `get_incident` with the same arguments. Authenticate either client with `Authorization: Bearer $FMS_REVIEW_TOKEN`. All readers of one instance share one feeder scope. To share links remotely, terminate TLS at your DSO reverse proxy, set `--public-origin https://fms.example.org` and preserve that Host header.
+Read `GET /api/v1/incidents`, then `GET /api/v1/incidents/{id}`. Follow `next_offset` using `?offset=N` for up to 25 items per page. Add `q=H304c` to search connections, conditions or outcomes across the snapshot before pagination. Download `/openapi.json` for the contract. A Streamable HTTP MCP client can connect to `/mcp` and call `list_incidents` or `get_incident` with the same arguments. Authenticate either client with `Authorization: Bearer $FMS_REVIEW_TOKEN`. All readers of one instance share one feeder scope. To share links remotely, terminate TLS at your DSO reverse proxy, set `--public-origin https://fms.example.org` and preserve that Host header.
 
 The opening record hash identifies an incident across a replay and its extensions. A release, idle transition or replacement command ends a power-limit interval. Channel recovery, restored data and a cleared shortfall close their respective conditions. A rejected observation or notice is a point in time. Delivery receipts represent transport success. A confirmed dispatch transition records an acknowledgement in the replay. The agreed MSB profile and independent field evidence determine what that acknowledgement establishes about execution.
 
@@ -193,6 +193,7 @@ readinessProbe: {httpGet: {path: /readyz, port: ops}}
 | `fms_build_info{version,command}`, `fms_http_requests_total{route,status}`, `fms_http_request_duration_seconds{route}` | all; `route` is the route template |
 | `fms_incidents`, `fms_evidence_records`, `fms_webhook_backlog`, `fms_webhook_attempts_total{outcome}` | `serve` |
 | `fms_telemetry_link_up`, `fms_telemetry_points{freshness}`, `fms_decision_ticks_total`, `fms_proposals_total`, `fms_capture_failed` | `monitor` |
+| `fms_dispatch_issue_seconds`, `fms_dispatch_answer_seconds`, `fms_dispatch_unresolved_total` | `monitor --msb` |
 | `fms_market_connections_total{outcome}`, `fms_market_deliveries_total{outcome}`, `fms_market_inbox_events` | `market` |
 
 On SIGTERM, `serve` and `market` stop accepting and finish open requests; `monitor` records a final tick and its capture.

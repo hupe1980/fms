@@ -46,15 +46,15 @@ async function shot(browser, url, file, { path = "/", credentials, wait, action 
 const browser = await chromium.launch();
 const stop = [];
 try {
-  // The incident register searched to H405c, as the operator guide describes it.
+  // The incident register searched to H304c, as the operator guide describes it.
   const outage = await serve(fmsd, ["serve", "--demo", "channel-outage", "--port", "0"], {
     FMS_REVIEW_TOKEN: "",
   });
   stop.push(outage.proc);
   await shot(browser, outage.url, "operator-desk.png", {
-    path: "/incidents?q=H405c",
+    path: "/incidents?q=H304c",
     action: async (page) => {
-      await page.getByRole("link", { name: /Power limit Confirmed H405c/i }).click();
+      await page.getByRole("link", { name: /Power limit Confirmed H304c/i }).click();
       await page.getByText("Protected floor").first().waitFor();
     },
   });

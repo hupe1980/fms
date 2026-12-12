@@ -373,7 +373,7 @@ def tls_exchange(directory):
                              capture_output=True, timeout=5)
     assert invalid.returncode == 1 and b"cannot load local TLS identity" in invalid.stderr
     originals = {p: p.read_bytes() for p in pair.rglob("*.pem")}
-    assert len(originals) == 8
+    assert len(originals) == 9, "both roles' TLS files and the controller's content-signing certificate"
     collision = subprocess.run([LAB, "msb-identities", "--out", pair], capture_output=True, timeout=10)
     assert collision.returncode and all(p.read_bytes() == data for p, data in originals.items())
     if os.name == "posix":
@@ -610,7 +610,7 @@ def check_closed_loop(directory, scenario):
         assert orders[-1]["type"] == "release" and ticks[-1]["event"]["targets"][0]["decision"]["kind"] == "release"
     else:
         assert values == [25,None] and len(orders) == 1
-        assert any(r["event"].get("alarm") == "stale-data" for r in rows)
+        assert any(r["event"].get("alarm") == "not-determinable" for r in rows)
     with serving("--log", str(replay), "--expect-head", rows[-1]["hash"]) as base:
         trends = json.loads(fetch(base + "/api/v1/trends")[1])
         channel, = trends["channels"]

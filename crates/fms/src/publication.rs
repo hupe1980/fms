@@ -1,6 +1,8 @@
 //! Local reporting review and owner-approved aggregate handoff.
 #[path = "publication/calculate.rs"]
 mod calculate;
+#[path = "publication/document.rs"]
+mod document;
 
 use clap::Subcommand;
 use fms_core::{
@@ -33,6 +35,19 @@ pub(super) enum Command {
         manifest: PathBuf,
         #[arg(long)]
         json: bool,
+    },
+    /// Document the month's measures (BK6-22-300 Anlage 1 Ziff. 7.1): each measure with its
+    /// trigger, addressees, depth and duration, the register's daily count and the plan; and check
+    /// präventive Steuerung against Ziff. 10.5. German Markdown, or JSON. Exit 1 with findings.
+    Document {
+        #[arg(long)]
+        manifest: PathBuf,
+        /// Print JSON instead of Markdown.
+        #[arg(long)]
+        json: bool,
+        /// Write to this new file (never overwritten) instead of standard output.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
     /// Write only the approved aggregate to a new local CSV.
     Export {
@@ -214,11 +229,24 @@ fn valid_area(area: &str) -> bool {
     rubo4e::identifiers::NebeId::new(area).is_ok()
 }
 
-fn load(path: &Path) -> Result<Review> {
+/// A manifest and what it names, read and checked once: the workspace-relative paths, the size
+/// bounds, the evidence chain against its expected head, time order and the register.
+struct Inputs {
+    m: Manifest,
+    first: Date,
+    month: Window,
+    log: Log,
+    spans: Vec<RegisterSpan>,
+    manifest_sha256: String,
+    register_sha256: String,
+    evidence_sha256: String,
+}
+
+fn inputs(path: &Path) -> Result<Inputs> {
     let path = path.canonicalize()?;
     let base = path.parent().ok_or("manifest has no workspace")?;
     let bytes = bounded(&path, REGISTER_BYTES)?;
-    let mut m: Manifest = serde_json::from_slice(&bytes)?;
+    let m: Manifest = serde_json::from_slice(&bytes)?;
     if m.schema_version != 1 || m.dso.trim().is_empty() || m.area.trim().is_empty() {
         return Err("expected schema_version 1 and named DSO and area".into());
     }
@@ -236,6 +264,11 @@ fn load(path: &Path) -> Result<Review> {
     if spans.len() > MAX_SPANS {
         return Err("register exceeds 100000 spans".into());
     }
+    Ok(Inputs { m, first, month, log, spans, manifest_sha256: hash(&bytes), register_sha256: hash(&register), evidence_sha256: hash(&evidence) })
+}
+
+fn load(path: &Path) -> Result<Review> {
+    let Inputs { mut m, first, month, log, spans, manifest_sha256, register_sha256, evidence_sha256 } = inputs(path)?;
     let mut blockers = BTreeSet::new();
     if m.origin == Origin::Field
         && log
@@ -275,7 +308,7 @@ fn load(path: &Path) -> Result<Review> {
         completion: plan.completion.clone(),
     });
     let publication = Publication { month: first, rows: row.into_iter().collect(), warnings: vec![] };
-    let sources = json!({"manifest_sha256":hash(&bytes),"register_sha256":hash(&register),"evidence_sha256":hash(&evidence),"evidence_head":log.head(),"contributing_commands":stats.as_ref().map(|s| &s.contributing_commands).into_iter().flatten().collect::<Vec<_>>()});
+    let sources = json!({"manifest_sha256":manifest_sha256,"register_sha256":register_sha256,"evidence_sha256":evidence_sha256,"evidence_head":log.head(),"contributing_commands":stats.as_ref().map(|s| &s.contributing_commands).into_iter().flatten().collect::<Vec<_>>()});
     let eligible = m.origin == Origin::Field && blockers.is_empty();
     let status = if !blockers.is_empty() {
         "blocked"
@@ -372,6 +405,23 @@ pub(super) fn run(command: Command) -> Result<ExitCode> {
                     println!("Requires review: {blocker}");
                 }
                 println!("Review SHA-256  {}", r.digest);
+            }
+        }
+        Command::Document { manifest, json, out } => {
+            let d = document::document(&inputs(&manifest)?)?;
+            let text = if json { serde_json::to_string_pretty(&d)? + "\n" } else { document::markdown(&d) };
+            match out {
+                Some(out) => {
+                    let mut tmp = tempfile::NamedTempFile::new_in(out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
+                    tmp.write_all(text.as_bytes())?;
+                    tmp.as_file().sync_all()?;
+                    tmp.persist_noclobber(&out).map_err(|e| format!("{}: {}", out.display(), e.error))?;
+                    eprintln!("Documentation · {} · SHA-256 {}", out.display(), hash(text.as_bytes()));
+                }
+                None => print!("{text}"),
+            }
+            if d.findings() > 0 {
+                return Ok(ExitCode::FAILURE);
             }
         }
         Command::Export { manifest, approval: name, out } => {

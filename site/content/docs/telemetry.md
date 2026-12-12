@@ -1,6 +1,6 @@
 +++
 title = "Live feeder telemetry"
-description = "Commission an operator RTU, follow a shadow proposal and reproduce it offline."
+description = "Read IEC 104 stations over IEC 62351-3, follow a shadow proposal, and send limits to a commissioned MSB over Control Measures within five minutes."
 weight = 4
 +++
 
@@ -121,6 +121,39 @@ target/release/fmsd monitor --model feeder.json --map map.json --station 127.0.0
 ![The North station's desk over IEC 62351-3. Below Recording · Station connected, the session reads TLSv1_3, TLS13_AES_256_GCM_SHA384, the post-quantum key exchange X25519MLKEM768 and CN=station; T1 and H1 show fresh 8 kW readings.](../../images/live-telemetry-tls.png)
 
 The desk's status names the session, for example `IEC 62351-3 · TLSv1_3 · TLS13_AES_256_GCM_SHA384 · X25519MLKEM768 · CN=station`, or the refusal of the last handshake, which happens before any IEC 104 frame. Plain IEC 104 reaches only a numeric loopback address, such as the local end of a protected forward. The monitor receives only: it holds no session handle that could send a command. [Profile deviations](https://docs.rs/iec60870/0.5.0/iec60870/tls/index.html)
+
+## Send limits to a commissioned MSB
+
+Without `--msb` the monitor only proposes. With `--msb FILE` it sends each limit and release to the metering point operator over the BDEW Control Measures API, and records every step in the evidence log as a receipt:
+
+```json
+{
+  "destination": "https://msb.example.de/api",
+  "identity": {"cert": "emt/cert.pem", "key": "emt/key.pem"},
+  "trust": ["sm-pki/root.pem"],
+  "signing": {"cert": "emt/signing.pem", "key": "emt/signing.key"},
+  "callback": {"listen": "0.0.0.0:8443", "identity": {"cert": "emt/cert.pem", "key": "emt/key.pem"}, "trust": ["sm-pki/root.pem"]},
+  "max_attempts": 3
+}
+```
+
+- **Transport.** HTTPS only, mutual TLS with the identity, the MSB's certificate chained to `trust`, no redirect, no proxy, 10 s per request. Keys must be readable by their owner only (0600), or the monitor does not start.
+- **Signature.** Each request carries a TR-03116-3 content signature (`X-BDEW-SIGNATURE`, ECDSA P-256) over the URL and its headers. A retry carries a new `transactionId`, derived from the first, and repeats the first as `initialTransactionId`, so the MSB can tell it is the same order and an answer to any attempt finds it.
+- **Five minutes.** A limit leaves within five minutes of the grid result it answers (Anlage 1 Ziff. 4.2), or not at all: past that it is recorded as *withheld*. A release has no such window. After `max_attempts` failed attempts an order is *unresolved*, and the engine is not told it arrived.
+- **Answers.** The MSB's callbacks arrive on `callback.listen`, which requires a client certificate chained to `callback.trust`. A positive answer settles the incident; a negative one is a refusal the engine acts on.
+
+The desk's status line names the destination and counts sent, accepted, confirmed, refused, withheld and unresolved orders; without `--msb` it reads *Shadow only · nothing is sent*. Each incident lists its receipts with the time from grid result to first issue and from first issue to answer. `fms timing evidence.jsonl` reads the same times from the log, and exits 1 if any limit took longer than five minutes. The metrics `fms_dispatch_issue_seconds`, `fms_dispatch_answer_seconds` and `fms_dispatch_unresolved_total` carry them to Prometheus.
+
+Rehearse it against the lab's MSB:
+
+```sh
+target/release/fms-lab msb-identities --out ids     # prints the --msb line
+target/release/fms-lab msb-peer --tls-dir ids/msb &
+target/release/fmsd monitor --model feeder.json --map map.json --station 127.0.0.1:2404 \
+  --capture capture.json --msb ids/controller/msb.json --port 0
+```
+
+A field destination is a commissioning decision, taken by people: the MSB's address, its SM-PKI roots and the certificate it answers with.
 
 ## Access the desk
 

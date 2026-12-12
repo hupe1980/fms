@@ -10,12 +10,12 @@ FMS (Flexibilitätsmanagementsystem) is a deterministic decision core for distri
 - [How it works](https://hupe1980.github.io/fms/docs/how-it-works/): Follow a measurement through estimation, control, dispatch tracking and evidence.
 - [Operator workspace](https://hupe1980.github.io/fms/docs/operator/): Explore feeder topology, registered equipment and replay configuration, then trace incidents to their evidence.
 - [The rules](https://hupe1980.github.io/fms/docs/rules/): BNetzA BK6-22-300 and the VDE FNN Hinweise, as the engine executes them — clause by clause.
-- [Grid state](https://hupe1980.github.io/fms/docs/grid-state/): How FMS estimates load and voltage, accounts for losses and rejects implausible measurements.
-- [Live feeder telemetry](https://hupe1980.github.io/fms/docs/telemetry/): Commission an operator RTU, follow a shadow proposal and reproduce it offline.
-- [Decision](https://hupe1980.github.io/fms/docs/decision/): How the engine allocates reductions, restores demand and reports a remaining shortfall.
-- [Evidence](https://hupe1980.github.io/fms/docs/evidence/): Verify a recorded decision, explain it to a customer and review a reporting month.
-- [Benchmarks](https://hupe1980.github.io/fms/docs/benchmark/): Check the FMS grid-state estimate against an AC power flow and the FNN accuracy bounds, and run limits on measured FeederBW feeder load.
-- [Simulator](https://hupe1980.github.io/fms/docs/simulator/): Run seven feeder scenarios with simulated loads, delayed measurements and lossy command delivery.
+- [Grid state](https://hupe1980.github.io/fms/docs/grid-state/): How FMS estimates load and voltage, rejects implausible measurements, and limits nobody when the grid state is not determinable under VDE FNN Table 1.
+- [Live feeder telemetry](https://hupe1980.github.io/fms/docs/telemetry/): Read IEC 104 stations over IEC 62351-3, follow a shadow proposal, and send limits to a commissioned MSB over Control Measures within five minutes.
+- [Decision](https://hupe1980.github.io/fms/docs/decision/): How the engine shares a reduction under a named curtailment rule, restores demand and reports a remaining shortfall.
+- [Evidence](https://hupe1980.github.io/fms/docs/evidence/): Verify a recorded decision, document each measure for BK6-22-300 and review a reporting month.
+- [Benchmarks](https://hupe1980.github.io/fms/docs/benchmark/): The FMS estimate against an AC power flow and the FNN bounds, limits on measured FeederBW load, and a voltage-feedback baseline.
+- [Simulator](https://hupe1980.github.io/fms/docs/simulator/): Run eight feeder scenarios with simulated loads, delayed measurements and lossy command delivery.
 - [CLI reference](https://hupe1980.github.io/fms/docs/cli/): Choose an FMS command for simulation, commissioning, replay or protocol development.
 - [Library](https://hupe1980.github.io/fms/docs/library/): Embed the decision engine and supply its topology, observations and clock.
 - [Build a service](https://hupe1980.github.io/fms/docs/build-a-service/): A daemon beside fms on its published crates: events with types, signed webhooks, probes, secrets and a clean stop.

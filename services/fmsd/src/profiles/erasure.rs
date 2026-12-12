@@ -28,9 +28,6 @@ use crate::profiles::profile::Result;
 /// How long a person has to act before the final answer: the month of Art. 12(3) GDPR.
 pub const ANSWER_WITHIN_MONTHS: i8 = 1;
 
-/// How long BK6-22-300 Anlage 1 Ziffer 7.3 keeps the documentation of a reduction.
-pub const RETENTION_YEARS: i16 = 2;
-
 const CATEGORY: &str = "§ 14a control evidence: addressee, intensity and duration of each reduction";
 const NORM: &str = "Art. 17(3)(b) GDPR with BK6-22-300 Anlage 1 Ziffer 7.1 b and 7.3";
 
@@ -242,7 +239,7 @@ pub fn answer(erasure: &Erasure, erasure_id: &str, holds: &[Holding], consumer: 
         match h {
             Holding::Export { export, premises } => actions.push(Action::RemoveFromExport { export: export.clone(), premises: premises.clone() }),
             Holding::Evidence { ended, .. } => {
-                let kept = local_date(*ended).checked_add(RETENTION_YEARS.years()).unwrap_or(Date::MAX);
+                let kept = fms_core::time::keep_until(*ended);
                 if kept >= today {
                     until = until.max(Some(kept));
                 } else {

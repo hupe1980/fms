@@ -125,6 +125,7 @@ impl Feeder {
 
         let mut connections = Vec::new();
         let mut households = Vec::new();
+        let mut gateway_draws = Vec::new();
         for (b, &n) in shape.branches.iter().enumerate() {
             for k in 0..n {
                 for h in 0..shape.per_node {
@@ -194,9 +195,20 @@ impl Feeder {
                         pv_kwp: if pv { 5.0 + (rng.uniform() * 6.0).round() } else { 0.0 },
                         ev_arrival: 16.5 + rng.uniform() * 3.5,
                         ev_need: if has_ev { 10.0 + rng.uniform() * 22.0 } else { 0.0 },
-                        metered: rng.uniform() < metered,
+                        metered: false,
                     });
+                    gateway_draws.push(rng.uniform());
                 }
+            }
+        }
+        // Exactly ⌈share · n⌉ households have a gateway — the households with the lowest draws — so
+        // a feeder said to be 30 % metered meets FNN Table 1's 30 % on every seed.
+        let gateways = (metered.clamp(0.0, 1.0) * households.len() as f64 - 1e-9).ceil().max(0.0) as usize;
+        let mut ranked: Vec<usize> = (0..households.len()).collect();
+        ranked.sort_by(|a, b| gateway_draws.get(*a).unwrap_or(&1.0).total_cmp(gateway_draws.get(*b).unwrap_or(&1.0)));
+        for i in ranked.into_iter().take(gateways) {
+            if let Some(h) = households.get_mut(i) {
+                h.metered = true;
             }
         }
         // The Steuerbox hands the EMS the Mindestleistung as its failsafe value.

@@ -34,7 +34,7 @@ struct Recording {
 const CHANNEL_OUTAGE: Recording = Recording {
     evidence: include_str!("../../fixtures/channel-outage.jsonl"),
     model: include_str!("../../fixtures/channel-outage-catalog.json"),
-    head: "d1f9255f6f4c8dfcc6c1e3e97794f626cdeb77a3849553d2601c9703ffa7e31a",
+    head: "d28cee7669583b4581770db99f048d9c4c29a57ec1c34d08d1d9f40411077e5d",
     catalog_digest: "bebed8fc44d4f6a42d38aabce2f4d797e8ed3538aefcfb6d1cd9f92c7507f5dc",
 };
 const PARTIAL_DELIVERY: Recording = Recording {

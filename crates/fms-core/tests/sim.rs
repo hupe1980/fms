@@ -136,3 +136,14 @@ fn the_estimator_meets_the_fnn_accuracy_bounds_against_an_ac_power_flow() {
     assert!(a.samples.0 > 1000 && a.samples.1 > 1000, "{a:?}");
     assert!(a.current_p99 <= 0.10 && a.voltage_p99 <= 0.02, "{a:?}");
 }
+
+#[test]
+fn a_dark_station_below_fnn_table_1_limits_nobody_and_says_so_once() {
+    for seed in SEEDS {
+        let r = sim::run(&sim::day("dark-station").unwrap(), seed).unwrap().report;
+        assert_eq!(r.commands.values().sum::<usize>(), 0, "seed {seed}: {:?}", r.commands);
+        assert_eq!(r.alarms.get("not-determinable"), Some(&1), "seed {seed}: {:?}", r.alarms);
+        assert_eq!((r.metered_share, r.required_share), (0.5, 0.7));
+        assert_eq!(r.with.congested_minutes, r.without.congested_minutes, "seed {seed}: nothing done, nothing changed");
+    }
+}

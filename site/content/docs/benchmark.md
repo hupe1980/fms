@@ -1,10 +1,10 @@
 +++
 title = "Benchmarks"
-description = "Check the FMS grid-state estimate against an AC power flow and the FNN accuracy bounds, and run limits on measured FeederBW feeder load."
+description = "The FMS estimate against an AC power flow and the FNN bounds, limits on measured FeederBW load, and a voltage-feedback baseline."
 weight = 7
 +++
 
-Two commands measure the decision core against something it does not compute itself.
+Three commands measure the decision core against something it does not compute itself.
 
 ## Grid-state accuracy against the FNN bounds
 
@@ -63,3 +63,48 @@ from the Zenodo record with HTTP range requests, without downloading the 1.7 GB 
 
 FeederBW: Treutlein et al., *Scientific Data* 13, 1283 (2026), measured by Netze BW,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+## A baseline to beat
+
+A controller that needs no grid model is the honest comparison. *Voltage-feedback backoff and
+restoration* (VFBR, arXiv 2611.33300) reads the lowest voltage every 15 minutes: below 0.95 pu
+it suspends another tenth of the wallboxes, most voltage-sensitive first; at 0.955 pu or above it
+restores a tenth of those suspended. A suspended household is held at its floor, as § 14a
+allows. `fms bench baseline` runs every reference day without control, with VFBR and with the
+FMS, on the same demand and seed:
+
+```console
+$ fms bench baseline
+day              policy  congested    band   <0.95   curtailed      kWh/min
+cold-snap        none      135 min   0.0 %   0.0 %     0.0 kWh
+                 vfbr      135 min   0.0 %   0.0 %     0.0 kWh            –
+                 fms         0 min   0.0 %   0.0 %   513.3 kWh          3.8   ✓ fms
+wallbox-evening  none       50 min   0.0 %   0.4 %     0.0 kWh
+                 vfbr       20 min   0.0 %   0.4 %   109.9 kWh          3.7
+                 fms         0 min   0.0 %   0.0 %   430.4 kWh          8.6   ✓ fms
+beyond-14a       none      215 min   0.0 %   0.9 %     0.0 kWh
+                 vfbr      225 min   0.0 %   0.7 %   340.0 kWh            –
+                 fms       190 min   0.0 %   0.1 %   888.1 kWh         35.5   ✓ fms
+…
+FMS better on 4 of 7 days · baseline better on 0
+```
+
+The grid comes first: fewer congested minutes win, and curtailed energy only breaks a tie, so a
+controller cannot win by doing nothing. `kWh/min` is the price of each congested minute avoided.
+VFBR sees voltage only: a transformer overload with healthy voltages (`cold-snap`) is invisible
+to it, and on `beyond-14a` it makes congestion worse. Where it does act it is cheaper per minute,
+because it stops early and leaves congestion behind. The präventiv day is skipped: VFBR has no
+präventiv mode. The command exits 1 if the baseline wins a day, and a test runs it.
+
+## The envelope against an AC power flow
+
+The FMS decides on LinDistFlow. How much more power a node can take before a voltage or a
+rating binds, its *envelope*, is checked against gridflow's AC envelope on the reference feeders.
+At 0.92 pu the thermal limit binds and the two agree within 0.02 %. At 0.95 pu, where voltage
+binds, LinDistFlow is optimistic by up to 2.4 %, inside the 3 % the test allows and inside the
+FMS's own margin below the trigger.
+
+```console
+$ cargo test --release -p fms-core --features sim --test envelope -- --nocapture
+```
+

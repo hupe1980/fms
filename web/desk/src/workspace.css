@@ -1347,3 +1347,21 @@ footer {
   padding-block: 0.25rem;
   font-size: 0.85rem;
 }
+.determinability {
+  @apply border-l-4 pl-4;
+}
+.determinability.met {
+  @apply border-emerald-500;
+}
+.determinability.unmet {
+  @apply border-amber-500 bg-amber-50;
+}
+.determinability meter {
+  inline-size: min(100%, 24rem);
+}
+.dispatch-receipts {
+  @apply my-2 list-decimal pl-6;
+}
+.facts .over-limit {
+  @apply font-semibold text-amber-900;
+}

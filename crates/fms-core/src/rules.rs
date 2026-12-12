@@ -7,7 +7,7 @@ use crate::model::{Connection, ControlMode, DeviceKind, SteuVe, THRESHOLD};
 use crate::units::{Kw, PerUnit};
 use jiff::civil::{Date, date};
 use jiff::{SignedDuration, ToSpan};
-use metering::grid::para14a::{self as p14a, Anlage, Para14aConfig, SteuVeFallgruppe};
+use metering::grid::para14a::{self as p14a, Anlage, GzfStufe, Para14aConfig, Para14aParameters, SteuVeFallgruppe};
 use metering::rust_decimal::{Decimal, prelude::ToPrimitive};
 use serde::{Deserialize, Serialize};
 
@@ -244,24 +244,34 @@ impl RuleSet {
         // A SteuVE built by `Connection::steuve` is one metering SteuVE: its members are one
         // Fallgruppe whose sum exceeds 4,2 kW. The floor of a SteuVE metering would not form
         // (impossible by construction) is its own power, never more.
-        let config = self.para14a().unwrap_or(Para14aConfig::VERMUTUNG);
+        let config = self.para14a().unwrap_or_default();
         let anlage = [Anlage::new(fallgruppe(d.kind), kw_decimal(d.nominal))];
         p14a::steuerbare_verbrauchseinrichtungen(&anlage)
             .and_then(|s| s.first().copied())
-            .and_then(|s| p14a::mindestleistung_direktansteuerung(&s, &config).watts())
+            .and_then(|s| p14a::mindestleistung_direktansteuerung(&s, &config))
+            .and_then(p14a::Mindestleistung::watts)
             .map_or(d.nominal, watts_kw)
     }
 
-    /// This rule set as metering's § 14a configuration: its scaling factor and simultaneity
-    /// table. `None` when metering would refuse them.
+    /// This rule set as metering's dated § 14a edition: its minimum, thermal threshold, scaling
+    /// factor and simultaneity table. `None` when metering would refuse them.
     #[must_use]
     pub fn para14a(&self) -> Option<Para14aConfig> {
-        let factor = Decimal::try_from(self.large_thermal_share).ok()?;
-        let mut table = [Decimal::ZERO; 8];
-        for (slot, n) in table.iter_mut().zip(2u32..) {
-            *slot = Decimal::try_from(self.gzf(n)).ok()?.round_dp(4);
-        }
-        Para14aConfig::VERMUTUNG.skalierungsfaktor(factor.round_dp(4))?.gleichzeitigkeitsfaktoren(table)
+        let decimal = |v: f64| Decimal::try_from(v).ok().map(|d| d.round_dp(4));
+        let gleichzeitigkeitsfaktoren = self
+            .gzf
+            .iter()
+            .filter(|(n, _)| *n >= 2)
+            .map(|(n, f)| Some(GzfStufe { ab: usize::try_from(*n).ok()?, faktor: decimal(*f)? }))
+            .collect::<Option<Vec<_>>>()?;
+        Para14aConfig::try_from(Para14aParameters {
+            gueltig_ab: self.valid_from,
+            mindestleistung_kw: kw_decimal(self.min_per_device),
+            skalierung_schwelle_kw: kw_decimal(self.large_thermal),
+            skalierungsfaktor: decimal(self.large_thermal_share)?,
+            gleichzeitigkeitsfaktoren,
+        })
+        .ok()
     }
 
     /// The Mindestleistung of a connection on `on`, with the explanation of how it was computed.
@@ -289,7 +299,7 @@ impl RuleSet {
             ControlMode::Ems => {
                 // Ziff. 4.5.2 by metering, over the SteuVE as fms formed them (each one Anlage
                 // of its Fallgruppe, so metering's grouping finds the same SteuVE).
-                let config = self.para14a().unwrap_or(Para14aConfig::VERMUTUNG);
+                let config = self.para14a().unwrap_or_default();
                 let anlagen: Vec<Anlage> = steuve.iter().map(|d| Anlage::new(fallgruppe(d.kind), kw_decimal(d.nominal))).collect();
                 let total = p14a::mindestleistung_ems(&anlagen, &config).and_then(p14a::Mindestleistung::watts).map(watts_kw)?;
                 let g = self.gzf(n);

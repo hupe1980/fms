@@ -31,7 +31,7 @@ fms days
 fms sim cold-snap
 ```
 
-Compare the transformer loading and congestion minutes with and without control. The floor checks count limits below the guaranteed minimum. Use `fms sim all` for all seven reference days or `--seed` to try another simulated feeder. [Simulator inputs and scenarios](@/docs/simulator.md)
+Compare the transformer loading and congestion minutes with and without control. The floor checks count limits below the guaranteed minimum. Use `fms sim all` for all eight reference days or `--seed` to try another simulated feeder. [Simulator inputs and scenarios](@/docs/simulator.md)
 
 ## Keep the evidence
 

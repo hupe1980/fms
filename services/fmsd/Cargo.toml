@@ -12,7 +12,7 @@ readme = "README.md"
 
 [dependencies]
 fms-core.workspace = true
-fms-adapters = { workspace = true, features = ["iec104", "cim"] }
+fms-adapters = { workspace = true, features = ["iec104", "cim", "control-measures"] }
 fms-events = { workspace = true, features = ["envelope"] }
 fms-service = { workspace = true, features = ["mcp", "tls"] }
 uftp = { version = "0.4", default-features = false }

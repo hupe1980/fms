@@ -449,7 +449,9 @@ def check_shadow_intake(folder):
     report = json.loads(run.stdout)
     digest = hashlib.sha256(export.read_bytes()).hexdigest()
     assert report["input_sha256"] == digest and report["duplicate_rows"] == 1
-    assert report["coverage_changes"][0]["event"]["alarm"] == "stale-data"
+    # No fresh measurement: below VDE FNN Table 1 with nothing at the station.
+    assert report["coverage_changes"][0]["event"]["alarm"] == "not-determinable"
+    assert report["coverage_changes"][0]["event"]["required"] == 0.7
     assert report["clock_gaps"][0]["next_tick"] == "cycle-2"
     assert report["observed_responses"] == []
     assert report["proposed_limits"][0]["input_rows"] == ["m-001"]
@@ -716,12 +718,12 @@ def main():
         assert feeder["source"]["head"] == json.loads(recorded[-1])["hash"]
         assert (feeder["model"]["premises_count"], feeder["model"]["device_count"]) == (96, 76)
         first = json.loads(fetch(url + "/api/v1/incidents")[1])
-        matches = json.loads(fetch(url + "/api/v1/incidents?q=h405C")[1])["items"]
+        matches = json.loads(fetch(url + "/api/v1/incidents?q=h304C")[1])["items"]
         assert len(matches) == 1 and matches[0]["id"] not in {row["id"] for row in first["items"]}
         confirmed = json.loads(fetch(url + "/api/v1/incidents?q=confirmed")[1])["items"]
         assert confirmed and all(item["outcome"] == "Confirmed" for item in confirmed)
         command = json.loads(fetch(url + "/api/v1/incidents/" + matches[0]["id"])[1])["command"]
-        assert command["confirmation"]["seq"] == 80 and command["floor_kw"] == command["limit_kw"] == 10.5
+        assert command["confirmation"]["seq"] == 80 and command["floor_kw"] == command["limit_kw"] == 7.56
         headers, html = fetch(url + "/")
         assert b"<Nord>" not in html and b"/assets/desk.js" in html
         assert "text/javascript" in fetch(url + "/assets/desk.js")[0]["Content-Type"]

@@ -540,6 +540,85 @@
               ]
             }
           },
+          "dispatch": {
+            "type": "array",
+            "description": "Every receipt from a commissioned MSB for this incident, in log order: the time from the grid decision to the first issue (Ziff. 4.2: five minutes) and to the settled answer.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "operation": {
+                  "type": "string",
+                  "enum": [
+                    "limit",
+                    "release"
+                  ]
+                },
+                "attempt": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "stage": {
+                  "type": "string",
+                  "enum": [
+                    "submission",
+                    "accepted",
+                    "preliminary",
+                    "reported-success",
+                    "reported-failure",
+                    "withheld",
+                    "unresolved"
+                  ]
+                },
+                "order_reference": {
+                  "type": "string"
+                },
+                "observed_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "issue_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "First issue minus the grid decision; limits only."
+                },
+                "answer_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Settled answer minus the first issue."
+                },
+                "detail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "seq": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "operation",
+                "attempt",
+                "stage",
+                "order_reference",
+                "observed_at",
+                "issue_seconds",
+                "answer_seconds",
+                "detail",
+                "seq",
+                "offset"
+              ]
+            }
+          },
           "records": {
             "type": "array",
             "maxItems": 25,
@@ -599,6 +678,7 @@
           "incident",
           "command",
           "development_receipts",
+          "dispatch",
           "records",
           "next_offset",
           "rejection",
@@ -974,13 +1054,67 @@
               "null"
             ],
             "description": "Opening incident ID of the built-in investigation, when available."
+          },
+          "determinable": {
+            "description": "The latest verdict on whether the grid state is determinable (VDE FNN Hinweis Netzzustandsermittlung, Table 1, radial grids: every outgoing LV feeder measured needs 15 % of connections with fresh gateway values, the transformer 30 %, no station measurement 70 %). Null when the rule set does not ask or no verdict is recorded. While not determinable, fms limits nothing.",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "determinable": {
+                    "type": "boolean"
+                  },
+                  "setup": {
+                    "type": "string",
+                    "enum": [
+                      "feeders",
+                      "transformer",
+                      "none"
+                    ]
+                  },
+                  "share": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "required": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "since": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "determinable",
+                  "setup",
+                  "share",
+                  "required",
+                  "since",
+                  "seq"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "source",
           "model",
           "activity",
-          "featured_incident"
+          "featured_incident",
+          "determinable"
         ]
       },
       "Premises": {
@@ -1712,6 +1846,64 @@
           },
           "head": {
             "type": "string"
+          },
+          "msb": {
+            "description": "The commissioned MSB of `fmsd monitor --msb FILE`; null when nothing is sent.",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "destination": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "sent": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "accepted": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "confirmed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "refused": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "withheld": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "unresolved": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "last_issue_seconds": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Grid decision to first issue of the latest limit; at most 300 (Ziff. 4.2)."
+                  }
+                },
+                "required": [
+                  "destination",
+                  "sent",
+                  "accepted",
+                  "confirmed",
+                  "refused",
+                  "withheld",
+                  "unresolved",
+                  "last_issue_seconds"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1728,7 +1920,8 @@
           "points",
           "proposal_count",
           "proposals",
-          "head"
+          "head",
+          "msb"
         ]
       },
       "TrendChannel": {
@@ -2505,6 +2698,13 @@
           },
           "rule_set": {
             "type": "string"
+          },
+          "curtailment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The curtailment rule the depth was shared by, when the operator configured one other than fms's default (Kalai-Smorodinsky from the floor to installed power), e.g. kalai-smorodinsky/mindestleistung→demand@2027-01."
           },
           "trigger": {
             "type": "object",

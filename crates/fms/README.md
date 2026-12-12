@@ -1,15 +1,17 @@
 # fms
 
 The FMS command line, on [`fms-core`](https://crates.io/crates/fms-core): simulate a feeder
-day with and without control, verify and report the evidence log, compute a connection's
-Mindestleistung, check an SR-ID, publish the § 14a figures, and benchmark the estimate against
-an AC power flow and measured FeederBW feeder load.
+day with and without control, verify and report the evidence log, time each limit against the
+five minutes of Ziff. 4.2, compute a connection's Mindestleistung, check an SR-ID, publish the
+§ 14a figures and document each measure, and benchmark the estimate against an AC power flow,
+measured FeederBW feeder load and a voltage-feedback controller.
 
 ```sh
 cargo install fms
 fms sim cold-snap
 fms floor --help
 fms bench accuracy
+fms bench baseline
 ```
 
 From the workspace root: `cargo run --locked --release -p fms -- sim cold-snap`.

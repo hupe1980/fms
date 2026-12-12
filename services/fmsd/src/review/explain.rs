@@ -40,6 +40,7 @@ pub fn explain(review: &Review, incident: &Incident) -> Value {
         "decided_at": c.decided_at,
         "valid_until": c.valid_until,
         "rule_set": c.reason.rule_set,
+        "curtailment": c.reason.curtailment,
         "trigger": {
             "cause": c.reason.cause,
             "author": c.reason.author,
@@ -222,6 +223,17 @@ fn sentences(c: &Command, seq: u64, de: bool) -> Vec<String> {
             "The computation asked for less; the limit was held at the floor.".into()
         });
     }
+    if let Some(rule) = &r.curtailment {
+        let to_demand = rule.contains("→demand");
+        out.push(match (de, to_demand) {
+            (true, true) => format!("Aufteilung nach {rule}: jede SteuVE behält denselben Anteil ihres Abstands von der Mindestleistung zu ihrem Bedarf."),
+            (true, false) => {
+                format!("Aufteilung nach {rule}: jede SteuVE behält denselben Anteil ihres Abstands von der Mindestleistung zur installierten Leistung.")
+            }
+            (false, true) => format!("Shared by {rule}: every SteuVE keeps the same share of its distance from the floor to its demand."),
+            (false, false) => format!("Shared by {rule}: every SteuVE keeps the same share of its distance from the floor to its installed power."),
+        });
+    }
     out.push(if de { format!("Regelwerk {}, Nachweis #{seq}.", r.rule_set) } else { format!("Rule set {}, evidence #{seq}.", r.rule_set) });
     out
 }
@@ -286,7 +298,7 @@ mod tests {
         assert_eq!(e.pointer("/floor/calculation"), Some(&Value::Null));
         assert_eq!(e.pointer("/floor/clause"), Some(&Value::Null));
         let en: Vec<&str> = e.pointer("/en").and_then(Value::as_array).ok_or("no text")?.iter().filter_map(Value::as_str).collect();
-        assert!(en.contains(&"Trigger: relieve a congestion. Estimated loading of T1: 375.7 ± 3.8 kW (1 SD, reconciled), above the threshold of 360 kW; relief needed 38.1 kW."), "{en:?}");
+        assert!(en.contains(&"Trigger: relieve a congestion. Estimated loading of T1: 380.5 ± 3.8 kW (1 SD, reconciled), above the threshold of 360 kW; relief needed 42.6 kW."), "{en:?}");
         assert!(en.iter().any(|s| s.starts_with("Protected floor ") && s.ends_with("the record carries no calculation.")), "{en:?}");
         Ok(())
     }

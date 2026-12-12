@@ -51,6 +51,8 @@ pub struct Review {
     peer_records: BTreeMap<(fms_core::model::ConnectionId, fms_core::command::MessageId), (usize, u64)>,
     messages: BTreeMap<(fms_core::model::ConnectionId, fms_core::command::MessageId), usize>,
     activity: BTreeMap<String, usize>,
+    /// The latest FNN Table 1 verdict recorded, if the rule set asks for one.
+    determinable: Option<Value>,
     ids: HashMap<String, usize>,
     order: Vec<usize>,
 }
@@ -93,6 +95,10 @@ impl Review {
                 Output::Command(c) if c.attempt == 1 => (format!("order/{}", c.connection), "Power limit", c.connection.to_string(), "Unconfirmed", false),
                 Output::Alarm(Alarm::StaleData) => ("stale".into(), "Missing observations", feeder.clone(), "Stale", false),
                 Output::Alarm(Alarm::DataRestored) => ("stale".into(), "", feeder.clone(), "Data restored", true),
+                Output::Alarm(Alarm::NotDeterminable { .. }) => {
+                    ("determinable".into(), "Grid state not determinable", feeder.clone(), "Not determinable", false)
+                }
+                Output::Alarm(Alarm::Determinable { .. }) => ("determinable".into(), "", feeder.clone(), "Determinable", true),
                 Output::Alarm(Alarm::Shortfall { asset, .. }) => (format!("shortfall/asset/{asset}"), "Capacity shortfall", asset.clone(), "Shortfall", false),
                 Output::Alarm(Alarm::ShortfallCleared { asset }) => (format!("shortfall/asset/{asset}"), "", asset.clone(), "Cleared", true),
                 Output::Alarm(Alarm::VoltageShortfall { node, .. }) => {
@@ -146,6 +152,22 @@ impl Review {
                 Output::DevelopmentFeederTick(tick) => {
                     trends.development_tick(tick, r.seq, r.at);
                     feeder_ticks.push((r.seq, tick));
+                    continue;
+                }
+                Output::Dispatch(receipt) => {
+                    if let Some(&idx) = messages.get(&(receipt.connection.clone(), receipt.msg))
+                        && let Some(i) = incidents.get_mut(idx)
+                    {
+                        i.history.push(r.seq);
+                        let what = if receipt.release { "Release" } else { "Limit" };
+                        match receipt.stage {
+                            ReceiptStage::ReportedSuccess => i.outcome = format!("{what} confirmed by MSB"),
+                            ReceiptStage::ReportedFailure => i.outcome = format!("{what} refused by MSB"),
+                            ReceiptStage::Withheld => i.outcome = format!("{what} withheld"),
+                            ReceiptStage::Unresolved => i.outcome = format!("{what} unresolved"),
+                            _ => {}
+                        }
+                    }
                     continue;
                 }
                 Output::DevelopmentMsbReceipt(receipt) => {
@@ -207,7 +229,7 @@ impl Review {
                 messages.insert((c.connection.clone(), c.msg), idx);
                 last_command.insert(c.connection.clone(), idx);
             }
-            if command || key == "stale" || key.starts_with("shortfall/") || key.starts_with("channel/") {
+            if command || key == "stale" || key == "determinable" || key.starts_with("shortfall/") || key.starts_with("channel/") {
                 active.insert(key, idx);
             }
             incidents.push(Incident {
@@ -274,7 +296,17 @@ impl Review {
             *activity.entry(incident.title.clone()).or_default() += 1;
         }
         let ids = incidents.iter().enumerate().map(|(n, i)| (i.id.clone(), n)).collect();
+        let determinable = log.records().iter().rev().find_map(|r| match &r.event {
+            Output::Alarm(Alarm::NotDeterminable { setup, share, required }) => {
+                Some(json!({"determinable": false, "setup": setup, "share": share, "required": required, "since": r.at, "seq": r.seq}))
+            }
+            Output::Alarm(Alarm::Determinable { setup, share }) => {
+                Some(json!({"determinable": true, "setup": setup, "share": share, "required": null, "since": r.at, "seq": r.seq}))
+            }
+            _ => None,
+        });
         Self {
+            determinable,
             log,
             input_sha256: None,
             commissioning_only: false,
@@ -308,7 +340,7 @@ impl Review {
         }
     }
     pub fn feeder_view(&self) -> Value {
-        json!({"source":self.meta(),"featured_incident":self.featured_incident,"activity":self.activity,"model":self.catalog.as_ref().map(|catalog|catalog.overview())})
+        json!({"source":self.meta(),"featured_incident":self.featured_incident,"activity":self.activity,"determinable":self.determinable,"model":self.catalog.as_ref().map(|catalog|catalog.overview())})
     }
     pub fn premises(&self, query: &super::PremisesQuery) -> Option<Value> {
         self.catalog
@@ -425,7 +457,20 @@ impl Review {
             Output::Rejected { input, reason } => Some(json!({"explanation":reason.to_string(),"row":self.sources.as_ref().and_then(|s|s.get(input))})),
             _ => None,
         });
-        json!({"source":self.meta(),"incident":i,"command":command,"feeder_response":feeder_response,"development_receipts":receipts.into_values().collect::<Vec<_>>(),"rejection":rejection,"records":i.history.iter().skip(offset).take(PAGE).filter_map(|s|self.record(*s)).collect::<Vec<_>>(),"next_offset":next(offset,i.history.len())})
+        let dispatch: Vec<_> = i
+            .history
+            .iter()
+            .enumerate()
+            .filter_map(|(index, seq)| {
+                let r = self.record(*seq)?;
+                let Output::Dispatch(d) = &r.event else { return None };
+                let answer = d.first_issue_at.filter(|_| d.terminal()).map(|first| d.observed_at.duration_since(first).as_secs_f64());
+                Some(json!({"operation": if d.release { "release" } else { "limit" }, "attempt": d.attempt, "stage": d.stage,
+                    "order_reference": d.order_reference, "observed_at": d.observed_at, "issue_seconds": d.issue_seconds(),
+                    "answer_seconds": answer, "detail": d.detail, "seq": seq, "offset": index / PAGE * PAGE}))
+            })
+            .collect();
+        json!({"source":self.meta(),"incident":i,"command":command,"feeder_response":feeder_response,"development_receipts":receipts.into_values().collect::<Vec<_>>(),"dispatch":dispatch,"rejection":rejection,"records":i.history.iter().skip(offset).take(PAGE).filter_map(|s|self.record(*s)).collect::<Vec<_>>(),"next_offset":next(offset,i.history.len())})
     }
 }
 pub fn next(offset: usize, len: usize) -> Option<usize> {
@@ -447,6 +492,57 @@ mod tests {
         assert_eq!(detail.pointer("/command/voltage_node"), Some(&json!(null)));
         assert_eq!(detail.pointer("/command/unit"), Some(&json!("p.u.")));
         assert_eq!(detail.pointer("/source/has_feeder_model"), Some(&json!(false)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_commissioned_receipt_shows_its_timing_and_settles_the_incident() -> Result<(), Box<dyn std::error::Error>> {
+        use fms_core::receipt::{Receipt, Stage};
+        let mut log = Log::from_jsonl(include_str!("../../tests/fixtures/legacy-voltage.jsonl"))?;
+        let Some(c) = log.records().iter().find_map(|r| if let Output::Command(c) = &r.event { Some(c.clone()) } else { None }) else {
+            return Err("fixture has no command".into());
+        };
+        let first = c.decided_at.checked_add(jiff::SignedDuration::from_secs(40))?;
+        let resource = fms_core::model::SrId::new("C1137355923").map_err(|e| e.to_string())?;
+        let receipt = |stage, secs: i64| -> std::result::Result<Receipt, jiff::Error> {
+            Ok(Receipt {
+                connection: c.connection.clone(),
+                resource: resource.clone(),
+                msg: c.msg,
+                release: false,
+                order_reference: "0b6c2c1e-0000-4000-8000-000000000001".into(),
+                attempt: 1,
+                stage,
+                decided_at: Some(c.decided_at),
+                first_issue_at: Some(first),
+                observed_at: first.checked_add(jiff::SignedDuration::from_secs(secs))?,
+                callback_transaction: None,
+                detail: None,
+            })
+        };
+        let at = log.records().last().ok_or("empty")?.at;
+        log.append(at, Output::Dispatch(receipt(Stage::Accepted, 1)?));
+        log.append(at, Output::Dispatch(receipt(Stage::ReportedSuccess, 20)?));
+        log.append(at, Output::Alarm(Alarm::NotDeterminable { setup: fms_core::state::MeteringSetup::Transformer, share: 0.25, required: 0.3 }));
+        let review = Review::build(log, "West".into(), false, false);
+        let incident = review.incidents.iter().find(|i| i.title == "Power limit").ok_or("no limit incident")?;
+        assert_eq!(incident.outcome, "Limit confirmed by MSB");
+        let detail = review.detail(incident, 0);
+        assert_eq!(detail.pointer("/dispatch/0/issue_seconds"), Some(&json!(40.0)));
+        assert_eq!(detail.pointer("/dispatch/0/answer_seconds"), Some(&json!(null)), "an acceptance settles nothing");
+        assert_eq!(detail.pointer("/dispatch/1/answer_seconds"), Some(&json!(20.0)));
+        let view = review.feeder_view();
+        assert_eq!(view.pointer("/determinable/determinable"), Some(&json!(false)));
+        assert_eq!(view.pointer("/determinable/setup"), Some(&json!("transformer")));
+        let open = |r: &Review| r.incidents.iter().find(|i| i.title == "Grid state not determinable").map(|i| i.closed);
+        assert_eq!(open(&review), Some(None), "open while the share is short");
+        let conditions = review.open_conditions;
+        let mut log = review.log.clone();
+        log.append(at, Output::Alarm(Alarm::Determinable { setup: fms_core::state::MeteringSetup::Transformer, share: 0.31 }));
+        let later = Review::build(log, "West".into(), false, false);
+        assert!(matches!(open(&later), Some(Some(_))), "closed once the share is reached");
+        assert_eq!(later.open_conditions, conditions - 1);
+        assert_eq!(later.feeder_view().pointer("/determinable/determinable"), Some(&json!(true)));
         Ok(())
     }
 

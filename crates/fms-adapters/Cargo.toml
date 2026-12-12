@@ -16,6 +16,7 @@ include = ["/src/**", "/fixtures/**", "/README.md"]
 cim = ["dep:cim-kit", "dep:roxmltree"]
 iec104 = ["dep:iec60870", "dep:tokio", "iec60870/tls", "iec60870/serde"]
 openadr = ["dep:openadr", "dep:flexibility", "flexibility/openadr", "dep:rubo4e"]
+control-measures = ["dep:reqwest", "dep:rustls", "dep:tokio", "tokio/time", "tokio/sync", "dep:axum", "energy-api/server"]
 
 [dependencies]
 cim-kit = { version = "0.6", default-features = false, features = ["cgmes3"], optional = true }
@@ -27,11 +28,22 @@ flexibility = { version = "0.6", optional = true }
 rubo4e = { version = "0.15", default-features = false, features = ["identifiers"], optional = true }
 energy-api.workspace = true
 fms-core.workspace = true
-uuid = { workspace = true, features = ["serde"] }
+uuid = { workspace = true, features = ["serde", "v5"] }
 serde = { version = "1", features = ["derive"] }
 jiff.workspace = true
 serde_json.workspace = true
 form_urlencoded.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"], optional = true }
+axum = { version = "0.8", default-features = false, optional = true }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum", "tls12"], optional = true }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }
+axum-server = { version = "0.9", features = ["tls-rustls-no-provider"] }
+energy-api = { workspace = true, features = ["server"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net"] }
 
 [lints]
 workspace = true

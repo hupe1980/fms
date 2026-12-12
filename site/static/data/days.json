@@ -10,12 +10,12 @@
       "restore": 150
     },
     "coverage_95": 1.0,
-    "curtailed_kwh": 513.2,
+    "curtailed_kwh": 513.3,
     "date": "2026-01-15",
     "day": "cold-snap",
     "estimator_mae_kw": 0.4,
     "floor_violations": 0,
-    "head": "f510bd7571add42db854dba9ef466fd7039aef803ce8d88b437544cc645651a2",
+    "head": "9a193cb78d6b1c181262d06a0023badece33d80d655c5abe10df5c84fd1b041a",
     "households": 96,
     "households_reduced": 54,
     "metered_share": 0.3,
@@ -35,11 +35,11 @@
         "steuve": 76
       }
     ],
-    "records": 1353,
+    "records": 1351,
     "rejected": 0,
     "releases": 54,
     "required_share": 0.3,
-    "retries": 15,
+    "retries": 12,
     "rule_set": "bk6-22-300/netzorientiert",
     "seed": 1,
     "steuve": 76,
@@ -50,20 +50,26 @@
       "steuve": 76
     },
     "with": {
+      "below_095_share": 0.0,
       "congested_minutes": 0.0,
+      "curtailed_kwh": 513.3,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.969,
       "peak_asset": "T1",
-      "peak_loading_percent": 92.8
+      "peak_loading_percent": 93.5,
+      "voltage_band_share": 0.0
     },
     "without": {
+      "below_095_share": 0.0,
       "congested_minutes": 135.0,
+      "curtailed_kwh": 0.0,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.964,
       "peak_asset": "T1",
-      "peak_loading_percent": 125.3
+      "peak_loading_percent": 125.8,
+      "voltage_band_share": 0.0
     },
-    "worst_household_kwh": 31.8
+    "worst_household_kwh": 31.9
   },
   {
     "alarms": {
@@ -72,16 +78,16 @@
     "below_minimum": 0,
     "commands": {
       "relieve": 147,
-      "renew": 215,
+      "renew": 230,
       "restore": 267
     },
     "coverage_95": 0.997,
-    "curtailed_kwh": 423.8,
+    "curtailed_kwh": 430.4,
     "date": "2026-10-14",
     "day": "wallbox-evening",
     "estimator_mae_kw": 0.3,
     "floor_violations": 0,
-    "head": "66e4984d67e48286f22aac489cab311df6857cca9457a9e1e6c1be22feb2a821",
+    "head": "3b933e9a72a36df6c725b33b10e478d3f7cbc7ba330de6c0f258967d8a89c70a",
     "households": 96,
     "households_reduced": 66,
     "metered_share": 0.3,
@@ -101,11 +107,11 @@
         "steuve": 91
       }
     ],
-    "records": 2047,
+    "records": 2098,
     "rejected": 0,
     "releases": 66,
     "required_share": 0.15,
-    "retries": 24,
+    "retries": 32,
     "rule_set": "bk6-22-300/netzorientiert",
     "seed": 1,
     "steuve": 91,
@@ -116,20 +122,26 @@
       "steuve": 91
     },
     "with": {
+      "below_095_share": 0.0003,
       "congested_minutes": 0.0,
+      "curtailed_kwh": 430.4,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.944,
       "peak_asset": "L4-01",
-      "peak_loading_percent": 93.6
+      "peak_loading_percent": 92.9,
+      "voltage_band_share": 0.0
     },
     "without": {
+      "below_095_share": 0.0044,
       "congested_minutes": 50.0,
+      "curtailed_kwh": 0.0,
       "ev_unserved_kwh": 0.0,
-      "min_voltage": 0.935,
+      "min_voltage": 0.936,
       "peak_asset": "L4-01",
-      "peak_loading_percent": 112.6
+      "peak_loading_percent": 112.9,
+      "voltage_band_share": 0.0
     },
-    "worst_household_kwh": 23.3
+    "worst_household_kwh": 23.6
   },
   {
     "alarms": {},
@@ -162,38 +174,44 @@
       "steuve": 0
     },
     "with": {
+      "below_095_share": 0.0,
       "congested_minutes": 0.0,
+      "curtailed_kwh": 0.0,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.992,
       "peak_asset": "T1",
-      "peak_loading_percent": 62.6
+      "peak_loading_percent": 63.2,
+      "voltage_band_share": 0.0
     },
     "without": {
+      "below_095_share": 0.0,
       "congested_minutes": 0.0,
+      "curtailed_kwh": 0.0,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.992,
       "peak_asset": "T1",
-      "peak_loading_percent": 62.6
+      "peak_loading_percent": 63.2,
+      "voltage_band_share": 0.0
     },
     "worst_household_kwh": 0.0
   },
   {
     "alarms": {
-      "deferred": 7
+      "deferred": 5
     },
     "below_minimum": 0,
     "commands": {
-      "relieve": 81,
-      "renew": 162,
-      "restore": 150
+      "relieve": 54,
+      "renew": 168,
+      "restore": 145
     },
     "coverage_95": 1.0,
-    "curtailed_kwh": 511.2,
+    "curtailed_kwh": 511.1,
     "date": "2026-01-15",
     "day": "channel-outage",
-    "estimator_mae_kw": 0.5,
+    "estimator_mae_kw": 0.4,
     "floor_violations": 0,
-    "head": "1c29f44d75fc4f19b719c228aa3ca8ceee23c26d0365bf134e930ab81f124d7f",
+    "head": "65eea26b33d02afb5d9b7851269d01d4641ceca3e2ef1bb52416e8a8711c9caf",
     "households": 96,
     "households_reduced": 54,
     "metered_share": 0.3,
@@ -202,7 +220,7 @@
       {
         "area": "NB-34117-0042",
         "completion": null,
-        "hours": 4.5,
+        "hours": 4.67,
         "intensity_percent": 0.22,
         "measure": "keine-massnahme",
         "postcodes": [
@@ -213,39 +231,47 @@
         "steuve": 76
       }
     ],
-    "records": 1348,
+    "records": 1271,
     "rejected": 0,
     "releases": 54,
     "required_share": 0.3,
-    "retries": 6,
+    "retries": 9,
     "rule_set": "bk6-22-300/netzorientiert",
     "seed": 1,
     "steuve": 76,
     "title": "Cold snap with a lost CLS channel on branch 2",
     "truth": {
-      "hours": 4.5,
+      "hours": 4.67,
       "intensity_percent": 0.22,
       "steuve": 76
     },
     "with": {
+      "below_095_share": 0.0,
       "congested_minutes": 0.0,
+      "curtailed_kwh": 511.1,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.968,
       "peak_asset": "T1",
-      "peak_loading_percent": 94.2
+      "peak_loading_percent": 95.2,
+      "voltage_band_share": 0.0
     },
     "without": {
+      "below_095_share": 0.0,
       "congested_minutes": 130.0,
+      "curtailed_kwh": 44.5,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.964,
       "peak_asset": "T1",
-      "peak_loading_percent": 125.9
+      "peak_loading_percent": 126.7,
+      "voltage_band_share": 0.0
     },
-    "worst_household_kwh": 29.3
+    "worst_household_kwh": 29.4
   },
   {
     "alarms": {
-      "inconsistent": 1
+      "determinable": 1,
+      "inconsistent": 1,
+      "not-determinable": 1
     },
     "below_minimum": 0,
     "commands": {},
@@ -253,15 +279,15 @@
     "curtailed_kwh": 0.0,
     "date": "2026-02-10",
     "day": "lying-sensor",
-    "estimator_mae_kw": 1.3,
+    "estimator_mae_kw": 0.2,
     "floor_violations": 0,
-    "head": "a816df221b221aad58dde1fbbbe3f23c3e0841bcf11afc37217ceb9988cd0ee8",
+    "head": "27ddc95bf95517b1c8e3764314ccc155248b0ebe2e47e5ecaff8477d4442f96c",
     "households": 96,
     "households_reduced": 0,
     "metered_share": 0.3,
     "ons": "transformer",
     "publication": [],
-    "records": 49,
+    "records": 51,
     "rejected": 48,
     "releases": 0,
     "required_share": 0.3,
@@ -276,40 +302,46 @@
       "steuve": 0
     },
     "with": {
+      "below_095_share": 0.0,
       "congested_minutes": 0.0,
+      "curtailed_kwh": 0.0,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.977,
       "peak_asset": "T1",
-      "peak_loading_percent": 65.6
+      "peak_loading_percent": 65.5,
+      "voltage_band_share": 0.0
     },
     "without": {
+      "below_095_share": 0.0,
       "congested_minutes": 0.0,
+      "curtailed_kwh": 0.0,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.977,
       "peak_asset": "T1",
-      "peak_loading_percent": 65.6
+      "peak_loading_percent": 65.5,
+      "voltage_band_share": 0.0
     },
     "worst_household_kwh": 0.0
   },
   {
     "alarms": {
-      "deferred": 6,
+      "deferred": 5,
       "shortfall": 1,
       "shortfall-cleared": 1
     },
     "below_minimum": 0,
     "commands": {
-      "relieve": 110,
+      "relieve": 73,
       "renew": 389,
-      "restore": 251
+      "restore": 214
     },
     "coverage_95": 1.0,
-    "curtailed_kwh": 887.5,
+    "curtailed_kwh": 888.1,
     "date": "2026-01-21",
     "day": "beyond-14a",
-    "estimator_mae_kw": 0.6,
+    "estimator_mae_kw": 0.7,
     "floor_violations": 0,
-    "head": "7c3fcc487602d8209558a4e8755d676ad7a694d8d3c58292ad190ec77853d06d",
+    "head": "f5fffccde3eb8134d5747c72a2534ca596c4cb694bbc0c62cfb21986d7f96eb5",
     "households": 96,
     "households_reduced": 73,
     "metered_share": 0.3,
@@ -329,11 +361,11 @@
         "steuve": 109
       }
     ],
-    "records": 2433,
+    "records": 2208,
     "rejected": 0,
     "releases": 73,
     "required_share": 0.3,
-    "retries": 33,
+    "retries": 27,
     "rule_set": "bk6-22-300/netzorientiert",
     "seed": 1,
     "steuve": 109,
@@ -344,20 +376,80 @@
       "steuve": 109
     },
     "with": {
-      "congested_minutes": 195.0,
+      "below_095_share": 0.0007,
+      "congested_minutes": 190.0,
+      "curtailed_kwh": 888.1,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.95,
       "peak_asset": "T1",
-      "peak_loading_percent": 123.2
+      "peak_loading_percent": 123.1,
+      "voltage_band_share": 0.0
     },
     "without": {
+      "below_095_share": 0.0092,
       "congested_minutes": 215.0,
+      "curtailed_kwh": 0.0,
       "ev_unserved_kwh": 0.0,
-      "min_voltage": 0.925,
+      "min_voltage": 0.926,
       "peak_asset": "T1",
-      "peak_loading_percent": 160.6
+      "peak_loading_percent": 161.6,
+      "voltage_band_share": 0.0
     },
-    "worst_household_kwh": 44.5
+    "worst_household_kwh": 44.7
+  },
+  {
+    "alarms": {
+      "not-determinable": 1
+    },
+    "below_minimum": 0,
+    "commands": {},
+    "coverage_95": 0.0,
+    "curtailed_kwh": 0.0,
+    "date": "2026-01-15",
+    "day": "dark-station",
+    "estimator_mae_kw": 0.0,
+    "floor_violations": 0,
+    "head": "f3a993808ec515ca2c2eb72a647454d29cad644e1a874e719563db4640857be1",
+    "households": 96,
+    "households_reduced": 0,
+    "metered_share": 0.5,
+    "ons": "none",
+    "publication": [],
+    "records": 1,
+    "rejected": 0,
+    "releases": 0,
+    "required_share": 0.7,
+    "retries": 0,
+    "rule_set": "bk6-22-300/netzorientiert",
+    "seed": 1,
+    "steuve": 76,
+    "title": "Cold snap with a dark Ortsnetzstation: the grid state is not determinable",
+    "truth": {
+      "hours": 0.0,
+      "intensity_percent": 0.0,
+      "steuve": 0
+    },
+    "with": {
+      "below_095_share": 0.0,
+      "congested_minutes": 135.0,
+      "curtailed_kwh": 0.0,
+      "ev_unserved_kwh": 0.0,
+      "min_voltage": 0.963,
+      "peak_asset": "T1",
+      "peak_loading_percent": 125.4,
+      "voltage_band_share": 0.0
+    },
+    "without": {
+      "below_095_share": 0.0,
+      "congested_minutes": 135.0,
+      "curtailed_kwh": 0.0,
+      "ev_unserved_kwh": 0.0,
+      "min_voltage": 0.963,
+      "peak_asset": "T1",
+      "peak_loading_percent": 125.4,
+      "voltage_band_share": 0.0
+    },
+    "worst_household_kwh": 0.0
   },
   {
     "alarms": {
@@ -410,18 +502,24 @@
       "steuve": 76
     },
     "with": {
+      "below_095_share": 0.0,
       "congested_minutes": 65.0,
+      "curtailed_kwh": 276.6,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.964,
       "peak_asset": "T1",
-      "peak_loading_percent": 130.5
+      "peak_loading_percent": 130.5,
+      "voltage_band_share": 0.0
     },
     "without": {
+      "below_095_share": 0.0,
       "congested_minutes": 135.0,
+      "curtailed_kwh": 0.0,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.964,
       "peak_asset": "T1",
-      "peak_loading_percent": 126.0
+      "peak_loading_percent": 126.0,
+      "voltage_band_share": 0.0
     },
     "worst_household_kwh": 19.8
   }

@@ -32,6 +32,22 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The FMS against a voltage-feedback baseline (VFBR, arXiv:2611.33300) and no control, per
+    /// reference day: congested minutes (thermal or voltage), bus-time samples below the rule
+    /// set's band and below 0.95 p.u., curtailed kWh and its price per congested minute avoided.
+    /// The grid comes first: fewer congested minutes win, curtailment breaks a tie. Exit 1 if the
+    /// baseline wins a day.
+    Baseline {
+        /// The reference day, or `all`.
+        #[arg(long, default_value = "all")]
+        day: String,
+        /// The feeder seed.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Print the comparisons as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Limits on a measured feeder-head load: a synthetic feeder sized from the feeder's master
     /// data, its household base loads scaled so the uncontrolled feeder draws the measured power,
     /// run with and without the FMS, one simulated day per local day of the file.
@@ -73,6 +89,7 @@ struct Row {
 pub fn run(cmd: Command, st: &Style) -> Result<ExitCode, String> {
     match cmd {
         Command::Accuracy { day, seeds, power_factor, json } => accuracy(&day, seeds, power_factor, json, st),
+        Command::Baseline { day, seed, json } => baseline(&day, seed, json, st),
         Command::Feeder { load, meta, feeder, transformer_kva, seed, out } => feeder_run(&load, &meta, feeder, transformer_kva, seed, &out, st),
     }
 }
@@ -349,4 +366,54 @@ fn feeder_run(load: &Path, meta: &Path, feeder: Option<u32>, transformer_kva: f6
     println!("  curtailed {curtailed:.1} kWh · {commands} commands · floor violations {floor_violations}");
     println!("{}", st.dim(&format!("  wrote run.jsonl and summary.json to {}", out.display())));
     Ok(if floor_violations == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+fn baseline(day: &str, seed: u64, json: bool, st: &Style) -> Result<ExitCode, String> {
+    let days: Vec<Day> = if day == "all" {
+        sim::days().into_iter().filter(|d| !d.praeventiv).collect()
+    } else {
+        vec![sim::day(day).ok_or_else(|| format!("no day called {day:?} — `fms days` lists them"))?]
+    };
+    let rows = days.iter().map(|d| sim::compare(d, seed).map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>()?;
+    let lost = rows.iter().filter(|r| r.verdict == "baseline").count();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())?);
+        return Ok(if lost == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE });
+    }
+    let pct = |v: f64| format!("{:.1} %", v * 100.0);
+    println!("{}", st.bold("FMS vs voltage-feedback backoff and restoration (VFBR) vs no control"));
+    println!(
+        "{}",
+        st.dim("The grid comes first: fewer congested minutes win, curtailment breaks a tie. VFBR reads voltage only and holds suspended households at their floor.")
+    );
+    println!();
+    println!(
+        "{}",
+        st.dim(&format!("{:<16} {:<6} {:>10} {:>7} {:>7} {:>11} {:>12}   {}", "day", "policy", "congested", "band", "<0.95", "curtailed", "kWh/min", ""))
+    );
+    for r in &rows {
+        for (name, o) in [("none", &r.none), ("vfbr", &r.voltage_feedback), ("fms", &r.fms)] {
+            let verdict = match (name, r.verdict) {
+                ("fms", "fms") => st.good("✓ fms"),
+                ("fms", "baseline") => st.bad("✗ baseline"),
+                ("fms", other) => st.dim(other),
+                _ => String::new(),
+            };
+            let price = r.cost_per_minute(o).map_or_else(|| "–".to_owned(), |v| format!("{v:.1}"));
+            println!(
+                "{:<16} {:<6} {:>10} {:>7} {:>7} {:>11} {:>12}   {verdict}",
+                if name == "none" { r.day.as_str() } else { "" },
+                name,
+                format!("{:.0} min", o.congested_minutes),
+                pct(o.voltage_band_share),
+                pct(o.below_095_share),
+                format!("{:.1} kWh", o.curtailed_kwh),
+                if name == "none" { String::new() } else { price }
+            );
+        }
+    }
+    println!();
+    let won = rows.iter().filter(|r| r.verdict == "fms").count();
+    println!("FMS better on {won} of {} days · baseline better on {lost}", rows.len());
+    Ok(if lost == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

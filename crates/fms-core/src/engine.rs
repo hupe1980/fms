@@ -14,11 +14,12 @@
 //! 5. at most a rule-set share of a feeder's resources changes state per cycle.
 
 use crate::command::{Cause, Command, InputRef, MessageId, ReadingTarget, Reason, Release};
+use crate::curtail::{Curtailment, Utopia};
 use crate::dispatch::{Delivery, State, Tracker, Transition};
 use crate::grid::{AssetRef, Topology};
 use crate::model::{Connection, ConnectionId, ControlMode, NodeId};
 use crate::rules::{Regime, RuleSet};
-use crate::state::{self, Congestion, CongestionKind, Estimate, Measurement, Profile, Quality, Reading, Rejection, Snapshot};
+use crate::state::{self, Congestion, CongestionKind, Determination, Estimate, Measurement, MeteringSetup, Profile, Quality, Reading, Rejection, Snapshot};
 use crate::time::local_date;
 use crate::units::{Kw, PerUnit};
 use jiff::civil::Date;
@@ -96,10 +97,28 @@ pub enum Alarm {
         /// Node identified by the original alarm.
         node: NodeId,
     },
-    /// No fresh measurement: the grid state cannot be determined, no new reductions.
+    /// No fresh measurement at all. Recorded by fms before 0.10; newer logs record [`Alarm::NotDeterminable`].
     StaleData,
-    /// Fresh data again.
+    /// Fresh data again. Recorded by fms before 0.10; newer logs record [`Alarm::Determinable`].
     DataRestored,
+    /// The cycle's measurements are below VDE FNN Hinweis 2e Table 1: the grid state is not
+    /// determinable, so netzorientierte Steuerung issues no limit and renews none. Limits in
+    /// force run out at their end time.
+    NotDeterminable {
+        /// The station measurement present.
+        setup: MeteringSetup,
+        /// Share of connections with a fresh meter value.
+        share: f64,
+        /// Share Table 1 requires for `setup`.
+        required: f64,
+    },
+    /// The measurements meet FNN Table 1 again.
+    Determinable {
+        /// The station measurement present.
+        setup: MeteringSetup,
+        /// Share of connections with a fresh meter value.
+        share: f64,
+    },
     /// State changes held back by the mass-switching limit.
     Deferred {
         /// How many.
@@ -141,6 +160,8 @@ pub enum Output {
     DevelopmentFeederTick(crate::evidence::DevelopmentFeederTick),
     /// Receipt appended to the evidence log by the development transport.
     DevelopmentMsbReceipt(crate::evidence::DevelopmentReceipt),
+    /// What a commissioned MSB did with an order, appended by the sender, never by the engine.
+    Dispatch(crate::receipt::Receipt),
     /// Send this limit.
     Command(Command),
     /// Send this release.
@@ -186,6 +207,8 @@ pub enum SetupError {
     UnknownNode(ConnectionId, NodeId),
     /// The rule set breaks a legal bound.
     RuleSet(Vec<String>),
+    /// The curtailment rule is not valid.
+    Curtailment(String),
 }
 
 impl std::fmt::Display for SetupError {
@@ -194,6 +217,7 @@ impl std::fmt::Display for SetupError {
             SetupError::DuplicateConnection(c) => write!(f, "connection {c} appears twice"),
             SetupError::UnknownNode(c, n) => write!(f, "connection {c} hangs at node {n}, which the topology does not have"),
             SetupError::RuleSet(e) => write!(f, "the rule set is not lawful: {}", e.join("; ")),
+            SetupError::Curtailment(e) => write!(f, "the curtailment rule is not valid: {e}"),
         }
     }
 }
@@ -209,6 +233,9 @@ pub struct CycleView {
     pub congestions: Vec<Congestion>,
     /// Resources with a reduction in effect or in flight.
     pub reduced: usize,
+    /// FNN Table 1 for this cycle; `None` under a rule set that does not require a determined state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub determination: Option<Determination>,
 }
 
 /// The engine for one radial feeder.
@@ -222,6 +249,7 @@ pub struct Engine {
     parents: BTreeMap<ConnectionId, ConnectionId>,
     children: BTreeMap<ConnectionId, Vec<ConnectionId>>,
     rules: RuleSet,
+    curtailment: Curtailment,
     meters: BTreeMap<ConnectionId, Measurement>,
     assets: BTreeMap<String, Measurement>,
     profiles: BTreeMap<ConnectionId, Profile>,
@@ -230,7 +258,8 @@ pub struct Engine {
     budget: BTreeMap<ConnectionId, (Date, SignedDuration)>,
     last_tick: Option<Timestamp>,
     next_msg: u64,
-    stale: bool,
+    /// The station setup of the last cycle below FNN Table 1, while it lasts.
+    undetermined: Option<MeteringSetup>,
     inactive: bool,
     shortfall: BTreeSet<ShortfallSite>,
     /// Consecutive bad-data refusals per source.
@@ -266,6 +295,7 @@ impl Engine {
             parents: BTreeMap::new(),
             children: BTreeMap::new(),
             rules,
+            curtailment: Curtailment::default(),
             meters: BTreeMap::new(),
             assets: BTreeMap::new(),
             profiles: BTreeMap::new(),
@@ -274,7 +304,7 @@ impl Engine {
             budget: BTreeMap::new(),
             last_tick: None,
             next_msg: 1,
-            stale: false,
+            undetermined: None,
             inactive: false,
             shortfall: BTreeSet::new(),
             bad_data: BTreeMap::new(),
@@ -300,6 +330,22 @@ impl Engine {
         }
         e.controls = Some(targets);
         Ok(e)
+    }
+
+    /// Share reductions by `curtailment` instead of fms's default (utopia = installed power).
+    ///
+    /// # Errors
+    /// [`SetupError::Curtailment`] if the configuration is not valid.
+    pub fn with_curtailment(mut self, curtailment: Curtailment) -> Result<Self, SetupError> {
+        curtailment.validate().map_err(SetupError::Curtailment)?;
+        self.curtailment = curtailment;
+        Ok(self)
+    }
+
+    /// The curtailment rule in force.
+    #[must_use]
+    pub fn curtailment(&self) -> &Curtailment {
+        &self.curtailment
     }
 
     /// Dispatch master data keyed by target. Meter readings use the electrical connections.
@@ -460,6 +506,7 @@ impl Engine {
                     rule_set: self.rules.name.clone(),
                     author: Some(author),
                     note: Some(note),
+                    curtailment: None,
                 };
                 let cmd = self.command(c.clone(), lim.value(), lim.floor(), lim.raised(), reason, now);
                 self.operator_held.insert(connection);
@@ -586,24 +633,25 @@ impl Engine {
         }
         self.bad_data.retain(|s, _| refused_now.contains(s));
 
-        let determined = !snap.assets.is_empty() || snap.loads.values().any(|l| l.source.is_some());
-        let needs_data = self.rules.require_determined;
-        if needs_data && !determined {
-            if !self.stale {
-                out.push(Output::Alarm(Alarm::StaleData));
+        let determination = self.rules.require_determined.then(|| snap.determination(&self.topo));
+        if let Some(d) = determination {
+            if !d.met() {
+                if self.undetermined != Some(d.setup) {
+                    out.push(Output::Alarm(Alarm::NotDeterminable { setup: d.setup, share: d.share, required: d.required }));
+                }
+                self.undetermined = Some(d.setup);
+                self.view = CycleView { transformer: None, congestions: Vec::new(), reduced: self.reduced(), determination };
+                return out;
             }
-            self.stale = true;
-            self.view = CycleView { transformer: None, congestions: Vec::new(), reduced: self.reduced() };
-            return out;
+            if self.undetermined.take().is_some() {
+                out.push(Output::Alarm(Alarm::Determinable { setup: d.setup, share: d.share }));
+            }
         }
-        if self.stale {
-            out.push(Output::Alarm(Alarm::DataRestored));
-        }
-        self.stale = false;
 
         let (plan, congestions) = self.control(&snap, now, &mut out);
         self.apply(&snap, &plan, now, &mut out);
-        self.view = CycleView { transformer: Some(snap.flow(&self.topo, &self.conns, AssetRef::Transformer)), congestions, reduced: self.reduced() };
+        self.view =
+            CycleView { transformer: Some(snap.flow(&self.topo, &self.conns, AssetRef::Transformer)), congestions, reduced: self.reduced(), determination };
         out
     }
 
@@ -689,22 +737,19 @@ impl Engine {
                 (b.saturating_sub(used).as_secs_f64() / 1800.0).clamp(0.0, 1.0)
             }
         };
-        Some(Member {
-            id: c.id.clone(),
-            weight,
-            demand: (load.steuve_demand.max(load.steuve).0 - sibling_capacity).max(0.0),
-            installed: installed.0,
-            floor: floor.0,
-            relay: c.relay_only,
-            cap,
-        })
+        let demand = (load.steuve_demand.max(load.steuve).0 - sibling_capacity).max(0.0);
+        let utopia = match self.curtailment.utopia {
+            Utopia::Installed => installed.0,
+            Utopia::Demand => demand.clamp(floor.0, installed.0.max(floor.0)),
+        };
+        Some(Member { id: c.id.clone(), weight, demand, utopia, floor: floor.0, relay: c.relay_only, cap })
     }
 
     /// One controller per congested asset (and one for voltage). Each holds a depth `α`: every
     /// SteuVE behind it may draw `floor + (1 − α) · (installed − floor)`. The same `α` for all of
     /// them is the non-discriminatory share of Ziff. 4.3; it is solved each cycle against the
     /// projected *unconstrained* flow, and it falls back stepwise.
-    fn control(&mut self, snap: &Snapshot, now: Timestamp, out: &mut Vec<Output>) -> (BTreeMap<ConnectionId, (f64, Reason)>, Vec<Congestion>) {
+    fn control(&mut self, snap: &Snapshot, now: Timestamp, out: &mut Vec<Output>) -> (Plan, Vec<Congestion>) {
         const P99: f64 = 2.326;
         let on = local_date(now);
         let r = self.rules.clone();
@@ -865,18 +910,19 @@ impl Engine {
             rule_set: r.name.clone(),
             author: None,
             note: None,
+            curtailment: (!self.curtailment.is_default()).then(|| self.curtailment.label()),
         };
         for m in &s.members {
             let a = alpha.min(m.cap);
-            if a > 0.0 && acc.plan.get(&m.id).is_none_or(|(x, _)| a > *x) {
-                acc.plan.insert(m.id.clone(), (a, reason.clone()));
+            if a > 0.0 && acc.plan.get(&m.id).is_none_or(|(x, _, _)| a > *x) {
+                acc.plan.insert(m.id.clone(), (a, reason.clone(), m.utopia));
             }
         }
         acc.congestions.push(Congestion { asset: asset.to_owned(), kind, voltage_node: voltage_node.cloned(), limit: s.limit, estimate: s.estimate });
         true
     }
 
-    fn apply(&mut self, snap: &Snapshot, plan: &BTreeMap<ConnectionId, (f64, Reason)>, now: Timestamp, out: &mut Vec<Output>) {
+    fn apply(&mut self, snap: &Snapshot, plan: &Plan, now: Timestamp, out: &mut Vec<Output>) {
         let on = local_date(now);
         let controllable = self.targets().values().filter(|c| !c.steuve(on).is_empty()).count();
         let mut cap = ((controllable as f64) * self.rules.max_switch_share).ceil().max(1.0) as usize;
@@ -894,7 +940,7 @@ impl Engine {
             }
             let cur = self.tracker.current(&c.id).cloned();
             match (plan.get(&c.id), cur) {
-                (Some((alpha, reason)), cur) => {
+                (Some((alpha, reason, utopia)), cur) => {
                     let Some(floor) = self.rules.floor(c, on) else { continue };
                     if c.relay_only && *alpha < 0.5 {
                         if let Some(cur) = cur {
@@ -903,7 +949,7 @@ impl Engine {
                         continue;
                     }
                     let installed = c.steuve_nominal(on);
-                    let requested = floor.total + (installed - floor.total) * (1.0 - alpha);
+                    let requested = floor.total + (Kw(*utopia) - floor.total) * (1.0 - alpha);
                     let Some(lim) = self.rules.limit(c, requested, on) else { continue };
                     match cur {
                         None => changes.push((0, installed.0 - lim.value().0, Change::Command(Box::new((c.clone(), lim, reason.clone()))))),
@@ -978,10 +1024,13 @@ pub(crate) enum ShortfallSite {
     Voltage(NodeId),
 }
 
+/// Per connection: the depth α, the reason, and the utopia the depth applies to.
+type Plan = BTreeMap<ConnectionId, (f64, Reason, f64)>;
+
 /// What one cycle's controllers decided.
 #[derive(Default)]
 struct Acc {
-    plan: BTreeMap<ConnectionId, (f64, Reason)>,
+    plan: Plan,
     congestions: Vec<Congestion>,
     short: BTreeSet<ShortfallSite>,
     next: BTreeMap<Option<AssetRef>, (f64, Timestamp)>,
@@ -1007,7 +1056,8 @@ struct Member {
     weight: f64,
     /// Unconstrained SteuVE demand.
     demand: f64,
-    installed: f64,
+    /// The curtailment rule's upper reference point (installed power or demand), at least the floor.
+    utopia: f64,
     floor: f64,
     relay: bool,
     /// The deepest `α` this member may take (below 1 only for a präventiv budget running out).
@@ -1017,7 +1067,7 @@ struct Member {
 impl Member {
     fn allowed(&self, alpha: f64) -> f64 {
         let alpha = alpha.min(self.cap);
-        if self.relay { if alpha >= 0.5 { self.floor } else { f64::INFINITY } } else { self.floor + (1.0 - alpha) * (self.installed - self.floor).max(0.0) }
+        if self.relay { if alpha >= 0.5 { self.floor } else { f64::INFINITY } } else { self.floor + (1.0 - alpha) * (self.utopia - self.floor).max(0.0) }
     }
 }
 

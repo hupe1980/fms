@@ -40,6 +40,9 @@ struct Bundle {
     #[serde(default)]
     locations: BTreeMap<String, Vec<[f64; 2]>>,
     connections: Vec<Premises>,
+    /// The operator's named, versioned curtailment rule; omitted means fms's default.
+    #[serde(default)]
+    curtailment: Option<fms_core::curtail::Curtailment>,
     #[serde(default)]
     rows: Vec<Box<serde_json::value::RawValue>>,
 }
@@ -233,7 +236,8 @@ fn model_engine(bundle: Bundle) -> Result<Engine> {
     if !bundle.rows.is_empty() {
         return Err("the commissioning model must have empty or omitted rows".into());
     }
-    Ok(Engine::commissioned(Topology::new(bundle.grid)?, Commissioning::resolve(&bundle.connections)?, RuleSet::bk6_22_300())?)
+    let curtailment = bundle.curtailment.unwrap_or_default();
+    Ok(Engine::commissioned(Topology::new(bundle.grid)?, Commissioning::resolve(&bundle.connections)?, RuleSet::bk6_22_300())?.with_curtailment(curtailment)?)
 }
 
 pub(super) fn validate_commissioning_model(bytes: &[u8]) -> Result<()> {
@@ -302,8 +306,10 @@ pub(super) fn commission(path: &Path, on: jiff::civil::Date) -> Result<Value> {
     let (bundle, digest) = read(&read_bytes(path)?, None)?;
     let layout = Commissioning::resolve(&bundle.connections)?;
     let rules = RuleSet::bk6_22_300();
-    let report = json!({"status":"ready","input_sha256":digest,"feeder":bundle.feeder,"assignments_revision":bundle.assignments_revision,"rule_set":rules.name,"commissioning":layout.preview(&rules,on)});
-    Engine::commissioned(Topology::new(bundle.grid)?, layout, rules)?;
+    let curtailment = bundle.curtailment.clone().unwrap_or_default();
+    let report = json!({"status":"ready","input_sha256":digest,"feeder":bundle.feeder,"assignments_revision":bundle.assignments_revision,"rule_set":rules.name,
+        "curtailment":{"label":curtailment.label(),"rule":curtailment.sentence_de()},"commissioning":layout.preview(&rules,on)});
+    Engine::commissioned(Topology::new(bundle.grid)?, layout, rules)?.with_curtailment(curtailment)?;
     Ok(report)
 }
 
@@ -339,7 +345,7 @@ pub(super) fn review_bundle(path: &Path, expected: Option<&str>) -> Result<crate
     let rules = RuleSet::bk6_22_300();
     let layout = Commissioning::resolve(&bundle.connections)?;
     let catalog = bundle.catalog(&rules, &layout);
-    Engine::commissioned(Topology::new(bundle.grid)?, layout, rules)?;
+    Engine::commissioned(Topology::new(bundle.grid)?, layout, rules)?.with_curtailment(bundle.curtailment.unwrap_or_default())?;
     let mut review = crate::review::Review::build(Log::new(), bundle.feeder, false, false);
     review.commissioning_only = true;
     review.mode = "Commissioning model · no observations";
@@ -366,7 +372,7 @@ fn replay_prepared(prepared: Prepared) -> Result<Run> {
     let Prepared { mut bundle, digest, layout, ordered, sources } = prepared;
     let rules = RuleSet::bk6_22_300();
     let catalog = bundle.catalog(&rules, &layout);
-    let mut engine = Engine::commissioned(Topology::new(bundle.grid)?, layout, rules)?;
+    let mut engine = Engine::commissioned(Topology::new(bundle.grid)?, layout, rules)?.with_curtailment(bundle.curtailment.take().unwrap_or_default())?;
     let mut log = Log::new();
     let mut gaps = Vec::new();
     let mut rejections = Vec::new();
@@ -381,7 +387,7 @@ fn replay_prepared(prepared: Prepared) -> Result<Run> {
     for row in &ordered {
         trends.row(row);
         match &row.event {
-            Event::Withdraw { .. } => {}
+            Event::Withdraw { .. } | Event::Dispatch(_) => {}
             Event::Tick => {
                 if let Some(last) = previous_tick
                     && row.arrived_at.duration_since(last) > engine.rules().max_data_age
@@ -399,7 +405,9 @@ fn replay_prepared(prepared: Prepared) -> Result<Run> {
         for event in row.advance(&mut engine, |snapshot| coverage.record(row.arrived_at, snapshot)) {
             let seq = log.records().len() + 1;
             match &event {
-                Output::Alarm(Alarm::StaleData | Alarm::DataRestored) => gaps.push(json!({"seq":seq,"tick":row.id,"at":row.arrived_at,"event":event})),
+                Output::Alarm(Alarm::StaleData | Alarm::DataRestored | Alarm::NotDeterminable { .. } | Alarm::Determinable { .. }) => {
+                    gaps.push(json!({"seq":seq,"tick":row.id,"at":row.arrived_at,"event":event}))
+                }
                 Output::Rejected { input, .. } => {
                     trends.reject(input);
                     rejections.push(json!({"seq":seq,"trigger_row":row.id,"source_row":source_id(input)?,"event":event}));

@@ -231,7 +231,7 @@ fn floors_agree_with_metering() {
         }
         mixes = next;
     }
-    let config = Para14aConfig::VERMUTUNG;
+    let config = Para14aConfig::bk6_22_300();
     let mut compared = 0;
     for mix in &mixes {
         let devices: Vec<Device> = mix.iter().enumerate().map(|(i, (k, kw))| dev(&format!("d{i}"), kinds[*k].0, *kw)).collect();
@@ -240,7 +240,11 @@ fn floors_agree_with_metering() {
         let ems = watts(mindestleistung_ems(&anlagen, &config).and_then(|m| m.watts()));
         assert_eq!(floor(&conn(ControlMode::Ems, devices.clone())), ems, "EMS {mix:?}");
         let steuve = steuerbare_verbrauchseinrichtungen(&anlagen).unwrap();
-        let direct = if steuve.is_empty() { -1.0 } else { steuve.iter().map(|s| watts(mindestleistung_direktansteuerung(s, &config).watts())).sum::<f64>() };
+        let direct = if steuve.is_empty() {
+            -1.0
+        } else {
+            steuve.iter().map(|s| watts(mindestleistung_direktansteuerung(s, &config).and_then(|m| m.watts()))).sum::<f64>()
+        };
         assert!((floor(&conn(ControlMode::Direct, devices)) - direct).abs() < 1e-9, "direct {mix:?}");
         compared += 1;
     }

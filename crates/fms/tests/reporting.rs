@@ -248,3 +248,103 @@ fn field_dispositions_determine_duration_and_a_quiet_handoff() {
     assert!(case.export().status.success());
     assert_eq!(fs::read_to_string(case.rows()).unwrap().lines().count(), 1);
 }
+
+impl Case {
+    fn document(&self, extra: &[&str]) -> ProcessOutput {
+        let mut args = vec!["document", "--manifest", "manifest"];
+        args.extend_from_slice(extra);
+        self.invoke(&args)
+    }
+    /// Rebuild the evidence with every command changed by `f`, and anchor the new head.
+    fn rewrite(&mut self, f: impl Fn(&mut fms_core::command::Command)) {
+        let old = Log::from_jsonl(&fs::read_to_string(self.workspace.join("evidence")).unwrap()).unwrap();
+        let mut log = Log::new();
+        for r in old.records() {
+            let mut event = r.event.clone();
+            if let Output::Command(c) = &mut event {
+                f(c);
+            }
+            log.append(r.at, event);
+        }
+        fs::write(self.workspace.join("evidence"), log.to_jsonl()).unwrap();
+        self.manifest["expected_head"] = json!(log.head());
+    }
+}
+
+#[test]
+fn overlapping_limits_on_one_constraint_are_one_measure_and_the_document_is_deterministic() {
+    let case = Case::new(
+        &[("A", "2026-04-01T06:00:00Z"), ("B", "2026-04-01T06:30:00Z"), ("C", "2026-04-01T12:00:00Z")],
+        vec![span("u-A", "A", START, END), span("u-B", "B", START, END), span("u-C", "C", START, END)],
+    );
+    let o = case.document(&["--json"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let d: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let measures = d["measures"].as_array().unwrap();
+    assert_eq!(measures.len(), 2, "{d:#}");
+    let targets = |m: &Value| m["addressees"].as_array().unwrap().iter().map(|a| a["target"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(targets(&measures[0]), ["A", "B"]);
+    assert_eq!(targets(&measures[1]), ["C"]);
+    assert_eq!(measures[0]["addressees"][0]["intensity_percent"], json!(61.8), "11 kW held at 4.2 kW");
+    assert_eq!(d["keep_until"], json!("2028-04-01"), "Ziff. 7.3: two years after the end");
+    assert_eq!(d["register"][0]["units"], json!(3));
+    assert_eq!(d["sources"]["evidence_head"], case.manifest["expected_head"]);
+    let first = case.document(&[]);
+    let second = case.document(&[]);
+    assert!(first.status.success());
+    assert_eq!(first.stdout, second.stdout, "same inputs, same bytes");
+    let md = String::from_utf8(first.stdout).unwrap();
+    assert!(md.contains("## b) Maßnahmen (2)") && md.contains("Aufzubewahren bis 01.04.2028"), "{md}");
+}
+
+#[test]
+fn a_document_refuses_a_foreign_head_an_escaping_path_and_an_existing_file() {
+    let mut case = Case::new(&[("A", "2026-04-01T06:00:00Z")], vec![span("u-A", "A", START, END)]);
+    let o = case.document(&["--out", "doc.md"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(case.workspace.join("doc.md")).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let written = fs::read(case.workspace.join("doc.md")).unwrap();
+    fs::write(case.workspace.join("doc.md"), b"kept").unwrap();
+    assert_eq!(case.document(&["--out", "doc.md"]).status.code(), Some(2), "never overwritten");
+    assert_eq!(fs::read(case.workspace.join("doc.md")).unwrap(), b"kept");
+    assert!(!written.is_empty());
+    case.manifest["expected_head"] = json!("0".repeat(64));
+    assert_eq!(case.document(&[]).status.code(), Some(2));
+    case.manifest["evidence"] = json!("../evidence");
+    assert_eq!(case.document(&[]).status.code(), Some(2));
+}
+
+#[test]
+fn praeventiv_past_two_hours_or_outside_the_register_is_a_finding() {
+    let mut case = Case::new(&[("A", "2026-04-01T06:00:00Z"), ("Z", "2026-04-01T09:00:00Z")], vec![span("u-A", "A", START, END)]);
+    case.rewrite(|c| {
+        c.regime = fms_core::rules::Regime::Praeventiv;
+        c.valid_until = c.decided_at + SignedDuration::from_hours(3);
+    });
+    let o = case.document(&["--json"]);
+    assert_eq!(o.status.code(), Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+    let d: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let kinds: Vec<&str> = d["findings"].as_array().unwrap().iter().map(|f| f["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["not-in-register", "over-two-hours"], "{d:#}");
+    assert_eq!(d["praeventiv"][0]["window_end"], json!("2028-03-31"), "24 months from first use");
+    assert_eq!(d["praeventiv"][0]["max_hours_per_day"], json!(3.0));
+}
+
+#[test]
+fn praeventiv_control_after_2028_is_a_finding() {
+    let (from, until) = ("2029-01-01T00:00:00+01:00", "2029-02-01T00:00:00+01:00");
+    let mut case = Case::new(&[("A", "2029-01-02T06:00:00Z")], vec![span("u-A", "A", from, until)]);
+    case.manifest["month"] = json!("2029-01");
+    case.manifest["coverage"] = json!([{"from": from, "until": until}]);
+    case.rewrite(|c| c.regime = fms_core::rules::Regime::Praeventiv);
+    let o = case.document(&["--json"]);
+    assert_eq!(o.status.code(), Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+    let d: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let kinds: Vec<&str> = d["findings"].as_array().unwrap().iter().map(|f| f["kind"].as_str().unwrap()).collect();
+    assert!(kinds.contains(&"after-2028"), "{d:#}");
+    assert_eq!(d["praeventiv"][0]["window_end"], json!("2028-12-31"), "Ziff. 10.5 ends with 2028");
+}

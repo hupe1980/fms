@@ -29,11 +29,13 @@
 pub mod command;
 pub mod commission;
 pub mod congestion;
+pub mod curtail;
 pub mod dispatch;
 pub mod engine;
 pub mod evidence;
 pub mod grid;
 pub mod model;
+pub mod receipt;
 pub mod replay_json;
 pub mod rules;
 #[cfg(feature = "sim")]

@@ -2,6 +2,7 @@
 
 mod bench;
 mod publication;
+mod timing;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use fms_core::evidence::{Log, documentation};
@@ -69,6 +70,15 @@ enum Cmd {
         log: PathBuf,
         /// The connection.
         connection: String,
+    },
+    /// Time each limit from the grid result to the MSB and its answer (Ziff. 4.2: five minutes).
+    /// Exit 1 if a first issue took longer than 300 s.
+    Timing {
+        /// The `evidence.jsonl` file.
+        log: PathBuf,
+        /// Print the rows and the summary as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Measure the estimator against an AC power flow (FNN Hinweis Netzzustandsermittlung §6).
     #[command(subcommand)]
@@ -290,6 +300,16 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
             }
         }
         Cmd::Publish(action) => publication::run(action).map_err(|e| e.to_string()),
+        Cmd::Timing { log, json } => {
+            let l = Log::from_jsonl(&read(&log)?).map_err(|b| format!("evidence log broken at {b}"))?;
+            let t = timing::timing(&l);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&t).map_err(|e| e.to_string())?);
+            } else {
+                timing::print(&t, st);
+            }
+            Ok(if t.summary_over() == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+        }
         Cmd::Explain { log, connection } => {
             let l = Log::from_jsonl(&read(&log)?).map_err(|b| format!("evidence log broken at {b}"))?;
             let until = l.records().last().map_or(jiff::Timestamp::UNIX_EPOCH, |r| r.at);
@@ -510,7 +530,12 @@ fn report(r: &Report, st: &Style) {
         "  {:<12} {} {}",
         st.bold("FMS"),
         st.bold(&format!("{cmds} commands")),
-        st.dim(&format!("({}) · {} releases · {} retries", parts.join(" · "), r.releases, r.retries))
+        st.dim(&format!(
+            "{}{} releases · {} retries",
+            if parts.is_empty() { String::new() } else { format!("({}) · ", parts.join(" · ")) },
+            r.releases,
+            r.retries
+        ))
     );
     println!(
         "  {:<12} {} of {} households reduced · {:.1} kWh curtailed · at most {:.1} kWh for one household",

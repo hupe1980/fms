@@ -491,3 +491,46 @@ pub fn required_metering_share(setup: MeteringSetup) -> f64 {
         MeteringSetup::None => 0.70,
     }
 }
+
+/// FNN Hinweis 2e, Table 1, applied to one cycle: which station measurement arrived, and the share
+/// of connections whose gateway value arrived fresh.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Determination {
+    /// The station measurement present: every outgoing feeder, the transformer, or none.
+    pub setup: MeteringSetup,
+    /// Connections with a fresh, accepted meter value, as a share of all connections (three decimals).
+    pub share: f64,
+    /// The share Table 1 requires for `setup` in a radial grid.
+    pub required: f64,
+}
+
+impl Determination {
+    /// Whether the grid state counts as determined.
+    #[must_use]
+    pub fn met(&self) -> bool {
+        self.share >= self.required
+    }
+}
+
+impl Snapshot {
+    /// The measurement configuration this snapshot rests on, against FNN Table 1 (radial). The
+    /// outgoing feeders count only when every line leaving the busbar was measured; otherwise
+    /// the transformer counts when it was. Refused measurements are not in the snapshot.
+    #[must_use]
+    pub fn determination(&self, topo: &Topology) -> Determination {
+        let measured = |id: &str| self.assets.iter().any(|(_, _, asset)| asset == id);
+        let spec = topo.spec();
+        let mut outgoing = spec.lines.iter().filter(|l| l.from == spec.transformer.node).peekable();
+        let feeders = outgoing.peek().is_some() && outgoing.all(|l| measured(&l.id));
+        let setup = if feeders {
+            MeteringSetup::Feeders
+        } else if measured(&spec.transformer.id) {
+            MeteringSetup::Transformer
+        } else {
+            MeteringSetup::None
+        };
+        let fresh = self.loads.values().filter(|l| l.source.is_some()).count();
+        let share = if self.loads.is_empty() { 0.0 } else { (fresh as f64 / self.loads.len() as f64 * 1000.0).floor() / 1000.0 };
+        Determination { setup, share, required: required_metering_share(setup) }
+    }
+}

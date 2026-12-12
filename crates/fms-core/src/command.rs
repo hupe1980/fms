@@ -88,6 +88,10 @@ pub struct Reason {
     /// Free text, for an operator instruction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The curtailment rule the depth was shared by, when the operator configured one other than
+    /// fms's default ([`crate::curtail::Curtailment::label`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curtailment: Option<String>,
 }
 
 /// Membership that justified an offline commissioned order.

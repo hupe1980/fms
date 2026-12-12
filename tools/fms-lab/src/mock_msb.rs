@@ -26,7 +26,7 @@ async fn post(router: &Router, uri: &str, transaction: Uuid, at: Timestamp) -> R
     Ok(())
 }
 
-fn feeder() -> Result<(Engine, Connection)> {
+pub(crate) fn feeder() -> Result<(Engine, Connection)> {
     let grid = GridSpec { v_nom_kv: 0.4, transformer: Transformer { id: "demo".into(), node: "bus".into(), rating: Kw(100.0) }, lines: vec![] };
     let connection = Connection {
         id: "demo-house".into(),

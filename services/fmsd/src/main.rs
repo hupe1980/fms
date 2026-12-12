@@ -2,6 +2,7 @@
 
 mod cim;
 mod coverage;
+mod dispatch;
 mod erasure;
 mod feeder_view;
 mod flex;

@@ -197,3 +197,62 @@ fn a_feeder_load_file_is_refused_at_its_first_bad_line() {
     assert_eq!(o.status.code(), Some(2));
     assert!(text(&o).contains("more than 64 MiB"), "{}", text(&o));
 }
+
+#[test]
+fn timing_reads_five_minutes_from_the_log_and_fails_past_them() {
+    use fms_core::engine::Output as Event;
+    use fms_core::evidence::Log;
+    use fms_core::receipt::{Receipt, Stage};
+    let dir = scratch("timing");
+    let o = fms(&["sim", "cold-snap", "--out", dir.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", text(&o));
+    let path = dir.join("evidence.jsonl");
+    let o = fms(&["timing", path.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("nothing to time"), "{}", text(&o));
+
+    let mut log = Log::from_jsonl(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let limits: Vec<_> =
+        log.records().iter().filter_map(|r| if let Event::Command(c) = &r.event { (c.attempt == 1).then(|| c.clone()) } else { None }).take(2).collect();
+    let at = log.records().last().unwrap().at;
+    let plus = |t: jiff::Timestamp, s: i64| t.checked_add(jiff::SignedDuration::from_secs(s)).unwrap();
+    for (c, issue) in limits.iter().zip([40, 301]) {
+        let receipt = |stage, observed| Receipt {
+            connection: c.connection.clone(),
+            resource: fms_core::model::SrId::new("C1137355923").unwrap(),
+            msg: c.msg,
+            release: false,
+            order_reference: "0b6c2c1e-0000-4000-8000-000000000001".into(),
+            attempt: 1,
+            stage,
+            decided_at: Some(c.decided_at),
+            first_issue_at: Some(plus(c.decided_at, issue)),
+            observed_at: plus(c.decided_at, observed),
+            callback_transaction: None,
+            detail: None,
+        };
+        log.append(at, Event::Dispatch(receipt(Stage::Accepted, issue + 1)));
+        log.append(at, Event::Dispatch(receipt(Stage::ReportedSuccess, issue + 20)));
+    }
+    std::fs::write(&path, log.to_jsonl()).unwrap();
+    let o = fms(&["timing", path.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("1 over 300 s"), "{}", text(&o));
+    let o = fms(&["timing", path.to_str().unwrap(), "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["summary"]["limits"], 2);
+    assert_eq!(v["summary"]["max_issue_s"], 301.0);
+    assert_eq!(v["limits"][0]["answer_s"], 20.0);
+    assert_eq!(v["limits"][0]["outcome"], "confirmed");
+}
+
+#[test]
+fn the_baseline_bench_puts_the_grid_first() {
+    let o = fms(&["bench", "baseline", "--day", "wallbox-evening", "--json"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let day = &v[0];
+    assert_eq!(day["verdict"], "fms", "{day}");
+    assert!(day["fms"]["congested_minutes"].as_f64() < day["voltage_feedback"]["congested_minutes"].as_f64());
+    assert!(day["voltage_feedback"]["curtailed_kwh"].as_f64().unwrap() > 0.0, "VFBR acted on the sagging branch");
+}

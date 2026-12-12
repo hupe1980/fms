@@ -434,3 +434,57 @@ pub(super) async fn dispatch(options: Dispatch) -> Result<()> {
     }
     result
 }
+
+#[cfg(test)]
+mod commissioned {
+    use super::*;
+    use fms_adapters::msb::client::{Callbacks, MsbConfig, Sender, callback_router, callback_tls};
+    use fms_core::receipt::Stage;
+
+    fn free_port() -> Result<u16> {
+        Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+    }
+
+    /// SC-002: the commissioned sender reaches the lab's development MSB over mutual TLS with a
+    /// content signature, and the MSB's answers come back to the shared callback receiver.
+    #[tokio::test]
+    async fn the_commissioned_sender_reaches_the_lab_peer_and_its_answers_come_back() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let ids = temp.path().join("ids");
+        identities::generate(&ids)?;
+        let (msb_port, callback_port) = (free_port()?, free_port()?);
+        let ports = Ports { tls_dir: Some(ids.join("msb")), msb_port, callback_port };
+        let lab = peer(Peer { transcript: None, ports, outcome: Outcome::Success });
+        tokio::select! {
+            r = lab => Err(format!("the lab peer stopped: {r:?}").into()),
+            r = fmsd_side(&ids, msb_port, callback_port) => r,
+        }
+    }
+
+    async fn fmsd_side(ids: &std::path::Path, msb_port: u16, callback_port: u16) -> Result<()> {
+        let mut config = MsbConfig::load(&ids.join("controller").join("msb.json"))?;
+        config.destination = format!("https://127.0.0.1:{msb_port}");
+        config.callback.listen = (Ipv4Addr::LOCALHOST, callback_port).into();
+        let (tx, mut answers) = mpsc::channel(8);
+        let tls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(callback_tls(&config.callback)?));
+        tokio::spawn(axum_server::bind_rustls(config.callback.listen, tls).serve(callback_router(Callbacks(tx)).into_make_service()));
+
+        let (mut engine, c) = crate::mock_msb::feeder()?;
+        let at = Timestamp::from_second(Timestamp::now().as_second())?;
+        let events = engine.step(Input::Operator { author: "test".into(), connection: c.id.clone(), limit: Some(Kw(5.0)), note: String::new() }, at);
+        let event = events.iter().find(|e| matches!(e, Output::Command(_))).ok_or("missing command")?;
+        let order = Order::new(event, &c, at)?;
+        let sender = Sender::new(&config)?.with_backoff(Duration::from_millis(200));
+        let mut receipts = Vec::new();
+        let stage = sender.send(&order, &Timestamp::now, &mut |r| receipts.push(r)).await;
+        assert_eq!(stage, Stage::Accepted, "{receipts:?}");
+        for expected in ["Preliminary", "Succeeded"] {
+            let answer = tokio::time::timeout(Duration::from_secs(5), answers.recv()).await?.ok_or("callback receiver closed")?;
+            // The peer may start listening after the first attempt: the answer then names the retry.
+            let attempts = receipts.iter().map(|r| r.attempt).max().unwrap_or(1);
+            assert!((1..=attempts).any(|n| order.attempt_transaction(n) == answer.reference), "{answer:?}");
+            assert_eq!(format!("{:?}", answer.reply), expected);
+        }
+        Ok(())
+    }
+}

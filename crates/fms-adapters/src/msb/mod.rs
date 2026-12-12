@@ -1,14 +1,23 @@
 //! Translation at the Control Measures v1 boundary for one aggregate EMS resource.
 
+#[cfg(feature = "control-measures")]
+pub mod client;
+
 use energy_api::models::electricity::{CommandControl, CommandRegular, LocationId, MaximumPowerValue, ReasonNegative, SrId};
 use fms_core::prelude::{Connection, ConnectionId, ControlMode, Input, MessageId, Output};
+use fms_core::receipt::{Receipt, Stage};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
+/// The most attempts a sender makes for one order.
+pub const MAX_ATTEMPTS: u32 = 5;
+
 /// One original order and the fields needed to match its asynchronous response.
+#[derive(Clone)]
 pub struct Order {
     transaction: Uuid,
     location: LocationId,
+    resource: fms_core::model::SrId,
     connection: ConnectionId,
     msg: MessageId,
     uri: String,
@@ -41,7 +50,7 @@ impl std::fmt::Display for IssueError {
 impl std::error::Error for IssueError {}
 
 /// Business outcome reported by the MSB. HTTP acceptance alone supplies no outcome.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub enum Reply {
     /// Execution remains pending.
     Preliminary,
@@ -147,9 +156,58 @@ impl Order {
                 _ => None,
             },
             until,
+            resource: sr.clone(),
             started: at,
             finished: false,
         })
+    }
+
+    /// The last instant a first attempt may leave: five minutes after the grid decision
+    /// (BK6-22-300 Anlage 1 Ziff. 4.2) and before the limit ends. A release has none.
+    pub fn deadline(&self) -> Option<Timestamp> {
+        let five = self.decided_at.and_then(|d| d.checked_add(SignedDuration::from_mins(5)).ok());
+        match (five, self.until) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// The controllable resource addressed.
+    pub fn location(&self) -> &LocationId {
+        &self.location
+    }
+
+    /// Whether a final answer has been applied.
+    pub fn finished(&self) -> bool {
+        self.finished
+    }
+
+    /// When the order was prepared.
+    pub fn started(&self) -> Timestamp {
+        self.started
+    }
+
+    /// Whether this order closes a restriction.
+    pub fn release(&self) -> bool {
+        self.until.is_none()
+    }
+
+    /// A receipt for this order: one observed `stage` of `attempt` at `observed_at`.
+    pub fn receipt(&self, stage: Stage, attempt: u32, first_issue_at: Option<Timestamp>, observed_at: Timestamp) -> Receipt {
+        Receipt {
+            connection: self.connection.clone(),
+            resource: self.resource.clone(),
+            msg: self.msg,
+            release: self.release(),
+            order_reference: self.transaction.to_string(),
+            attempt,
+            stage,
+            decided_at: self.decided_at,
+            first_issue_at,
+            observed_at,
+            callback_transaction: None,
+            detail: None,
+        }
     }
 
     /// Obtain the encoded target immediately before first submission, using the actual issue clock.
@@ -174,10 +232,23 @@ impl Order {
         self.transaction
     }
 
+    /// The `transactionId` of attempt `n` (from 1). The first attempt carries [`Self::transaction`];
+    /// a retry needs a new one (with the first as `initialTransactionId`), derived here so an
+    /// answer that references any attempt correlates without keeping a list.
+    #[must_use]
+    pub fn attempt_transaction(&self, n: u32) -> Uuid {
+        if n <= 1 { self.transaction } else { Uuid::new_v5(&self.transaction, &n.to_be_bytes()) }
+    }
+
+    /// Whether `reference` names this order's first transaction or one of its retries.
+    fn references(&self, reference: Uuid) -> bool {
+        (1..=MAX_ATTEMPTS).any(|n| self.attempt_transaction(n) == reference)
+    }
+
     /// Apply a correlated response. Preliminary, duplicate and successful release responses need no engine input.
     /// A failed release requires operator attention and is returned as an error.
     pub fn receive(&mut self, reference: Uuid, location: &LocationId, reply: Reply, at: Timestamp) -> Result<Option<Input>, ReceiveError> {
-        if reference != self.transaction || location != &self.location {
+        if !self.references(reference) || location != &self.location {
             return Err(ReceiveError::Unrelated);
         }
         if self.finished {

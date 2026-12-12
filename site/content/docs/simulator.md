@@ -1,6 +1,6 @@
 +++
 title = "Simulator"
-description = "Run seven feeder scenarios with simulated loads, delayed measurements and lossy command delivery."
+description = "Run eight feeder scenarios with simulated loads, delayed measurements and lossy command delivery."
 weight = 7
 +++
 
@@ -43,6 +43,7 @@ floor it computes itself.
 | `channel-outage` | planning with the failsafe |
 | `lying-sensor` | rejection of implausible station and meter readings |
 | `beyond-14a` | a shortfall, and Netzausbau proposed |
+| `dark-station` | a station that measures nothing and half the households metered: not determinable, nobody limited |
 | `blind-feeder` | präventiv control and its rebound |
 
 `cargo test` runs every day on four seeds. It asserts:
@@ -50,6 +51,7 @@ floor it computes itself.
 - zero limits below a floor;
 - relievable days relieved;
 - quiet days silent;
+- a feeder below the FNN share limits nobody and says so once;
 - präventiv within two hours a day;
 - that a seed replays bit for bit.
 
@@ -101,7 +103,7 @@ Either peer can be replaced by a compatible external LPC implementation. These d
 
 ## From a feeder decision to a protocol order
 
-The simulator compares the same demand with control enabled and disabled. Inspect congestion minutes, peak loading, curtailed energy and the most affected household together. On the seed-1 cold-snap day, control reduces simulated congestion from 135 minutes to zero and peak loading from 125.3% to 92.8%. It curtails 513.2 kWh across the feeder, with zero simulated floor violations.
+The simulator compares the same demand with control enabled and disabled. Inspect congestion minutes, peak loading, curtailed energy and the most affected household together. On the seed-1 cold-snap day, control reduces simulated congestion from 135 minutes to zero and peak loading from 125.8% to 93.5%. It curtails 513.3 kWh across the feeder, with zero simulated floor violations.
 
 A separate development exercise takes measurements from the installed mixed-feeder fixture and sends the resulting EMS ceiling over Control Measures v1. Start the synthetic MSB, then run the controller with `--grid-result-age 30`. The default exchange starts from an operator request. Both exercises send an operator release. The desk distinguishes the HTTP receipt and the MSB’s final reply. Assessing actual feeder relief requires subsequent timestamped measurements. [Run the peer and controller](@/docs/protocol-lab.md#run-a-controller-and-a-development-msb) · [Use the measurement-derived limit](@/docs/protocol-lab.md#rehearse-a-delayed-grid-result)
 
@@ -112,18 +114,18 @@ fms sim wallbox-evening --seed 1 --selection netzbereich --json > netzbereich.js
 fms sim wallbox-evening --seed 1 --selection downstream --json > downstream.json
 ```
 
-Both runs start from the same uncontrolled baseline of 50 congested minutes and 112.6% peak loading on L4-01.
+Both runs start from the same uncontrolled baseline of 50 congested minutes and 112.9% peak loading on L4-01.
 
 | Seed-1 result | Netzbereich | Downstream |
 |---|---:|---:|
 | Congested minutes with control | 0 | 0 |
-| Peak loading with control | 93.6% | 94.6% |
-| Curtailed energy, all households | 423.8 kWh | 253.4 kWh |
-| Most curtailed household | 23.3 kWh | 23.9 kWh |
+| Peak loading with control | 92.9% | 92.9% |
+| Curtailed energy, all households | 430.4 kWh | 262.0 kWh |
+| Most curtailed household | 23.6 kWh | 24.5 kWh |
 | Floor violations | 0 | 0 |
-| Relief / renewal / restoration commands | 147 / 215 / 267 | 102 / 59 / 172 |
+| Relief / renewal / restoration commands | 147 / 230 / 267 | 102 / 83 / 151 |
 
-On this fixture, downstream selection curtails 170.4 kWh less in total. Its most affected household gives up 0.6 kWh more. These two measures expose a trade-off that congestion minutes alone would hide. [Run the closed-loop MSB scenarios](@/docs/protocol-lab.md#follow-an-automatic-limit-through-recovery)
+On this fixture, downstream selection curtails 168.4 kWh less in total. Its most affected household gives up 0.9 kWh more. These two measures expose a trade-off that congestion minutes alone would hide. [Run the closed-loop MSB scenarios](@/docs/protocol-lab.md#follow-an-automatic-limit-through-recovery)
 
 ## Check a CLS.EEDI dispatch
 

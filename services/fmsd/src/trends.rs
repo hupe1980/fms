@@ -99,7 +99,7 @@ impl Store {
                 (Channel::new(source, &reference.target), *at, Some(kw), Status::Observed)
             }
             Event::Withdraw { observation, .. } => (Channel::new(&observation.source, &observation.target), row.arrived_at, None, Status::Withdrawn),
-            Event::Tick => return,
+            Event::Tick | Event::Dispatch(_) => return,
         };
         self.push(channel, Sample { at, arrived_at: row.arrived_at, kw, status, row_id: row.id.clone() });
     }
