@@ -156,7 +156,7 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
         Cmd::Bench(command) => bench::run(command, st),
         Cmd::Days => {
             for d in sim::days() {
-                println!("{}  {}", st.accent(&format!("{:<16}", d.name)), d.title);
+                println!("{}  {}", st.accent(&format!("{:<20}", d.name)), d.title);
             }
             println!("\n{}", st.dim("Run one with `fms sim <day>`, or all of them with `fms sim all`."));
             Ok(ExitCode::SUCCESS)
@@ -408,16 +408,16 @@ fn check(st: &Style, n: usize) -> String {
 fn summary(rows: &[Report], st: &Style) {
     println!(
         "{}",
-        st.bold(&format!("{:<16} {:>14} {:>14} {:>9} {:>9} {:>10} {:>7}", "day", "congested min", "peak load %", "commands", "reduced", "kWh cut", "floor"))
+        st.bold(&format!("{:<20} {:>14} {:>14} {:>9} {:>9} {:>10} {:>7}", "day", "congested min", "peak load %", "commands", "reduced", "kWh cut", "floor"))
     );
-    println!("{}", st.dim(&format!("{:<16} {:>14} {:>14}", "", "without → with", "without → with")));
+    println!("{}", st.dim(&format!("{:<20} {:>14} {:>14}", "", "without → with", "without → with")));
     for r in rows {
         let cmds: usize = r.commands.values().sum();
         let cong = format!("{:>5} → {:<5}", r.without.congested_minutes, r.with.congested_minutes);
         let peak = format!("{:>5.0} → {:<5.0}", r.without.peak_loading_percent, r.with.peak_loading_percent);
         let cong = if r.with.congested_minutes <= r.without.congested_minutes * 0.1 { st.good(&cong) } else { st.bad(&cong) };
         println!(
-            "{:<16} {:>14} {:>14} {:>9} {:>9} {:>10.1} {:>7}",
+            "{:<20} {:>14} {:>14} {:>9} {:>9} {:>10.1} {:>7}",
             r.day,
             cong,
             peak,

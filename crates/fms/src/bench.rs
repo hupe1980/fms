@@ -48,6 +48,24 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The balanced view against the four-wire truth (gridflow, TN-C-S): minutes a conductor or
+    /// a phase voltage is out of limits while the mean phase is not, which observation would
+    /// have seen them, and what reading the station's worst phase or rotating the phases does.
+    /// Exit 1 if the FMS leaves a hidden minute.
+    Phases {
+        /// The reference day.
+        #[arg(long, default_value = "single-phase-evening")]
+        day: String,
+        /// Seeds (feeders).
+        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u64).range(1..=50))]
+        seeds: u64,
+        /// Every load symmetric: the negative control.
+        #[arg(long)]
+        symmetric: bool,
+        /// Print the reports as JSON, each household's wiring included.
+        #[arg(long)]
+        json: bool,
+    },
     /// Limits on a measured feeder-head load: a synthetic feeder sized from the feeder's master
     /// data, its household base loads scaled so the uncontrolled feeder draws the measured power,
     /// run with and without the FMS, one simulated day per local day of the file.
@@ -90,6 +108,7 @@ pub fn run(cmd: Command, st: &Style) -> Result<ExitCode, String> {
     match cmd {
         Command::Accuracy { day, seeds, power_factor, json } => accuracy(&day, seeds, power_factor, json, st),
         Command::Baseline { day, seed, json } => baseline(&day, seed, json, st),
+        Command::Phases { day, seeds, symmetric, json } => phases(&day, seeds, symmetric, json, st),
         Command::Feeder { load, meta, feeder, transformer_kva, seed, out } => feeder_run(&load, &meta, feeder, transformer_kva, seed, &out, st),
     }
 }
@@ -293,6 +312,7 @@ fn feeder_run(load: &Path, meta: &Path, feeder: Option<u32>, transformer_kva: f6
             outage: None,
             lying: false,
             loss: 0.0,
+            phases: None,
         };
         let run = sim::run_measured(&day, seed, head).map_err(|e| e.to_string())?;
         let r = &run.report;
@@ -389,7 +409,7 @@ fn baseline(day: &str, seed: u64, json: bool, st: &Style) -> Result<ExitCode, St
     println!();
     println!(
         "{}",
-        st.dim(&format!("{:<16} {:<6} {:>10} {:>7} {:>7} {:>11} {:>12}   {}", "day", "policy", "congested", "band", "<0.95", "curtailed", "kWh/min", ""))
+        st.dim(&format!("{:<20} {:<6} {:>10} {:>7} {:>7} {:>11} {:>12}   {}", "day", "policy", "congested", "band", "<0.95", "curtailed", "kWh/min", ""))
     );
     for r in &rows {
         for (name, o) in [("none", &r.none), ("vfbr", &r.voltage_feedback), ("fms", &r.fms)] {
@@ -401,7 +421,7 @@ fn baseline(day: &str, seed: u64, json: bool, st: &Style) -> Result<ExitCode, St
             };
             let price = r.cost_per_minute(o).map_or_else(|| "–".to_owned(), |v| format!("{v:.1}"));
             println!(
-                "{:<16} {:<6} {:>10} {:>7} {:>7} {:>11} {:>12}   {verdict}",
+                "{:<20} {:<6} {:>10} {:>7} {:>7} {:>11} {:>12}   {verdict}",
                 if name == "none" { r.day.as_str() } else { "" },
                 name,
                 format!("{:.0} min", o.congested_minutes),
@@ -416,4 +436,78 @@ fn baseline(day: &str, seed: u64, json: bool, st: &Style) -> Result<ExitCode, St
     let won = rows.iter().filter(|r| r.verdict == "fms").count();
     println!("FMS better on {won} of {} days · baseline better on {lost}", rows.len());
     Ok(if lost == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+fn phases(day: &str, seeds: u64, symmetric: bool, json: bool, st: &Style) -> Result<ExitCode, String> {
+    let d = sim::day(day).ok_or_else(|| format!("no day called {day:?} — `fms days` lists them"))?;
+    let unbalance = symmetric.then_some(sim::Unbalance::SYMMETRIC);
+    let reports = (1..=seeds).map(|seed| sim::phases(&d, seed, unbalance).map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>()?;
+    let left = reports.iter().filter(|r| r.phases.with.hidden_minutes > 0.0).count();
+    let code = if left == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&reports).map_err(|e| e.to_string())?);
+        return Ok(code);
+    }
+    let Some(first) = reports.first() else { return Ok(code) };
+    let u = first.phases.unbalance;
+    println!("{}", st.bold(&format!("Phases · {day} · four-wire truth (gridflow, TN-C-S)")));
+    let wiring = if u == sim::Unbalance::SYMMETRIC {
+        "Every load symmetric: the negative control.".to_owned()
+    } else {
+        format!(
+            "{:.0} % of the cars charge on one phase at {} kW, {:.0} % of those on L1; base load {}. Neutral earthed at each customer through {} Ω.",
+            u.single_phase_charging * 100.0,
+            sim::SINGLE_PHASE_CHARGING_KW,
+            u.on_l1 * 100.0,
+            if u.uneven_base { "spread unevenly" } else { "symmetric" },
+            first.phases.customer_earthing_ohm
+        )
+    };
+    println!("{}", st.dim(&wiring));
+    println!(
+        "{}",
+        st.dim("Hidden: out of limits on a conductor or phase voltage while the mean phase is within. Seen by the station's per-phase current, a gateway's phase voltage, or neither.")
+    );
+    println!();
+    println!(
+        "{}",
+        st.dim(&format!(
+            "{:<4} {:<18} {:>9} {:>8} {:>8} {:>8} {:>7} {:>10} {:>8} {:>8} {:>7}",
+            "seed", "run", "congested", "hidden", "station", "gateway", "unseen", "conductor", "neutral", "phase V", "unbal."
+        ))
+    );
+    let min = |v: f64| format!("{v:.0} min");
+    for r in &reports {
+        let p = &r.phases;
+        let runs =
+            [("none", Some(&p.without)), ("fms", Some(&p.with)), ("fms, per-phase RTU", p.with_phase_station.as_ref()), ("rotated, none", p.rotated.as_ref())];
+        for (k, (name, t)) in runs.into_iter().enumerate() {
+            let Some(t) = t else { continue };
+            let hidden = if name == "fms" && t.hidden_minutes > 0.0 {
+                st.bad(&format!("{:>8}", min(t.hidden_minutes)))
+            } else {
+                format!("{:>8}", min(t.hidden_minutes))
+            };
+            println!(
+                "{:<4} {:<18} {:>9} {hidden} {:>8} {:>8} {:>7} {:>10} {:>8} {:>8} {:>7}",
+                if k == 0 { r.seed.to_string() } else { String::new() },
+                name,
+                min(t.four_wire_minutes),
+                min(t.station_minutes),
+                min(t.gateway_minutes),
+                min(t.unseen_minutes),
+                format!("{:.1} %", t.peak_conductor_percent),
+                format!("{:.1} %", t.peak_neutral_percent),
+                format!("{:.3}", t.min_phase_voltage),
+                format!("{:.1} %", t.max_unbalance_percent),
+            );
+        }
+    }
+    println!();
+    if left == 0 {
+        println!("{}", st.good(&format!("The FMS left no hidden minute on {seeds} seed(s).")));
+    } else {
+        println!("{}", st.bad(&format!("The FMS left hidden minutes on {left} of {seeds} seed(s): the balanced view does not see them.")));
+    }
+    Ok(code)
 }

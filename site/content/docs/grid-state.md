@@ -1,29 +1,38 @@
 +++
 title = "Grid state"
-description = "How FMS estimates load and voltage, rejects implausible measurements, and limits nobody when the grid state is not determinable under VDE FNN Table 1."
-weight = 4
+description = "How FMS estimates load and voltage with stated uncertainty, refuses implausible measurements, and limits nobody when the grid state is not determinable."
+weight = 30
+
+[extra]
+group = "engine"
 +++
+
+Netzorientierte Steuerung may only limit a device when the grid operator has established a
+congestion from the actual grid state (BK6-22-300 Ziff. 4). FMS therefore estimates every
+loading and voltage together with its uncertainty, and acts only when that uncertainty is small
+enough.
 
 ## The estimator
 
 Every connection's load starts as a Gaussian: its profile's expected value and spread. Without a
-profile, the prior is uninformative, bounded only by the fuse. Each fresh measurement is a
-linear observation of those loads:
+profile, the prior is uninformative, bounded only by the fuse. Each fresh measurement is a linear
+observation of those loads:
 
 - a smart meter gateway's TAF 10 value observes one connection;
 - the transformer at the Ortsnetzstation observes their sum;
 - an LV feeder measured at the busbar observes the sum of its branch.
 
-Each measurement is folded in by the exact Gaussian update over the full covariance. That is a
-Kalman step, which on this problem is weighted least squares.
+Each measurement is folded in by the exact Gaussian update over the full covariance: a Kalman
+step, which on this problem is weighted least squares.
 
-A measurement at a feeder's sending end includes the losses of everything beyond it. Those
-predicted losses are taken off before the reading updates the loads, so they are not counted
+A measurement at a feeder's sending end includes the losses of everything beyond it. The
+predicted losses are subtracted before the reading updates the loads, so they are not counted
 twice.
 
 Flows and voltages are linear in the loads: a cable carries everything behind it, and the voltage
-drops by `R · P / V²` along the path. So their mean and standard deviation follow exactly from
-the posterior. A second-order term adds each section's I²R losses, which grow as voltage sags.
+drops by `R · P / V²` along the path. Their mean and standard deviation therefore follow exactly
+from the posterior. A second-order term adds each section's I²R losses, which grow as the voltage
+sags.
 
 ## Checked against pandapower and Power Grid Model
 
@@ -41,21 +50,21 @@ $ pip install pandapower power-grid-model
 $ FMS_REQUIRE_ORACLES=1 cargo test --release -p fms-core --features sim --test grid_oracle -- --nocapture
 ```
 
-In the simulator, the truth is an AC power flow. There the transformer estimate is within
-0.2–1.3 kW on a 400 kVA transformer, and its stated 95 % interval holds the truth in at least
-99 % of cycles. A test fails if the interval ever covers less than 95 %. Against the FNN bounds,
-the 99th percentile of the current error is 4–6 % of the rating and of the voltage error 0.2–0.3 %
-of U<sub>n</sub> ([Benchmarks](@/docs/benchmark.md)).
+In the simulator, the truth is an AC power flow. On the days the station measures, the
+transformer estimate's mean error is 0.2–1.3 kW on a 400 kVA transformer, and its stated 95 %
+interval holds the truth in at least 98 % of cycles; a test fails if it covers less than 95 %. Against the FNN bounds, the 99th
+percentile of the current error is 4–6 % of the rating and of the voltage error 0.2–0.3 % of
+U<sub>n</sub> ([Benchmarks](@/docs/benchmark.md)).
 
 ## Determined or not
 
-The estimate of every asset carries its σ. fms calls it *determined* when 2.326 σ — the 99th
-percentile — is within 10 % of the rating, or within 2 % for voltage, as FNN Hinweis 2e asks. An
+The estimate of every asset carries its σ. FMS calls it *determined* when 2.326 σ (the 99th
+percentile) is within 10 % of the rating, or within 2 % for voltage, as FNN Hinweis 2e asks. An
 undetermined asset gets no new netzorientierte reduction.
 
-Before that, the feeder as a whole must be determinable. The FNN Hinweis's table for a radial
-feeder says how many connections must deliver fresh TAF 10 values, depending on what the
-Ortsnetzstation measures:
+Before that, the feeder as a whole must be determinable. The FNN Hinweis Netzzustandsermittlung,
+Table 1, says for a radial feeder how many connections must deliver fresh TAF 10 values,
+depending on what the Ortsnetzstation measures:
 
 | At the Ortsnetzstation | Share of connections that must deliver TAF 10 values |
 |---|---|
@@ -63,19 +72,20 @@ Ortsnetzstation measures:
 | the transformer total | 30 % |
 | nothing | 70 % |
 
-Below the share, the grid state is *not determinable*: fms limits nobody, and one
-`NotDeterminable` alarm names the setup, the share and what is required. A refused transformer
+Below that share the grid state is *not determinable*: FMS limits nobody, and one
+`not-determinable` alarm names the setup, the share and what is required. A refused transformer
 reading does not count as a station measurement. When the share is reached again, a
-`Determinable` alarm closes it. The desk shows the feeder's setup and share above its activity.
+`determinable` alarm closes it. The desk shows the feeder's setup and share above its activity.
 Limits already sent run to their end; none is renewed while the feeder is not determinable. On
-the reference day `dark-station` half the connections are metered and the station measures
+the reference day `dark-station`, half the connections are metered and the station measures
 nothing: no limit, one alarm.
 
 ## Bad data
 
-A smart meter is the only direct observation of its connection. There is nothing redundant to
-test it against, so it is checked for plausibility: finite, within 1.1 × its fuse, and its
-SteuVE share consistent. An Ortsnetzstation measurement *is* redundant. If its normalised
-innovation against everything else exceeds 5 σ, it is refused before use. When it is refused
-twice in a row, an `Inconsistent` alarm asks someone to look. On `lying-sensor` the transformer
-reading is spoofed 80 % high and one meter claims 120 kW: both are refused, and nothing is sent.
+A smart meter is the only direct observation of its connection, so there is nothing redundant to
+test it against. It is checked for plausibility instead: finite, within 1.1 × its fuse, and its
+SteuVE share consistent. An Ortsnetzstation measurement *is* redundant: if its normalised
+innovation against everything else exceeds 5 σ, it is refused before use. Refused in two
+consecutive cycles, it raises an `inconsistent` alarm for someone to look at. On `lying-sensor`
+the transformer reading is spoofed 80 % high and one meter claims 120 kW: both are refused, and
+nothing is sent.

@@ -1,7 +1,10 @@
 +++
 title = "Getting started"
-description = "Run the operator desk, simulate a feeder day and verify the evidence."
+description = "Run the FMS operator desk in a container or from source, simulate a § 14a reference day and verify its hash-chained evidence."
 weight = 1
+
+[extra]
+group = "start"
 +++
 
 ## Run the demo in a container
@@ -10,11 +13,11 @@ weight = 1
 just demo        # or: docker compose -f deploy/compose.yaml up --wait
 ```
 
-Open <http://127.0.0.1:8787/>. The container serves a synthetic feeder replay, needs no token and answers only on your machine's loopback. `just demo-down` stops it; `just demo build` builds the image from source. `just doctor` lists any tool you are missing.
+Open <http://127.0.0.1:8787/>. The container serves a synthetic feeder recording, needs no token and answers only on your machine’s loopback; metrics are at <http://127.0.0.1:9464/metrics>. `just demo-down` stops it, `just demo build` builds the image from source and `just doctor` lists any tool you are missing.
 
 ## Build from source
 
-With Rust 1.96 or newer, run these commands from the workspace root. The desk includes a synthetic feeder and two recorded EMS responses.
+With Rust 1.96 or newer, run from the workspace root:
 
 ```sh
 cargo install --locked --path crates/fms
@@ -22,7 +25,7 @@ cargo install --locked --path services/fmsd
 fmsd serve --demo partial-delivery --port 0
 ```
 
-Open the printed investigation URL. Select each target’s reply, then inspect the next transformer reading. Press Ctrl-C to stop the service. [Partial-delivery walkthrough](@/docs/operator.md#inspect-a-recorded-partial-delivery)
+The desk opens a synthetic feeder with two recorded EMS responses. Open the printed investigation URL, select each target’s reply, then inspect the next transformer reading. Ctrl-C stops the service. [Partial-delivery walkthrough](@/docs/operator.md#inspect-a-recorded-partial-delivery)
 
 ## Run a day
 
@@ -31,7 +34,7 @@ fms days
 fms sim cold-snap
 ```
 
-Compare the transformer loading and congestion minutes with and without control. The floor checks count limits below the guaranteed minimum. Use `fms sim all` for all eight reference days or `--seed` to try another simulated feeder. [Simulator inputs and scenarios](@/docs/simulator.md)
+The report compares transformer loading, congested minutes and voltage with and without FMS, and counts any limit below the protected minimum power. `fms sim all` runs all nine reference days; `--seed` draws another simulated feeder. [Simulator inputs and scenarios](@/docs/simulator.md)
 
 ## Keep the evidence
 
@@ -42,8 +45,14 @@ fms explain day/evidence.jsonl H101c
 fms publish review --manifest day/reporting-month.json
 ```
 
-`verify` checks the recorded chain. `explain` shows one connection’s decisions. The reporting review identifies missing coverage because the simulation supplies one day of the month. [Reporting review and export](@/docs/evidence.md#review-a-reporting-month)
+`verify` checks the hash chain. `explain` lists one connection’s limits with their reasons and acknowledgements. The reporting review reports the month as blocked, because the simulation covers one day of it. [Reporting review and export](@/docs/evidence.md#review-a-reporting-month)
 
 ## Try a corrected feeder
 
-Write the bundled exports with `fmsd example baseline --out baseline.json` and `fmsd example corrected --out corrected.json`. Run `fmsd compare baseline.json corrected.json` to find the first changed decision. This example returns exit code 1. [Open the changed decision in the desk](@/docs/feeder-replay.md#rehearse-a-handoff-with-the-installed-service)
+```sh
+fmsd example baseline --out baseline.json
+fmsd example corrected --out corrected.json
+fmsd compare baseline.json corrected.json
+```
+
+`compare` shows the first changed decision and exits 1, because the corrected premises reading changes the limits. [Open the changed decision in the desk](@/docs/feeder-replay.md#rehearse-a-handoff-with-the-installed-service)

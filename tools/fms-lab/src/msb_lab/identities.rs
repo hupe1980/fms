@@ -1,9 +1,71 @@
 //! Generate a disposable issuer and two independently held development identities: the
 //! Control Measures controller and MSB, or the IEC 104 master and station (IEC 62351-3).
 use super::Result;
+use energy_api::transport::content_security::{self as cs, ContentSigningKey};
 use rcgen::{BasicConstraints, Certificate, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose};
 use std::{fs, io::Write, path::Path};
 use time::{Duration, OffsetDateTime};
+
+/// A role's TR-03116-3 content-signing key and certificate (`signing.key`, `signing.pem`).
+pub(crate) struct Signer {
+    key: ContentSigningKey,
+    cert: String,
+}
+
+impl Signer {
+    pub(crate) fn load(dir: &Path) -> Result<Self> {
+        use rustls::pki_types::{CertificateDer, pem::PemObject};
+        let key = cs::signing_key_from_pem(&fs::read_to_string(dir.join("signing.key"))?)?;
+        let cert = CertificateDer::from_pem_file(dir.join("signing.pem")).map_err(|e| format!("signing.pem: {e}"))?;
+        Ok(Self { key, cert: cs::cert_header_value(&cert) })
+    }
+
+    /// Add the content signature over `url`, exactly as sent, to a request without a body.
+    pub(crate) fn sign(&self, request: reqwest::RequestBuilder, url: &str, tx: &str, created: &str) -> Result<reqwest::RequestBuilder> {
+        let inputs = cs::SignedInputs { uri: url, payload: &[], creation_date_time: created, transaction_id: tx, initial_transaction_id: None };
+        let (digest, signature) = cs::sign_request(&inputs, &self.key)?;
+        Ok(request.header(cs::HEADER_DIGEST, digest).header(cs::HEADER_SIGNATURE, signature).header(cs::HEADER_CERT, &self.cert))
+    }
+}
+
+/// A brainpoolP256r1 content-signing leaf under the issuer (TR-03109-4: key usage
+/// digitalSignature, critical, no extended key usage) as PEM certificate and PKCS#8 key.
+/// rcgen writes no brainpool key, so x509-cert builds this one.
+fn content_signer(issuer_der: &[u8], issuer_key: &KeyPair, name: &str) -> Result<(String, String)> {
+    use p256::elliptic_curve::Generate;
+    use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding};
+    use x509_cert::builder::{Builder, CertificateBuilder, profile::BuilderProfile};
+    use x509_cert::der::{Decode, EncodePem};
+    use x509_cert::ext::{Extension, ToExtension, pkix::KeyUsage, pkix::KeyUsages};
+    use x509_cert::name::Name;
+    use x509_cert::spki::{SubjectPublicKeyInfoOwned, SubjectPublicKeyInfoRef};
+    struct Leaf(Name, Name);
+    impl BuilderProfile for Leaf {
+        fn get_issuer(&self, _: &Name) -> Name {
+            self.0.clone()
+        }
+        fn get_subject(&self) -> Name {
+            self.1.clone()
+        }
+        fn build_extensions(
+            &self,
+            _: SubjectPublicKeyInfoRef<'_>,
+            _: SubjectPublicKeyInfoRef<'_>,
+            tbs: &x509_cert::TbsCertificate,
+        ) -> x509_cert::builder::Result<Vec<Extension>> {
+            Ok(vec![KeyUsage(KeyUsages::DigitalSignature.into()).to_extension(tbs.subject(), &[])?])
+        }
+    }
+    let issuer = x509_cert::Certificate::from_der(issuer_der)?.tbs_certificate().subject().clone();
+    let key = ContentSigningKey::generate();
+    let spki = SubjectPublicKeyInfoOwned::from_key(key.verifying_key())?;
+    let validity = x509_cert::time::Validity::from_now(std::time::Duration::from_secs(86_400))?;
+    let serial = x509_cert::serial_number::SerialNumber::from(u32::from_be_bytes(*b"sign"));
+    let ca = p256::ecdsa::SigningKey::from_pkcs8_der(&issuer_key.serialize_der()).map_err(|e| format!("issuer key: {e}"))?;
+    let profile = Leaf(issuer, format!("CN={name}").parse()?);
+    let cert = CertificateBuilder::new(profile, serial, validity, spki)?.build::<_, p256::ecdsa::DerSignature>(&ca)?;
+    Ok((cert.to_pem(LineEnding::LF)?, key.to_pkcs8_pem(LineEnding::LF)?.to_string()))
+}
 
 fn private_dir(path: &Path) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
@@ -37,29 +99,22 @@ pub(crate) fn generate(out: &Path) -> Result<()> {
     issue(out, ["controller", "msb"])
 }
 
-/// For `fmsd monitor --msb`: a P-256 content-signing leaf (TR-03116-3) under the controller's
-/// issuer, and an msb.json naming the lab peer as destination and the controller's identity for
-/// both directions.
-fn commissioned(out: &Path, issuer: &Issuer<'_, KeyPair>, now: OffsetDateTime) -> Result<()> {
-    let mut params = CertificateParams::new(vec!["controller.localhost".to_owned()])?;
-    params.distinguished_name.push(DnType::CommonName, "controller content signing");
-    params.not_before = now - Duration::minutes(1);
-    params.not_after = now + Duration::days(1);
-    params.use_authority_key_identifier_extension = true;
-    params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
-    let cert = params.signed_by(&key, issuer)?;
-    let dir = out.join("controller");
-    write_new(&dir.join("signing.pem"), &cert.pem())?;
-    write_new(&dir.join("signing.key"), &key.serialize_pem())?;
-    let dir = std::fs::canonicalize(&dir)?;
+/// For `fmsd monitor --msb`: an msb.json naming the lab peer as destination, the controller's
+/// identity for both directions and its content-signing pair.
+fn commissioned(out: &Path) -> Result<()> {
+    let dir = std::fs::canonicalize(out.join("controller"))?;
     let at = |f: &str| dir.join(f).display().to_string();
     let config = serde_json::json!({
         "destination": "https://127.0.0.1:8791",
         "identity": {"cert": at("cert.pem"), "key": at("key.pem")},
         "trust": [at("ca.pem")],
         "signing": {"cert": at("signing.pem"), "key": at("signing.key")},
-        "callback": {"listen": "127.0.0.1:8792", "identity": {"cert": at("cert.pem"), "key": at("key.pem")}, "trust": [at("ca.pem")]},
+        "callback": {
+            "listen": "127.0.0.1:8792",
+            "origin": "https://controller.localhost:8792",
+            "identity": {"cert": at("cert.pem"), "key": at("key.pem")},
+            "trust": [at("ca.pem")]
+        },
         "max_attempts": 3
     });
     write_new(&dir.join("msb.json"), &serde_json::to_string_pretty(&config)?)?;
@@ -75,8 +130,14 @@ pub(crate) fn issue(out: &Path, roles: [&str; 2]) -> Result<()> {
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
     params.not_before = now - Duration::minutes(1);
     params.not_after = now + Duration::days(1);
-    let signing_key = KeyPair::generate()?;
+    let signing_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
     let ca = params.self_signed(&signing_key)?;
+    let content = roles == ["controller", "msb"];
+    let signers = if content {
+        roles.map(|role| content_signer(ca.der(), &signing_key, &format!("{role} content signing"))).into_iter().collect::<Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
     let issuer = Issuer::new(params, signing_key);
     let [first, second] = roles;
     let a = leaf(first, &issuer, now)?;
@@ -90,8 +151,12 @@ pub(crate) fn issue(out: &Path, roles: [&str; 2]) -> Result<()> {
         write_new(&dir.join("peer.pem"), &peer.pem())?;
         write_new(&dir.join("ca.pem"), &ca.pem())?;
     }
-    if roles == ["controller", "msb"] {
-        commissioned(out, &issuer, now)?;
+    for (name, (cert, key)) in roles.iter().zip(&signers) {
+        write_new(&out.join(name).join("signing.pem"), cert)?;
+        write_new(&out.join(name).join("signing.key"), key)?;
+    }
+    if content {
+        commissioned(out)?;
         println!("fmsd monitor --msb {}", out.join("controller").join("msb.json").display());
     }
     println!("Created 24-hour development identities in {} and {}", out.join(first).display(), out.join(second).display());

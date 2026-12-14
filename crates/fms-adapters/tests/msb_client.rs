@@ -6,9 +6,9 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use energy_api::models::electricity::{CommandControl, LocationId};
-use energy_api::server::control_measures::{ControlMeasuresHandler, router};
-use energy_api::transport::content_security::{self, SignedInputs};
+use energy_api::models::electricity::{CommandControl, LocationId, RequestMeta};
+use energy_api::server::control_measures::{ControlMeasuresHandler, verified_router};
+use energy_api::transport::content_security::{self, ContentSigningKey, SignedInputs};
 use fms_adapters::msb::client::{MsbConfig, Sender};
 use fms_adapters::msb::{Order, Reply};
 use fms_core::engine::{Engine, Input, Output};
@@ -34,42 +34,88 @@ fn write(path: &Path, text: &str, mode: u32) {
     options.open(path).unwrap().write_all(text.as_bytes()).unwrap();
 }
 
-struct Pki {
-    dir: tempfile::TempDir,
-    server: (String, String),
-    signing_public: String,
+/// A brainpoolP256r1 content-signing leaf under `issuer` (TR-03109-4: key usage digitalSignature,
+/// critical, and no extended key usage). rcgen writes no brainpool key, so x509-cert builds it.
+fn content_signer(issuer_der: &[u8], issuer_key: &KeyPair, name: &str) -> (Vec<u8>, ContentSigningKey) {
+    use p256::elliptic_curve::Generate;
+    use p256::pkcs8::DecodePrivateKey;
+    use x509_cert::builder::{Builder, CertificateBuilder, profile::BuilderProfile};
+    use x509_cert::der::{Decode, Encode};
+    use x509_cert::ext::{Extension, ToExtension, pkix::KeyUsage, pkix::KeyUsages};
+    use x509_cert::name::Name;
+    use x509_cert::spki::{SubjectPublicKeyInfoOwned, SubjectPublicKeyInfoRef};
+    struct Leaf(Name, Name);
+    impl BuilderProfile for Leaf {
+        fn get_issuer(&self, _: &Name) -> Name {
+            self.0.clone()
+        }
+        fn get_subject(&self) -> Name {
+            self.1.clone()
+        }
+        fn build_extensions(
+            &self,
+            _: SubjectPublicKeyInfoRef<'_>,
+            _: SubjectPublicKeyInfoRef<'_>,
+            tbs: &x509_cert::TbsCertificate,
+        ) -> x509_cert::builder::Result<Vec<Extension>> {
+            Ok(vec![KeyUsage(KeyUsages::DigitalSignature.into()).to_extension(tbs.subject(), &[])?])
+        }
+    }
+    let issuer = x509_cert::Certificate::from_der(issuer_der).unwrap().tbs_certificate().subject().clone();
+    let key = ContentSigningKey::generate();
+    let spki = SubjectPublicKeyInfoOwned::from_key(key.verifying_key()).unwrap();
+    let validity = x509_cert::time::Validity::from_now(Duration::from_secs(86_400)).unwrap();
+    let serial = x509_cert::serial_number::SerialNumber::from(u32::from_be_bytes(*b"sign"));
+    let profile = Leaf(issuer, format!("CN={name}").parse().unwrap());
+    let ca = p256::ecdsa::SigningKey::from_pkcs8_der(&issuer_key.serialize_der()).unwrap();
+    let cert = CertificateBuilder::new(profile, serial, validity, spki).unwrap().build::<_, p256::ecdsa::DerSignature>(&ca).unwrap();
+    (cert.to_der().unwrap(), key)
 }
 
-/// One issuer; a server leaf for 127.0.0.1, a client leaf for fmsd and a signing leaf.
+fn pem(label: &str, der: &[u8]) -> String {
+    x509_cert::der::pem::encode_string(label, x509_cert::der::pem::LineEnding::LF, der).unwrap()
+}
+
+struct Pki {
+    dir: tempfile::TempDir,
+    ca: Vec<u8>,
+    server: (String, String),
+    /// The MSB's content-signing certificate and key, for signed callbacks.
+    msb_signer: (Vec<u8>, ContentSigningKey),
+}
+
+/// One issuer; a server leaf for 127.0.0.1, a client leaf for fmsd, and content-signing leaves
+/// for fmsd and the MSB.
 fn pki() -> Pki {
+    use p256::pkcs8::EncodePrivateKey;
     let dir = tempfile::tempdir().unwrap();
     let mut ca = CertificateParams::new(Vec::new()).unwrap();
     ca.distinguished_name.push(DnType::CommonName, "test SM-PKI");
     ca.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     ca.key_usages = vec![KeyUsagePurpose::KeyCertSign];
-    let ca_key = KeyPair::generate().unwrap();
+    let ca_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let ca_cert = ca.self_signed(&ca_key).unwrap();
+    let (signing, signing_key) = content_signer(ca_cert.der(), &ca_key, "fmsd content signing");
+    let msb_signer = content_signer(ca_cert.der(), &ca_key, "msb content signing");
     let issuer = Issuer::new(ca, ca_key);
     let leaf = |name: &str, san: &str, usage: ExtendedKeyUsagePurpose| {
         let mut p = CertificateParams::new(vec![san.to_owned()]).unwrap();
         p.distinguished_name.push(DnType::CommonName, name);
         p.extended_key_usages = vec![usage];
-        // TR-03116-3 content signatures are ECDSA P-256; rcgen's default here is P-384.
         let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         (p.signed_by(&key, &issuer).unwrap(), key)
     };
     let (server, server_key) = leaf("msb", "127.0.0.1", ExtendedKeyUsagePurpose::ServerAuth);
     let (client, client_key) = leaf("fmsd", "fmsd.localhost", ExtendedKeyUsagePurpose::ClientAuth);
-    let (signing, signing_key) = leaf("fmsd signing", "fmsd.localhost", ExtendedKeyUsagePurpose::ClientAuth);
     let d = dir.path();
     write(&d.join("ca.pem"), &ca_cert.pem(), 0o644);
     write(&d.join("client.pem"), &client.pem(), 0o644);
     write(&d.join("client.key"), &client_key.serialize_pem(), 0o600);
-    write(&d.join("signing.pem"), &signing.pem(), 0o644);
-    write(&d.join("signing.key"), &signing_key.serialize_pem(), 0o600);
+    write(&d.join("signing.pem"), &pem("CERTIFICATE", &signing), 0o644);
+    write(&d.join("signing.key"), &signing_key.to_pkcs8_pem(p256::pkcs8::LineEnding::LF).unwrap(), 0o600);
     write(&d.join("callback.pem"), &server.pem(), 0o644);
     write(&d.join("callback.key"), &server_key.serialize_pem(), 0o600);
-    Pki { server: (server.pem(), server_key.serialize_pem()), signing_public: signing_key.public_key_pem(), dir }
+    Pki { server: (server.pem(), server_key.serialize_pem()), ca: ca_cert.der().to_vec(), msb_signer, dir }
 }
 
 fn config(pki: &Pki, destination: &str) -> MsbConfig {
@@ -79,7 +125,7 @@ fn config(pki: &Pki, destination: &str) -> MsbConfig {
             "identity":{{"cert":"{d}/client.pem","key":"{d}/client.key"}},
             "trust":["{d}/ca.pem"],
             "signing":{{"cert":"{d}/signing.pem","key":"{d}/signing.key"}},
-            "callback":{{"listen":"127.0.0.1:0","identity":{{"cert":"{d}/callback.pem","key":"{d}/callback.key"}},"trust":["{d}/ca.pem"]}}}}"#
+            "callback":{{"listen":"127.0.0.1:0","origin":"https://127.0.0.1","identity":{{"cert":"{d}/callback.pem","key":"{d}/callback.key"}},"trust":["{d}/ca.pem"]}}}}"#
     ))
     .unwrap()
 }
@@ -91,36 +137,14 @@ struct Msb {
 }
 
 impl ControlMeasuresHandler for Msb {
-    async fn on_konfiguration(&self, _: String, _: String, _: LocationId, _: CommandControl) -> Result<(), energy_api::Error> {
+    async fn on_konfiguration(&self, _: RequestMeta, _: LocationId, _: CommandControl) -> Result<(), energy_api::Error> {
         Ok(())
     }
 }
 
-/// Every request must carry a valid content signature; the first `refuse_first` get HTTP 503.
-async fn verify(State((msb, public, base)): State<(Msb, String, String)>, request: Request, next: Next) -> Response {
-    let h = request.headers().clone();
-    let get = |name: &str| h.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let uri = format!("{base}{}", request.uri());
-    let initial = get("initialTransactionId");
-    let inputs = SignedInputs {
-        uri: &uri,
-        payload: &[],
-        creation_date_time: &get("creationDateTime").unwrap_or_default(),
-        transaction_id: &get("transactionId").unwrap_or_default(),
-        initial_transaction_id: initial.as_deref(),
-    };
-    let key = content_security::verifying_key_from_pem(&public).unwrap();
-    let ok = content_security::verify_request(
-        &inputs,
-        &get(content_security::HEADER_DIGEST).unwrap_or_default(),
-        &get(content_security::HEADER_SIGNATURE).unwrap_or_default(),
-        &key,
-    )
-    .is_ok();
-    msb.seen.lock().unwrap().push(h);
-    if !ok {
-        return (StatusCode::UNAUTHORIZED, "bad signature").into_response();
-    }
+/// Records every request; the first `refuse_first` get HTTP 503 before the signature is checked.
+async fn record(State(msb): State<Msb>, request: Request, next: Next) -> Response {
+    msb.seen.lock().unwrap().push(request.headers().clone());
     if msb.refuse_first.load(Ordering::SeqCst) > 0 {
         msb.refuse_first.fetch_sub(1, Ordering::SeqCst);
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -128,15 +152,16 @@ async fn verify(State((msb, public, base)): State<(Msb, String, String)>, reques
     next.run(request).await
 }
 
-/// A Control Measures MSB on 127.0.0.1 that requires a client certificate from the test issuer.
+/// A Control Measures MSB on 127.0.0.1 that requires a client certificate from the test issuer
+/// and a content signature that chains to it (energy-api's verified router).
 async fn serve(pki: &Pki, msb: Msb) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("https://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut roots = rustls::RootCertStore::empty();
-    use rustls::pki_types::pem::PemObject;
-    roots.add(rustls::pki_types::CertificateDer::from_pem_file(pki.dir.path().join("ca.pem")).unwrap()).unwrap();
+    roots.add(rustls::pki_types::CertificateDer::from(pki.ca.clone())).unwrap();
     let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone()).build().unwrap();
+    use rustls::pki_types::pem::PemObject;
     let tls = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .unwrap()
@@ -146,7 +171,9 @@ async fn serve(pki: &Pki, msb: Msb) -> String {
             rustls::pki_types::PrivateKeyDer::from_pem_slice(pki.server.1.as_bytes()).unwrap(),
         )
         .unwrap();
-    let app = router(Arc::new(msb.clone())).layer(middleware::from_fn_with_state((msb, pki.signing_public.clone(), base.clone()), verify));
+    let app = verified_router(Arc::new(msb.clone()), base.parse().unwrap(), std::slice::from_ref(&pki.ca), &[])
+        .unwrap()
+        .layer(middleware::from_fn_with_state(msb, record));
     let tls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls));
     listener.set_nonblocking(true).unwrap();
     tokio::spawn(axum_server::from_tcp_rustls(listener, tls).unwrap().serve(app.into_make_service()));
@@ -235,14 +262,15 @@ async fn a_retry_is_signed_and_names_the_first_transaction() {
     assert_eq!(seen[1].get("initialTransactionId"), Some(first));
     assert_ne!(seen[1].get("transactionId"), Some(first), "a retry is a new transaction");
     assert!(seen[1].get(content_security::HEADER_CERT).is_some());
-    // The MSB answers the request it accepted: its referenceId is the retry's transactionId.
+    // The guideline's answer references the first transaction; one naming the retry still correlates.
     let retry: uuid::Uuid = seen[1].get("transactionId").unwrap().to_str().unwrap().parse().unwrap();
     assert_eq!(retry, order.attempt_transaction(2));
-    let mut order = order.clone();
     let at = t0().checked_add(SignedDuration::from_secs(60)).unwrap();
     let location = order.location().clone();
-    assert!(order.receive(retry, &location, Reply::Succeeded, at).is_ok(), "an answer to the retry belongs to the order");
-    assert!(order.receive(uuid::Uuid::new_v4(), &location, Reply::Succeeded, at).is_err(), "another reference does not");
+    for reference in [order.transaction(), retry] {
+        assert!(order.clone().receive(reference, &location, Reply::Succeeded, at).is_ok(), "{reference} belongs to the order");
+    }
+    assert!(order.clone().receive(uuid::Uuid::new_v4(), &location, Reply::Succeeded, at).is_err(), "another reference does not");
 }
 
 #[tokio::test]
@@ -268,7 +296,7 @@ async fn an_unreachable_msb_is_unresolved_after_every_attempt_and_the_engine_is_
     assert_eq!(stage, Stage::Unresolved);
     let last = receipts.last().unwrap();
     assert_eq!(last.attempt, 3);
-    assert!(last.detail.as_deref().unwrap().contains("connection"), "{last:?}");
+    assert!(last.detail.as_deref().unwrap().contains("transport"), "{last:?}");
     assert!(last.engine_input().is_none(), "the engine's own acknowledgement timeout decides");
 }
 
@@ -311,7 +339,9 @@ async fn the_signature_covers_the_order_and_fails_for_another() {
     let get = |name: &str| h.get(name).unwrap().to_str().unwrap().to_owned();
     let at = t0().checked_add(SignedDuration::from_secs(10)).unwrap();
     let uri = format!("{base}{}", order.uri_at(at).unwrap());
-    let key = content_security::verifying_key_from_pem(&pki.signing_public).unwrap();
+    let signing = std::fs::read_to_string(pki.dir.path().join("signing.pem")).unwrap();
+    use rustls::pki_types::pem::PemObject;
+    let key = content_security::certificate_key(&rustls::pki_types::CertificateDer::from_pem_slice(signing.as_bytes()).unwrap()).unwrap();
     let check = |uri: &str| {
         let inputs = SignedInputs {
             uri,
@@ -323,10 +353,20 @@ async fn the_signature_covers_the_order_and_fails_for_another() {
         content_security::verify_request(&inputs, &get(content_security::HEADER_DIGEST), &get(content_security::HEADER_SIGNATURE), &key)
     };
     let sent = reqwest::Url::parse(&uri).unwrap().to_string();
-    assert!(check(&sent).is_ok());
+    assert!(check(&sent).is_ok(), "the sender signs exactly the URI Order::uri_at encodes");
     let other = sent.replacen("maximumPowerValue%22%3A%227.124", "maximumPowerValue%22%3A%2211.000", 1);
     assert_ne!(other, sent, "the URI carries the limit");
     assert!(check(&other).is_err(), "the same signature does not cover another order");
+}
+
+#[test]
+fn a_p256_signing_key_is_refused() {
+    let pki = pki();
+    let key = pki.dir.path().join("signing.key");
+    std::fs::remove_file(&key).unwrap();
+    write(&key, &KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap().serialize_pem(), 0o600);
+    let e = Sender::new(&config(&pki, "https://127.0.0.1:1")).unwrap_err();
+    assert!(e.to_string().contains("brainpoolP256r1"), "{e}");
 }
 
 /// A client of the callback listener, with or without fmsd's test identity as its certificate.
@@ -349,18 +389,39 @@ fn callback_client(pki: &Pki, with_identity: bool) -> reqwest::Client {
     reqwest::Client::builder().use_preconfigured_tls(tls).build().unwrap()
 }
 
+/// A callback as an MSB sends it, signed with `signer` for `url`.
+fn signed(client: &reqwest::Client, url: &str, signer: &(Vec<u8>, ContentSigningKey)) -> reqwest::RequestBuilder {
+    let url = reqwest::Url::parse(url).unwrap().to_string();
+    let (created, tx) = ("2027-01-15T17:00:30Z", uuid::Uuid::new_v4().to_string());
+    let inputs = SignedInputs { uri: &url, payload: &[], creation_date_time: created, transaction_id: &tx, initial_transaction_id: None };
+    let (digest, signature) = content_security::sign_request(&inputs, &signer.1).unwrap();
+    client
+        .post(&url)
+        .header("creationDateTime", created)
+        .header("transactionId", tx)
+        .header(content_security::HEADER_DIGEST, digest)
+        .header(content_security::HEADER_SIGNATURE, signature)
+        .header(content_security::HEADER_CERT, content_security::cert_header_value(&signer.0))
+}
+
 #[tokio::test]
-async fn the_callback_listener_refuses_an_anonymous_client_and_a_large_body() {
+async fn the_callback_listener_takes_only_signed_answers_without_a_body() {
     use fms_adapters::msb::client::{Callbacks, callback_router, callback_tls};
     let pki = pki();
     let mut config = config(&pki, "https://127.0.0.1:1");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     config.callback.listen = listener.local_addr().unwrap();
+    let origin = format!("https://127.0.0.1:{}", config.callback.listen.port());
+    config.callback.origin.clone_from(&origin);
     let (tx, mut answers) = tokio::sync::mpsc::channel(1);
     let tls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(callback_tls(&config.callback).unwrap()));
     listener.set_nonblocking(true).unwrap();
-    tokio::spawn(axum_server::from_tcp_rustls(listener, tls).unwrap().serve(callback_router(Callbacks(tx)).into_make_service()));
-    let url = format!("https://127.0.0.1:{}/[Post]/steuerbefehl/positiveAntwort/", config.callback.listen.port());
+    let routes = callback_router(Callbacks(tx), &config.callback).unwrap();
+    tokio::spawn(axum_server::from_tcp_rustls(listener, tls).unwrap().serve(routes.into_make_service()));
+    let reference = uuid::Uuid::new_v4();
+    let url = format!(
+        "{origin}/[Post]/steuerbefehl/positiveAntwort/?referenceId={reference}&locationId=C1137355923&resultPositive=%7B%22statePositive%22%3A%22succeeded%22%7D"
+    );
 
     let anonymous = callback_client(&pki, false).post(&url).send().await;
     assert!(anonymous.is_err(), "no client certificate, no handshake: {anonymous:?}");
@@ -368,11 +429,25 @@ async fn the_callback_listener_refuses_an_anonymous_client_and_a_large_body() {
     let client = callback_client(&pki, true);
     // The listener answers 413 before reading the body; a client still writing it may see the
     // connection close instead. Either way the body is refused, never accepted.
-    match client.post(&url).body(vec![b'x'; 1 << 20]).send().await {
+    match signed(&client, &url, &pki.msb_signer).body(vec![b'x'; 1 << 20]).send().await {
         Ok(large) => assert_eq!(large.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE),
         Err(e) => assert!(e.is_request(), "{e:?}"),
     }
-    let small = client.post(&url).send().await.unwrap();
-    assert_eq!(small.status(), reqwest::StatusCode::BAD_REQUEST, "reached the router, which wants its query");
+    let unsigned = client.post(&url).send().await.unwrap();
+    assert_eq!(unsigned.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let stranger = crate::pki();
+    let foreign = signed(&client, &url, &stranger.msb_signer).send().await.unwrap();
+    assert_eq!(foreign.status(), reqwest::StatusCode::UNAUTHORIZED, "a signer outside callback.trust");
+    let mut tampered = signed(&client, &url, &pki.msb_signer).build().unwrap();
+    tampered
+        .url_mut()
+        .set_query(Some(&format!("referenceId={}&locationId=C1137355923&resultPositive=%7B%22statePositive%22%3A%22succeeded%22%7D", uuid::Uuid::new_v4())));
+    assert_eq!(client.execute(tampered).await.unwrap().status(), reqwest::StatusCode::UNAUTHORIZED, "another reference");
     assert!(answers.try_recv().is_err(), "nothing reached the session");
+
+    let ok = signed(&client, &url, &pki.msb_signer).send().await.unwrap();
+    assert_eq!(ok.status(), reqwest::StatusCode::ACCEPTED);
+    let answer = answers.try_recv().unwrap();
+    assert_eq!(answer.reference, reference);
+    assert!(matches!(answer.reply, Reply::Succeeded), "{:?}", answer.reply);
 }

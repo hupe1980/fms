@@ -1,19 +1,25 @@
 //! Hand an [`Order`] to a commissioned MSB over the Control Measures API.
 //!
-//! One [`Sender`] holds the mutual-TLS identity, the trust anchors and the content-signing key
-//! (Regelungen zum Übertragungsweg für API-Webdienste 1.2, Kap. 3.3, TR-03116-3). It follows no
-//! redirect, uses no proxy and speaks https only. Before every attempt it checks the order's
-//! deadline ([`Order::deadline`]): a limit that cannot leave within five minutes of its grid
-//! decision is withheld, never sent late. A retry is a new transaction that names the first in
+//! One [`Sender`] holds the mutual-TLS identity, the trust anchors and the brainpoolP256r1
+//! content-signing key (Regelungen zum Übertragungsweg für API-Webdienste 1.2, Kap. 3.3,
+//! TR-03116-3); energy-api's `ControlMeasuresClient` signs and sends, with no redirect, no proxy
+//! and https only. Before every attempt the sender checks the order's deadline
+//! ([`Order::deadline`]): a limit that cannot leave within five minutes of its grid decision is
+//! withheld, never sent late. A retry is a new transaction that names the first in
 //! `initialTransactionId`, the API's idempotency key.
+//!
+//! The callback listener ([`callback_router`]) refuses an answer whose content signature does not
+//! verify against `callback.trust`, and any request with a body.
 //!
 //! Every observation is reported as a [`Receipt`] for the evidence log; the sender decides
 //! nothing about the grid.
 
-use super::{Order, Reply};
-use energy_api::models::electricity::{LocationId, PreliminaryStatePositive, ReasonNegative, StateNegative, StatePositive, StateUnknown};
-use energy_api::server::control_measures::ControlMeasuresHandler;
-use energy_api::transport::content_security::{self, ContentSigningKey, SignedInputs};
+use super::{Command, Order, Reply};
+use energy_api::client::control_measures::{ControlMeasuresClient, Delivery};
+use energy_api::models::electricity::{LocationId, PreliminaryStatePositive, ReasonNegative, RequestMeta, StateNegative, StatePositive, StateUnknown};
+use energy_api::server::control_measures::{ControlMeasuresHandler, verified_router};
+use energy_api::transport::content_security;
+use energy_api::transport::http::TlsConfig;
 use fms_core::receipt::{Receipt, Stage};
 use jiff::Timestamp;
 use rustls::pki_types::pem::PemObject;
@@ -40,9 +46,12 @@ pub struct Pair {
 pub struct Callback {
     /// Socket address, e.g. `0.0.0.0:8443`.
     pub listen: std::net::SocketAddr,
+    /// The public origin the MSB calls and signs, e.g. `https://fms.example.de`.
+    pub origin: String,
     /// fmsd's server certificate and key.
     pub identity: Pair,
-    /// Issuers an MSB's client certificate must chain to. Required: an anonymous answer is refused.
+    /// Issuers the MSB's TLS client certificate and its content-signing certificate chain to.
+    /// Required: an anonymous or unsigned answer is refused.
     pub trust: Vec<PathBuf>,
 }
 
@@ -56,7 +65,7 @@ pub struct MsbConfig {
     pub identity: Pair,
     /// Issuers the MSB's server certificate must chain to (the SM-PKI roots).
     pub trust: Vec<PathBuf>,
-    /// The content-signing certificate and P-256 key (TR-03116-3).
+    /// The content-signing certificate and brainpoolP256r1 key (TR-03116-3, TR-03109-4).
     pub signing: Pair,
     /// Where the MSB's callbacks arrive.
     pub callback: Callback,
@@ -103,8 +112,9 @@ impl MsbConfig {
     /// Read and check a configuration file.
     ///
     /// # Errors
-    /// If the file is unreadable or invalid, the destination is not https, an attempt count is
-    /// outside 1–5, no trust anchor is named for either direction, or a key is readable by others.
+    /// If the file is unreadable or invalid, the destination or callback origin is not https, an
+    /// attempt count is outside 1–5, no trust anchor is named for either direction, or a key is
+    /// readable by others.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let text = std::fs::read_to_string(path).map_err(|e| err(format_args!("{}: {e}", path.display())))?;
         let config: Self = serde_json::from_str(&text).map_err(|e| err(format_args!("{}: {e}", path.display())))?;
@@ -124,6 +134,7 @@ impl MsbConfig {
         if url.query().is_some() || url.fragment().is_some() {
             return Err(err("destination must carry no query or fragment"));
         }
+        origin(&self.callback.origin)?;
         if !(1..=super::MAX_ATTEMPTS).contains(&self.max_attempts) {
             return Err(err("max_attempts must be 1 to 5"));
         }
@@ -135,6 +146,26 @@ impl MsbConfig {
         }
         Ok(())
     }
+}
+
+fn origin(text: &str) -> Result<reqwest::Url, ConfigError> {
+    let url = reqwest::Url::parse(text).map_err(|e| err(format_args!("callback.origin: {e}")))?;
+    let bare = url.path() == "/" && url.query().is_none() && url.fragment().is_none() && url.username().is_empty() && url.password().is_none();
+    if url.scheme() != "https" || url.host().is_none() || !bare {
+        return Err(err("callback.origin must be an https origin such as https://fms.example.de, without path"));
+    }
+    Ok(url)
+}
+
+fn certificates(paths: &[PathBuf]) -> Result<Vec<CertificateDer<'static>>, ConfigError> {
+    paths.iter().map(|path| chain(path)).collect::<Result<Vec<_>, _>>().map(|all| all.concat())
+}
+
+fn pem(cert: &CertificateDer<'_>) -> String {
+    use base64ct::{Base64, Encoding};
+    let body = Base64::encode_string(cert.as_ref());
+    let lines: Vec<&str> = body.as_bytes().chunks(64).map(|l| std::str::from_utf8(l).unwrap_or_default()).collect();
+    format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", lines.join("\n"))
 }
 
 fn roots(paths: &[PathBuf]) -> Result<rustls::RootCertStore, ConfigError> {
@@ -176,10 +207,8 @@ pub fn callback_tls(callback: &Callback) -> Result<rustls::ServerConfig, ConfigE
 
 /// Sends orders to one MSB.
 pub struct Sender {
-    client: reqwest::Client,
+    client: ControlMeasuresClient,
     base: String,
-    signing: ContentSigningKey,
-    cert_header: String,
     max_attempts: u32,
     backoff: Duration,
 }
@@ -191,41 +220,26 @@ impl std::fmt::Debug for Sender {
 }
 
 impl Sender {
-    /// Build the sender: mutual TLS with `identity`, server certificates checked against `trust`,
-    /// a 10-second answer timeout (the API's service-response time).
+    /// Build the sender: mutual TLS with `identity`, server certificates checked against `trust`
+    /// only, a 10-second answer timeout (the API's service-response time).
     ///
     /// # Errors
-    /// If a certificate or key is unreadable, the signing key is not P-256, or the configuration
-    /// fails [`MsbConfig::check`].
+    /// If a certificate or key is unreadable, the signing key is not brainpoolP256r1 or does not
+    /// fit a content-signing certificate, or the configuration fails [`MsbConfig::check`].
     pub fn new(config: &MsbConfig) -> Result<Self, ConfigError> {
         config.check()?;
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let tls = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(err)?
-            .with_root_certificates(roots(&config.trust)?)
-            .with_client_auth_cert(chain(&config.identity.cert)?, key(&config.identity.key)?)
-            .map_err(err)?;
-        let client = reqwest::Client::builder()
-            .use_preconfigured_tls(tls)
-            .https_only(true)
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .timeout(Duration::from_secs(10))
-            .build()
-            .map_err(err)?;
-        let signing_pem = std::fs::read_to_string(&config.signing.key).map_err(|e| err(format_args!("{}: {e}", config.signing.key.display())))?;
-        let signing = content_security::signing_key_from_pem(&signing_pem).map_err(|_| err("signing key: not a PKCS#8 P-256 key"))?;
+        let read = |path: &Path| std::fs::read_to_string(path).map_err(|e| err(format_args!("{}: {e}", path.display())));
+        let tls = TlsConfig {
+            client_cert_pem: Some(read(&config.identity.cert)?),
+            client_key_pem: Some(read(&config.identity.key)?),
+            root_ca_pems: certificates(&config.trust)?.iter().map(pem).collect(),
+            accept_invalid_certs: false,
+        };
+        let signing = content_security::signing_key_from_pem(&read(&config.signing.key)?).map_err(|_| err("signing key: not a PKCS#8 brainpoolP256r1 key"))?;
         let signing_cert = chain(&config.signing.cert)?.into_iter().next().ok_or_else(|| err("signing certificate: none in file"))?;
-        Ok(Self {
-            client,
-            base: config.destination.trim_end_matches('/').to_owned(),
-            signing,
-            cert_header: content_security::cert_header_value(signing_cert.as_ref()),
-            max_attempts: config.max_attempts,
-            backoff: Duration::from_millis(500),
-        })
+        let base = reqwest::Url::parse(&config.destination).map_err(|e| err(format_args!("destination: {e}")))?;
+        let client = ControlMeasuresClient::new(base, &tls, signing, signing_cert.as_ref()).map_err(|e| err(format_args!("MSB client: {e}")))?;
+        Ok(Self { client, base: config.destination.clone(), max_attempts: config.max_attempts, backoff: Duration::from_millis(500) })
     }
 
     /// The pause before the second attempt; it doubles with every further one.
@@ -245,8 +259,8 @@ impl Sender {
         let mut last = String::new();
         for attempt in 1..=self.max_attempts {
             let at = now();
-            let uri = match order.uri_at(at) {
-                Ok(uri) => uri,
+            match order.uri_at(at) {
+                Ok(_) => {}
                 Err(e) => {
                     let detail = if attempt == 1 { e.to_string() } else { format!("{e} Last attempt: {last}.") };
                     record(Receipt { detail: Some(detail), ..order.receipt(Stage::Withheld, attempt, first_issue, at) });
@@ -254,7 +268,7 @@ impl Sender {
                 }
             };
             first_issue.get_or_insert(at);
-            match self.post(order, uri, attempt, at).await {
+            match self.post(order, attempt, at).await {
                 Ok(()) => {
                     record(order.receipt(Stage::Accepted, attempt, first_issue, now()));
                     return Stage::Accepted;
@@ -275,40 +289,22 @@ impl Sender {
         Stage::Unresolved
     }
 
-    async fn post(&self, order: &Order, uri: &str, attempt: u32, at: Timestamp) -> Result<(), Failure> {
-        // Sign the URL exactly as it goes on the wire.
-        let url = reqwest::Url::parse(&format!("{}{uri}", self.base)).map_err(|_| Failure::Final("order URL is invalid".into()))?.to_string();
-        let first = order.transaction().to_string();
-        let transaction = order.attempt_transaction(attempt).to_string();
-        let initial = (attempt > 1).then_some(first.as_str());
-        let created = Timestamp::from_second(at.as_second()).map_err(|_| Failure::Final("clock out of range".into()))?.to_string();
-        let inputs = SignedInputs { uri: &url, payload: &[], creation_date_time: &created, transaction_id: &transaction, initial_transaction_id: initial };
-        let (digest, signature) = content_security::sign_request(&inputs, &self.signing).map_err(|_| Failure::Final("content signature failed".into()))?;
-        let mut request = self
-            .client
-            .post(&url)
-            .header("transactionId", &transaction)
-            .header("creationDateTime", &created)
-            .header(content_security::HEADER_DIGEST, digest)
-            .header(content_security::HEADER_SIGNATURE, signature)
-            .header(content_security::HEADER_CERT, &self.cert_header);
-        if let Some(initial) = initial {
-            request = request.header("initialTransactionId", initial);
-        }
-        let response = request.send().await.map_err(|e| {
-            Failure::Transient(if e.is_timeout() {
-                "no answer within 10 s".into()
-            } else if e.is_connect() {
-                "connection or TLS handshake failed".into()
-            } else {
-                "transport error".into()
-            })
-        })?;
-        let status = response.status();
-        match status.as_u16() {
-            202 => Ok(()),
-            408 | 429 | 500..=599 => Err(Failure::Transient(format!("HTTP {status}"))),
-            _ => Err(Failure::Final(format!("MSB answered HTTP {status}; not retried"))),
+    async fn post(&self, order: &Order, attempt: u32, at: Timestamp) -> Result<(), Failure> {
+        let meta = RequestMeta {
+            transaction_id: order.attempt_transaction(attempt),
+            initial_transaction_id: (attempt > 1).then(|| order.transaction()),
+            creation_date_time: time::OffsetDateTime::from_unix_timestamp(at.as_second()).map_err(|_| Failure::Final("clock out of range".into()))?,
+        };
+        let delivery = match order.command() {
+            Command::Limit(body) => self.client.konfiguration(order.location(), body, meta).await,
+            Command::Release(body) => self.client.initial_zustand(order.location(), body, meta).await,
+        };
+        match delivery {
+            Ok(Delivery::Accepted) => Ok(()),
+            Ok(Delivery::Retryable(status)) => Err(Failure::Transient(format!("HTTP {status}"))),
+            Ok(Delivery::Rejected(status)) => Err(Failure::Final(format!("MSB answered HTTP {status}; not retried"))),
+            Err(energy_api::Error::Transport(why)) => Err(Failure::Transient(format!("transport: {why}"))),
+            Err(e) => Err(Failure::Final(e.to_string())),
         }
     }
 }
@@ -337,76 +333,58 @@ pub struct Answer {
 pub struct Callbacks(pub tokio::sync::mpsc::Sender<Answer>);
 
 impl Callbacks {
-    fn deliver(&self, transaction: String, reference: &str, location: LocationId, reply: Reply) -> Result<(), energy_api::Error> {
+    fn deliver(&self, meta: RequestMeta, reference: &str, location: LocationId, reply: Reply) -> Result<(), energy_api::Error> {
         let reference = Uuid::parse_str(reference).map_err(|_| energy_api::Error::Http { status: 400, body: "referenceId is not a UUID".into() })?;
-        if transaction.is_empty() || transaction.len() > 64 {
-            return Err(energy_api::Error::Http { status: 400, body: "transactionId missing or too long".into() });
-        }
-        self.0.try_send(Answer { reference, transaction, location, reply }).map_err(|_| energy_api::Error::Http { status: 503, body: "busy, retry".into() })
+        let answer = Answer { reference, transaction: meta.transaction_id.to_string(), location, reply };
+        self.0.try_send(answer).map_err(|_| energy_api::Error::Http { status: 503, body: "busy, retry".into() })
     }
 }
 
 impl ControlMeasuresHandler for Callbacks {
     async fn on_vorlaeufigepositiveantwort(
         &self,
-        tx: String,
-        _: String,
+        meta: RequestMeta,
         reference: String,
         loc: LocationId,
         _: PreliminaryStatePositive,
     ) -> Result<(), energy_api::Error> {
-        self.deliver(tx, &reference, loc, Reply::Preliminary)
+        self.deliver(meta, &reference, loc, Reply::Preliminary)
     }
     async fn on_vorlaeufige_negative_antwort(
         &self,
-        tx: String,
-        _: String,
+        meta: RequestMeta,
         reference: String,
         loc: LocationId,
         _: StateNegative,
         reason: ReasonNegative,
     ) -> Result<(), energy_api::Error> {
-        self.deliver(tx, &reference, loc, Reply::Failed(reason))
+        self.deliver(meta, &reference, loc, Reply::Failed(reason))
     }
-    async fn on_positive_antwort(&self, tx: String, _: String, reference: String, loc: LocationId, _: StatePositive) -> Result<(), energy_api::Error> {
-        self.deliver(tx, &reference, loc, Reply::Succeeded)
+    async fn on_positive_antwort(&self, meta: RequestMeta, reference: String, loc: LocationId, _: StatePositive) -> Result<(), energy_api::Error> {
+        self.deliver(meta, &reference, loc, Reply::Succeeded)
     }
     async fn on_negative_antwort(
         &self,
-        tx: String,
-        _: String,
+        meta: RequestMeta,
         reference: String,
         loc: LocationId,
         _: StateNegative,
         reason: ReasonNegative,
     ) -> Result<(), energy_api::Error> {
-        self.deliver(tx, &reference, loc, Reply::Failed(reason))
+        self.deliver(meta, &reference, loc, Reply::Failed(reason))
     }
-    async fn on_information_anweisung(&self, _: String, _: String, _: String, _: LocationId, _: StateUnknown) -> Result<(), energy_api::Error> {
+    async fn on_information_anweisung(&self, _: RequestMeta, _: String, _: LocationId, _: StateUnknown) -> Result<(), energy_api::Error> {
         // The state is unknown to the MSB as well: nothing settles; the engine's timeout decides.
         Ok(())
     }
 }
 
-/// The callback endpoints. A body larger than [`CALLBACK_BODY_LIMIT`], or one of unknown length
-/// over HTTP/1.1, is refused with 413; answers carry their data in the query.
-pub fn callback_router(callbacks: Callbacks) -> axum::Router {
-    energy_api::server::control_measures::router(Arc::new(callbacks)).layer(axum::middleware::from_fn(bounded_body))
-}
-
-/// The largest body a callback may declare. Control Measures callbacks carry their data in the
-/// query; the router's handlers never read a body, so a size limit on body extractors would not
-/// apply. This refuses a large or unbounded body before any handler runs.
-pub const CALLBACK_BODY_LIMIT: u64 = 4096;
-
-async fn bounded_body(request: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
-    use axum::http::{StatusCode, header};
-    use axum::response::IntoResponse;
-    let headers = request.headers();
-    let declared = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
-    let unbounded = headers.contains_key(header::TRANSFER_ENCODING) || (declared.is_none() && headers.contains_key(header::CONTENT_LENGTH));
-    if unbounded || declared.is_some_and(|n| n > CALLBACK_BODY_LIMIT) {
-        return (StatusCode::PAYLOAD_TOO_LARGE, "a callback carries no body").into_response();
-    }
-    next.run(request).await
+/// The callback endpoints behind `callback.origin`: an answer needs a content signature by a
+/// certificate that chains to `callback.trust` (401 otherwise) and carries no body (413).
+///
+/// # Errors
+/// If the origin is not an https origin or a trust file is unreadable.
+pub fn callback_router(callbacks: Callbacks, callback: &Callback) -> Result<axum::Router, ConfigError> {
+    let anchors: Vec<Vec<u8>> = certificates(&callback.trust)?.iter().map(|c| c.as_ref().to_vec()).collect();
+    verified_router(Arc::new(callbacks), origin(&callback.origin)?, &anchors, &[]).map_err(|e| err(format_args!("callback: {e}")))
 }

@@ -18,7 +18,7 @@ mod truth;
 
 pub use baseline::{Comparison, compare};
 pub use feeder::{Feeder, Household, Shape};
-pub use truth::AcTruth;
+pub use truth::{AcTruth, CUSTOMER_EARTHING_OHM, Phase, PhaseError, PhaseFlows, PhaseLoad, PhaseTruth, Wiring};
 
 use crate::command::{Cause, MessageId};
 use crate::engine::{Alarm, Engine, Input, Output, SetupError};
@@ -92,6 +92,176 @@ pub struct Day {
     pub lying: bool,
     /// Share of commands and acknowledgements lost on the way.
     pub loss: f64,
+    /// Loads on single phases: the truth is then the four-wire power flow, phase by phase.
+    pub phases: Option<Unbalance>,
+}
+
+/// Why a feeder's phases carry different loads.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Unbalance {
+    /// Share of wallboxes whose car charges on one phase, at [`SINGLE_PHASE_CHARGING_KW`].
+    pub single_phase_charging: f64,
+    /// Share of the single-phase cars on L1: installers who do not rotate phases. The rest are
+    /// spread at random over L1 to L3.
+    pub on_l1: f64,
+    /// Whether the single-phase cars were rotated at installation: L1, L2, L3 in turn along the
+    /// feeder (a grid measure, Ziff. 7.1 c). `on_l1` is then ignored.
+    #[serde(default)]
+    pub rotated: bool,
+    /// Whether each household's base load is spread unevenly over its circuits.
+    pub uneven_base: bool,
+    /// Whether the station reports each asset it measures at its most loaded conductor (a
+    /// per-phase RTU read as its worst phase) instead of the mean phase. A what-if: the engine
+    /// and its rules are unchanged.
+    #[serde(default)]
+    pub worst_phase_station: bool,
+}
+
+impl Unbalance {
+    /// Every load symmetric: the negative control, the balanced truth built four-wire.
+    pub const SYMMETRIC: Unbalance = Unbalance { single_phase_charging: 0.0, on_l1: 0.0, uneven_base: false, worst_phase_station: false, rotated: false };
+}
+
+/// A car's single-phase onboard charger: 16 A at 230 V. VDE-AR-N 4100 bounds a customer's
+/// unbalance at 4.6 kVA, so 32 A on one phase is not allowed.
+pub const SINGLE_PHASE_CHARGING_KW: f64 = 3.7;
+
+/// How one household is wired, as the four-wire truth takes it: its base load over its
+/// circuits, its car (if it charges on one phase), and everything else on three phases (heat
+/// pumps, 5 kW batteries, PV above 4.6 kVA).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Membership {
+    /// The connection.
+    pub connection: ConnectionId,
+    /// Its base load.
+    pub base: Wiring,
+    /// The phase its car charges on, when it charges on one.
+    pub charging: Option<Phase>,
+}
+
+/// Every household's wiring under `u`, from its own stream so the feeder's draws do not move.
+fn memberships(feeder: &Feeder, seed: u64, u: &Unbalance) -> Vec<Membership> {
+    let mut rng = Prng::new(seed ^ 0x5048_4153_4553);
+    let mut turn = 0;
+    feeder
+        .connections
+        .iter()
+        .map(|c| {
+            let w = [0.4 + rng.uniform(), 0.4 + rng.uniform(), 0.4 + rng.uniform()];
+            let sum: f64 = w.iter().sum();
+            let base = if u.uneven_base { Wiring::Shares(w.map(|x| x / sum)) } else { Wiring::Three };
+            let (one, l1, pick) = (rng.uniform(), rng.uniform(), rng.uniform());
+            let charges_on_one = nominal_of(c, DeviceKind::ChargingPoint) > 0.0 && one < u.single_phase_charging;
+            let phase = if u.rotated {
+                turn += usize::from(charges_on_one);
+                Phase::ALL[(turn + 2) % 3]
+            } else if l1 < u.on_l1 {
+                Phase::L1
+            } else {
+                Phase::ALL[((pick * 3.0) as usize).min(2)]
+            };
+            Membership { connection: c.id.clone(), base, charging: charges_on_one.then_some(phase) }
+        })
+        .collect()
+}
+
+/// The four-wire truth's account of one policy's day: the balanced view against the phases.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PhaseTally {
+    /// Congested minutes as balanced instruments see them (mean phase, mean voltage).
+    pub balanced_minutes: f64,
+    /// Congested minutes phase by phase (the worst conductor, the lowest phase voltage).
+    pub four_wire_minutes: f64,
+    /// Minutes congested phase by phase and not in the balanced view.
+    pub hidden_minutes: f64,
+    /// Of those, minutes in which the station's per-phase current (transformer or a feeder
+    /// head over its rating on one conductor) shows it.
+    pub station_minutes: f64,
+    /// Of the rest, minutes in which a metered household's phase voltage is below the band.
+    pub gateway_minutes: f64,
+    /// Hidden minutes neither observation shows.
+    pub unseen_minutes: f64,
+    /// Highest loading of any asset's worst conductor, per cent.
+    pub peak_conductor_percent: f64,
+    /// Highest loading of any asset in the balanced view, per cent.
+    pub peak_balanced_percent: f64,
+    /// Highest neutral loading of any line, per cent.
+    pub peak_neutral_percent: f64,
+    /// Lowest phase-to-neutral voltage, p.u.
+    pub min_phase_voltage: f64,
+    /// Lowest mean phase voltage, p.u.
+    pub min_balanced_voltage: f64,
+    /// Largest voltage unbalance, per cent (EN 50160: 2 %).
+    pub max_unbalance_percent: f64,
+    /// Steps gridflow could not solve four-wire (counted on LinDistFlow, never as hidden).
+    pub unsolved_steps: usize,
+}
+
+impl PhaseTally {
+    fn round(mut self) -> PhaseTally {
+        for x in [&mut self.peak_conductor_percent, &mut self.peak_balanced_percent, &mut self.peak_neutral_percent, &mut self.max_unbalance_percent] {
+            *x = round1(*x);
+        }
+        for x in [&mut self.min_phase_voltage, &mut self.min_balanced_voltage] {
+            *x = (*x * 1000.0).round() / 1000.0;
+        }
+        self
+    }
+}
+
+/// A day on the four-wire truth, without and with the FMS.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Phases {
+    /// What made the phases differ.
+    pub unbalance: Unbalance,
+    /// The neutral's earthing at each customer, Ω (an assumption of the truth).
+    pub customer_earthing_ohm: f64,
+    /// Without control.
+    pub without: PhaseTally,
+    /// With the FMS.
+    pub with: PhaseTally,
+    /// With the FMS, its station reporting each measured asset at its worst conductor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with_phase_station: Option<PhaseTally>,
+    /// Without control, the single-phase cars rotated over L1 to L3 at installation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotated: Option<PhaseTally>,
+}
+
+/// The four-wire experiment on one day and seed: the tallies and the fixture's identity.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PhaseReport {
+    /// The day.
+    pub day: String,
+    /// The seed.
+    pub seed: u64,
+    /// The tallies.
+    #[serde(flatten)]
+    pub phases: Phases,
+    /// How each household is wired.
+    pub membership: Vec<Membership>,
+}
+
+/// Run `day` on the four-wire truth, with `unbalance` in place of its own (its own, or every
+/// load symmetric, by default), and report what the balanced view missed.
+///
+/// # Errors
+/// If the generated feeder does not fit together (a bug).
+pub fn phases(day: &Day, seed: u64, unbalance: Option<Unbalance>) -> Result<PhaseReport, SetupError> {
+    let unbalance = unbalance.or(day.phases).unwrap_or(Unbalance::SYMMETRIC);
+    let day = Day { phases: Some(unbalance), ..day.clone() };
+    let run = run(&day, seed)?;
+    let feeder = Feeder::generate(seed, day.shape, day.metered);
+    let membership = memberships(&feeder, seed, &unbalance);
+    let station = Day { phases: Some(Unbalance { worst_phase_station: true, ..unbalance }), ..day.clone() };
+    let station = simulate(&station, &feeder, seed, true, Selection::Netzbereich)?.tally.map(PhaseTally::round);
+    let mut phases = run.report.phases.ok_or_else(|| SetupError::UnknownNode(ConnectionId::from("?"), "no four-wire truth".into()))?;
+    phases.with_phase_station = station;
+    if unbalance.single_phase_charging > 0.0 {
+        let rotated = Day { phases: Some(Unbalance { rotated: true, ..unbalance }), ..day.clone() };
+        phases.rotated = simulate(&rotated, &feeder, seed, false, Selection::Netzbereich)?.tally.map(PhaseTally::round);
+    }
+    Ok(PhaseReport { day: day.name.into(), seed, phases, membership })
 }
 
 const WINTER: Shape =
@@ -114,6 +284,7 @@ pub fn days() -> Vec<Day> {
             outage: None,
             lying: false,
             loss: 0.02,
+            phases: None,
         },
         Day {
             name: "wallbox-evening",
@@ -128,6 +299,22 @@ pub fn days() -> Vec<Day> {
             outage: None,
             lying: false,
             loss: 0.02,
+            phases: None,
+        },
+        Day {
+            name: "single-phase-evening",
+            title: "October evening: the estate's cars charge on one phase",
+            story: "The wallbox evening again, but seven cars in ten charge on one phase at 3.7 kW, and six in ten of those hang on L1 because nobody rotated the phases at installation. The feeder's total stays modest; L1 and its neutral carry the evening. The truth is the four-wire power flow, phase by phase; the FMS still reads balanced instruments.",
+            date: date(2026, 10, 14),
+            temperature: 8.0,
+            shape: Shape { heat_pumps: 0.3, wallboxes: 0.2, wallboxes_last_branch: 0.85, ..WINTER },
+            metered: 0.3,
+            ons: MeteringSetup::Feeders,
+            praeventiv: false,
+            outage: None,
+            lying: false,
+            loss: 0.02,
+            phases: Some(Unbalance { single_phase_charging: 0.7, on_l1: 0.6, uneven_base: true, worst_phase_station: false, rotated: false }),
         },
         Day {
             name: "pv-noon",
@@ -142,6 +329,7 @@ pub fn days() -> Vec<Day> {
             outage: None,
             lying: false,
             loss: 0.02,
+            phases: None,
         },
         Day {
             name: "channel-outage",
@@ -156,6 +344,7 @@ pub fn days() -> Vec<Day> {
             outage: Some((1, 17.5, 19.0)),
             lying: false,
             loss: 0.02,
+            phases: None,
         },
         Day {
             name: "lying-sensor",
@@ -170,6 +359,7 @@ pub fn days() -> Vec<Day> {
             outage: None,
             lying: true,
             loss: 0.02,
+            phases: None,
         },
         Day {
             name: "beyond-14a",
@@ -184,6 +374,7 @@ pub fn days() -> Vec<Day> {
             outage: None,
             lying: false,
             loss: 0.02,
+            phases: None,
         },
         Day {
             name: "dark-station",
@@ -198,6 +389,7 @@ pub fn days() -> Vec<Day> {
             outage: None,
             lying: false,
             loss: 0.02,
+            phases: None,
         },
         Day {
             name: "blind-feeder",
@@ -212,6 +404,7 @@ pub fn days() -> Vec<Day> {
             outage: None,
             lying: false,
             loss: 0.02,
+            phases: None,
         },
     ]
 }
@@ -342,6 +535,9 @@ pub struct Report {
     pub head: String,
     /// The chart.
     pub series: Vec<Point>,
+    /// On a day with unbalance, the four-wire truth's account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phases: Option<Phases>,
 }
 
 /// Hours, peak SteuVE and intensity of the day, from the reductions the Steuerboxen applied.
@@ -433,6 +629,8 @@ struct Box_ {
 struct Physics {
     ev_left: Vec<f64>,
     hp_debt: Vec<f64>,
+    /// The most a car can draw: its wallbox, or its single-phase charger.
+    ev_cap: Vec<f64>,
 }
 
 #[derive(Default)]
@@ -440,6 +638,9 @@ struct Draw {
     net: f64,
     steuve_demand: f64,
     steuve_actual: f64,
+    /// The base load and the car's actual draw, for the four-wire truth.
+    base: f64,
+    ev: f64,
 }
 
 /// Run a reference day.
@@ -460,6 +661,16 @@ pub fn run_with(day: &Day, seed: u64, selection: Selection) -> Result<Run, Setup
     let mut with = simulate(day, &feeder, seed, true, selection)?;
     let mut report = with.report.take().unwrap_or_default();
     report.without = base.outcome;
+    if let (Some(u), Some(without), Some(w)) = (day.phases, base.tally, with.tally.take()) {
+        report.phases = Some(Phases {
+            unbalance: u,
+            customer_earthing_ohm: CUSTOMER_EARTHING_OHM,
+            without: without.round(),
+            with: w.round(),
+            with_phase_station: None,
+            rotated: None,
+        });
+    }
     report.series = with.series.iter().zip(base.series.iter()).map(|(w, b)| Point { without: b.without, ..w.clone() }).collect();
     let replay = with.samples.into_iter().zip(base.samples).map(|((at, controlled), (_, baseline))| ReplayPoint { at, controlled, baseline }).collect();
     Ok(Run { replay, report, log: with.log, connections: feeder.connections })
@@ -491,6 +702,8 @@ struct Sim {
     series: Vec<Point>,
     log: Log,
     report: Option<Report>,
+    /// On a day with unbalance, the four-wire tally.
+    tally: Option<PhaseTally>,
 }
 
 /// The estimator's errors against the AC truth, as FNN Hinweis Netzzustandsermittlung §6 counts them.
@@ -579,7 +792,18 @@ fn simulate_at(
 
     let mut rng = Prng::new(seed.wrapping_mul(31).wrapping_add(7));
     let mut boxes = vec![Box_ { limit: None, channel_up: true, failsafe_since: None }; n];
-    let mut phys = Physics { ev_left: feeder.households.iter().map(|h| h.ev_need).collect(), hp_debt: vec![0.0; n] };
+    // On a day with unbalance: the four-wire truth and every household's wiring.
+    let phased = day.phases.map(|u| (PhaseTruth::new(&topo, &feeder.lengths_m, power_factor), memberships(feeder, seed, &u)));
+    let ev_cap = (0..n)
+        .map(|i| {
+            let single = phased.as_ref().and_then(|(_, m)| m.get(i)).is_some_and(|m| m.charging.is_some());
+            if single { SINGLE_PHASE_CHARGING_KW } else { f64::INFINITY }
+        })
+        .collect();
+    let mut tally = phased.as_ref().map(|_| PhaseTally { min_phase_voltage: 1.0, min_balanced_voltage: 1.0, ..PhaseTally::default() });
+    let metered_nodes: std::collections::BTreeSet<&crate::model::NodeId> =
+        feeder.households.iter().zip(&feeder.connections).filter(|(h, _)| h.metered).map(|(_, c)| &c.node).collect();
+    let mut phys = Physics { ev_left: feeder.households.iter().map(|h| h.ev_need).collect(), hp_debt: vec![0.0; n], ev_cap };
     let mut log = Log::new();
     let mut acks: Vec<(ConnectionId, MessageId)> = Vec::new();
     // Warm start: the minute before midnight looks like the forecast, so the first cycle has data.
@@ -789,7 +1013,87 @@ fn simulate_at(
         for (c, d) in feeder.connections.iter().zip(&draws) {
             *node_loads.entry(c.node.clone()).or_default() += d.net;
         }
-        let truth = physics(&node_loads);
+        // On a day with unbalance the truth is four-wire: congestion phase by phase, while the
+        // instruments the FMS reads see the balanced view.
+        let four = phased.as_ref().and_then(|(pt, members)| {
+            let loads: Vec<PhaseLoad> = feeder
+                .connections
+                .iter()
+                .zip(&draws)
+                .zip(members)
+                .flat_map(|((c, d), m)| {
+                    let car = m.charging.map_or(Wiring::Three, Wiring::One);
+                    [
+                        PhaseLoad { device: format!("{}/base", c.id), node: c.node.clone(), kw: d.base, wiring: Some(m.base) },
+                        PhaseLoad { device: format!("{}/car", c.id), node: c.node.clone(), kw: d.ev, wiring: Some(car) },
+                        PhaseLoad { device: format!("{}/rest", c.id), node: c.node.clone(), kw: d.net - d.base - d.ev, wiring: Some(Wiring::Three) },
+                    ]
+                })
+                .collect();
+            pt.flows(&loads).ok()
+        });
+        if let Some(t) = &mut tally
+            && four.is_none()
+        {
+            t.unsolved_steps += 1;
+        }
+        let (truth, seen) = match four {
+            Some(f) => {
+                if let Some(t) = &mut tally {
+                    let congested = |fl: &crate::grid::Flows| {
+                        topo.assets().any(|a| {
+                            let flow = match a {
+                                AssetRef::Transformer => fl.transformer,
+                                AssetRef::Line(i) => fl.line.get(i).copied().unwrap_or(0.0),
+                            };
+                            flow > topo.rating(a).0
+                        }) || fl.voltage.values().any(|v| *v < rules.v_min.0)
+                    };
+                    let peak = |fl: &crate::grid::Flows| {
+                        topo.assets()
+                            .map(|a| {
+                                let flow = match a {
+                                    AssetRef::Transformer => fl.transformer,
+                                    AssetRef::Line(i) => fl.line.get(i).copied().unwrap_or(0.0),
+                                };
+                                flow.abs() / topo.rating(a).0 * 100.0
+                            })
+                            .fold(0.0, f64::max)
+                    };
+                    let minutes = STEP_MIN as f64;
+                    let (balanced, phased_over) = (congested(&f.seen), congested(&f.worst));
+                    t.balanced_minutes += if balanced { minutes } else { 0.0 };
+                    t.four_wire_minutes += if phased_over { minutes } else { 0.0 };
+                    if phased_over && !balanced {
+                        t.hidden_minutes += minutes;
+                        let bus = &feeder.grid.transformer.node;
+                        let station = f.worst.transformer > topo.rating(AssetRef::Transformer).0
+                            || feeder
+                                .grid
+                                .lines
+                                .iter()
+                                .enumerate()
+                                .any(|(i, l)| l.from == *bus && f.worst.line.get(i).copied().unwrap_or(0.0) > topo.rating(AssetRef::Line(i)).0);
+                        let gateway = f.worst.voltage.iter().any(|(node, v)| *v < rules.v_min.0 && metered_nodes.contains(node));
+                        if station {
+                            t.station_minutes += minutes;
+                        } else if gateway {
+                            t.gateway_minutes += minutes;
+                        } else {
+                            t.unseen_minutes += minutes;
+                        }
+                    }
+                    t.peak_conductor_percent = t.peak_conductor_percent.max(peak(&f.worst));
+                    t.peak_balanced_percent = t.peak_balanced_percent.max(peak(&f.seen));
+                    t.peak_neutral_percent = t.peak_neutral_percent.max(f.neutral_percent);
+                    t.max_unbalance_percent = t.max_unbalance_percent.max(f.unbalance_percent);
+                    t.min_phase_voltage = f.worst.voltage.values().copied().fold(t.min_phase_voltage, f64::min);
+                    t.min_balanced_voltage = f.seen.voltage.values().copied().fold(t.min_balanced_voltage, f64::min);
+                }
+                (f.worst, Some(f.seen))
+            }
+            None => (physics(&node_loads), None),
+        };
         let mut over = false;
         for a in topo.assets() {
             let flow = match a {
@@ -860,9 +1164,16 @@ fn simulate_at(
         }
         forecast_scale = scale;
         last_net = draws.iter().map(|d| d.net).collect();
-        last_trafo = truth.transformer;
-        last_lines = truth.line;
-        last_voltage = truth.voltage;
+        // The instruments read the balanced view (a per-phase station its worst conductor); on a
+        // balanced day it is the truth.
+        let read = match seen {
+            Some(seen) if day.phases.is_some_and(|u| u.worst_phase_station) => crate::grid::Flows { voltage: seen.voltage, ..truth },
+            Some(seen) => seen,
+            None => truth,
+        };
+        last_trafo = read.transformer;
+        last_lines = read.line;
+        last_voltage = read.voltage;
     }
     outcome.ev_unserved_kwh = round1(phys.ev_left.iter().sum());
     outcome.congested_minutes = outcome.congested_minutes.round();
@@ -940,9 +1251,10 @@ fn simulate_at(
             records: log.records().len(),
             head: log.head().to_owned(),
             series: Vec::new(),
+            phases: None,
         }
     });
-    Ok(Sim { errors, samples, outcome, series, log, report })
+    Ok(Sim { errors, samples, outcome, series, log, report, tally })
 }
 
 fn round1(x: f64) -> f64 {
@@ -1029,7 +1341,7 @@ fn household(
     let mut hp = (hp_nom * heat_share(day.temperature, h) * (1.0 + 0.08 * rng.sym())).min(hp_nom);
     let catch_up = (debt / dt_h).min(hp_nom - hp).max(0.0);
     hp += catch_up;
-    let ev_nom = nominal_of(c, DeviceKind::ChargingPoint);
+    let ev_nom = nominal_of(c, DeviceKind::ChargingPoint).min(phys.ev_cap.get(i).copied().unwrap_or(f64::INFINITY));
     let left = phys.ev_left.get(i).copied().unwrap_or(0.0);
     let ev = if ev_nom > 0.0 && h >= hh.ev_arrival && left > 0.0 { ev_nom.min(left / dt_h) } else { 0.0 };
     let pv = hh.pv_kwp * sun(day.date, h) * (1.0 + 0.05 * rng.sym());
@@ -1047,5 +1359,5 @@ fn household(
     if let Some(l) = phys.ev_left.get_mut(i) {
         *l = (*l - ev_a * dt_h).max(0.0);
     }
-    Draw { net: base + actual - pv, steuve_demand: demand, steuve_actual: actual }
+    Draw { net: base + actual - pv, steuve_demand: demand, steuve_actual: actual, base, ev: ev_a }
 }

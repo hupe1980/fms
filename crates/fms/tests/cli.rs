@@ -256,3 +256,15 @@ fn the_baseline_bench_puts_the_grid_first() {
     assert!(day["fms"]["congested_minutes"].as_f64() < day["voltage_feedback"]["congested_minutes"].as_f64());
     assert!(day["voltage_feedback"]["curtailed_kwh"].as_f64().unwrap() > 0.0, "VFBR acted on the sagging branch");
 }
+
+#[test]
+fn the_phase_bench_exits_1_when_the_balanced_view_hides_an_overload() {
+    let o = fms(&["bench", "phases", "--seeds", "1", "--json"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert!(v[0]["with"]["hidden_minutes"].as_f64().unwrap() > 0.0, "{v}");
+    assert!(v[0]["membership"].as_array().is_some_and(|m| !m.is_empty()));
+    let control = fms(&["bench", "phases", "--seeds", "1", "--symmetric"]);
+    assert!(control.status.success(), "{}", text(&control));
+    assert!(text(&control).contains("negative control"), "{}", text(&control));
+}

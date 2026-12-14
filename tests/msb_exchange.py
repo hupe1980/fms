@@ -373,7 +373,7 @@ def tls_exchange(directory):
                              capture_output=True, timeout=5)
     assert invalid.returncode == 1 and b"cannot load local TLS identity" in invalid.stderr
     originals = {p: p.read_bytes() for p in pair.rglob("*.pem")}
-    assert len(originals) == 9, "both roles' TLS files and the controller's content-signing certificate"
+    assert len(originals) == 10, "both roles' TLS files and content-signing certificates"
     collision = subprocess.run([LAB, "msb-identities", "--out", pair], capture_output=True, timeout=10)
     assert collision.returncode and all(p.read_bytes() == data for p, data in originals.items())
     if os.name == "posix":

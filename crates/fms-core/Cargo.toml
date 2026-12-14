@@ -23,7 +23,7 @@ sha2 = "0.11"
 metering = { version = "0.36", default-features = false }
 rubo4e = { version = "0.15", default-features = false, features = ["identifiers"] }
 jiff = { workspace = true, features = ["static"] }
-gridflow = { version = "0.13", optional = true }
+gridflow = { version = "0.16", optional = true }
 
 [lints]
 workspace = true
@@ -41,6 +41,10 @@ required-features = ["sim"]
 
 [[test]]
 name = "sim"
+required-features = ["sim"]
+
+[[test]]
+name = "phases"
 required-features = ["sim"]
 
 [[test]]

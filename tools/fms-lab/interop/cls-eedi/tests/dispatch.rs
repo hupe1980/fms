@@ -9,7 +9,7 @@ use cls_eedi::{
 };
 use energy_api::{
     Error,
-    models::electricity::{CommandControl, LocationId, ReasonNegative},
+    models::electricity::{CommandControl, LocationId, ReasonNegative, RequestMeta},
     server::control_measures::{self, ControlMeasuresHandler},
 };
 use fms_adapters::msb::{Order, Reply};
@@ -36,8 +36,10 @@ struct Received {
 struct ReceivingMsb(mpsc::Sender<Received>);
 
 impl ControlMeasuresHandler for ReceivingMsb {
-    async fn on_konfiguration(&self, reference: String, _: String, location: LocationId, control: CommandControl) -> std::result::Result<(), Error> {
-        self.0.send(Received { reference, location, control }).map_err(|_| Error::Http { status: 500, body: "receiver closed".into() })
+    async fn on_konfiguration(&self, meta: RequestMeta, location: LocationId, control: CommandControl) -> std::result::Result<(), Error> {
+        self.0
+            .send(Received { reference: meta.reference_id().to_string(), location, control })
+            .map_err(|_| Error::Http { status: 500, body: "receiver closed".into() })
     }
 }
 
@@ -47,7 +49,7 @@ async fn submit(order: &Order, at: Timestamp) -> Result<Received> {
         .header("transactionId", order.transaction().to_string())
         .header("creationDateTime", at.to_string())
         .body(Body::empty())?;
-    let reply = control_measures::router(Arc::new(ReceivingMsb(tx))).oneshot(request).await?;
+    let reply = control_measures::router_behind_verifier(Arc::new(ReceivingMsb(tx))).oneshot(request).await?;
     assert_eq!(reply.status(), StatusCode::ACCEPTED);
     Ok(rx.try_recv()?)
 }

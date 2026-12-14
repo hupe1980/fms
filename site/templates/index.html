@@ -1,31 +1,32 @@
 {% extends "base.html" %}
 {% block content %}
+{% set x = section.extra %}
 {% set r = load_data(path="static/data/cold-snap.json") %}
 {% set days = load_data(path="static/data/days.json") %}
 <section class="hero">
   <div>
-    <p class="status-note"><strong>Experimental</strong> · pre-1.0 · APIs can change between releases</p>
-    <h1>Flexibility management for <em>low-voltage grids</em></h1>
-    <p>FMS helps distribution grid operators forecast congestion, ask the flexibility market first, calculate § 14a limits when it must, send them within the five minutes the rules allow, and trace each decision to its meter readings.</p>
+    <p class="status-note">{{ x.badge }}</p>
+    <h1>{{ x.h1 | safe }}</h1>
+    <p>{{ x.lede }}</p>
     <div class="cta">
-      <a class="btn" href="{{ get_url(path='@/docs/operator.md') }}">Explore the operator desk</a>
-      <a class="btn ghost" href="{{ get_url(path='@/docs/getting-started.md') }}">Run a reference day</a>
-      <span class="install">brew install hupe1980/tap/fms &amp;&amp; fmsd serve --demo feeder-trends --port 0</span>
+      <a class="btn" href="{{ get_url(path='@/docs/getting-started.md', lang=lang) }}">{{ x.cta_primary }}</a>
+      <a class="btn ghost" href="{{ get_url(path='@/docs/operator.md', lang=lang) }}">{{ x.cta_secondary }}</a>
     </div>
+    <p class="install"><code>{{ x.install }}</code></p>
   </div>
-  <figure class="chart" aria-label="Transformer loading on the cold-snap reference day">
-    <h2>{{ r.title }}</h2>
-    <p class="sub">Transformer loading, {{ r.households }} households, seed {{ r.seed }} — the same day with and without FMS</p>
+  <figure class="chart">
+    <h2>{{ x.day_titles | get(key=r.day, default=r.title) }}</h2>
+    <p class="sub">{{ x.chart_sub | replace(from="{households}", to=r.households ~ "") | replace(from="{seed}", to=r.seed ~ "") }}</p>
     {% set top = 160 %}{% set h = 300 %}{% set dx = 6.2 %}
     {% set_global without = "0," ~ h %}{% set_global with = "" %}{% set_global believed = "" %}
     {% for p in r.series %}
-      {% set x = loop.index0 * dx %}
-      {% set_global without = without ~ " " ~ x ~ "," ~ (h - p.without / top * h) %}
-      {% set_global with = with ~ " " ~ x ~ "," ~ (h - p.with / top * h) %}
-      {% if p.believed %}{% set_global believed = believed ~ " " ~ x ~ "," ~ (h - p.believed / top * h) %}{% endif %}
+      {% set px = loop.index0 * dx %}
+      {% set_global without = without ~ " " ~ px ~ "," ~ (h - p.without / top * h) %}
+      {% set_global with = with ~ " " ~ px ~ "," ~ (h - p.with / top * h) %}
+      {% if p.believed %}{% set_global believed = believed ~ " " ~ px ~ "," ~ (h - p.believed / top * h) %}{% endif %}
     {% endfor %}
     {% set right = 95 * dx %}
-    <svg viewBox="-52 -10 676 340" role="img" aria-label="Simulated transformer loading across 24 hours, relative to its rating">
+    <svg viewBox="-52 -10 676 340" role="img" aria-label="{{ x.chart_aria }}">
       {% for pct in [0, 50, 100, 150] %}
         {% set y = h - pct / top * h %}
         <line class="axis" x1="0" x2="{{ right }}" y1="{{ y }}" y2="{{ y }}"/>
@@ -39,42 +40,44 @@
       {% for hh in [0, 6, 12, 18, 24] %}<text class="axis-label" x="{{ hh * 4 * dx * 0.99 }}" y="{{ h + 20 }}" text-anchor="middle">{{ hh }}:00</text>{% endfor %}
     </svg>
     <div class="legend">
-      <span><i class="sw" style="background:var(--without)"></i>without FMS</span>
-      <span><i class="sw" style="background:var(--with)"></i>with FMS</span>
-      <span><i class="sw" style="background:var(--believed)"></i>estimated loading</span>
-      <span><i class="sw" style="background:var(--bad)"></i>rating</span>
+      {% for name in x.legend %}<span><i class="sw" style="background:var(--{{ ['without', 'with', 'believed', 'bad'] | nth(n=loop.index0) }})"></i>{{ name }}</span>{% endfor %}
     </div>
-    <figcaption><a href="{{ get_url(path='@/docs/chronix.md') }}">Replay this feeder in Chronix →</a></figcaption>
+    <figcaption><a href="{{ get_url(path='@/docs/chronix.md', lang=lang) }}">{{ x.replay }}</a></figcaption>
   </figure>
 </section>
 
 <div class="stats">
-  <div class="stat"><b>{{ r.without.congested_minutes | int }} → <span class="ok">{{ r.with.congested_minutes | int }}</span></b><span>congested minutes</span></div>
-  <div class="stat"><b>{{ r.without.peak_loading_percent | round | int }} → {{ r.with.peak_loading_percent | round | int }} %</b><span>peak asset loading</span></div>
-  <div class="stat"><b class="ok">{{ r.floor_violations + r.below_minimum }}</b><span>limits below a floor on this run</span></div>
-  <div class="stat"><b>{{ r.estimator_mae_kw }} kW</b><span>estimator error at {{ (r.metered_share * 100) | round | int }} % metering</span></div>
+  <div class="stat"><b>{{ r.without.congested_minutes | int }} → <span class="ok">{{ r.with.congested_minutes | int }}</span></b><span>{{ x.stats[0] }}</span></div>
+  <div class="stat"><b>{{ r.without.peak_loading_percent | round | int }} → {{ r.with.peak_loading_percent | round | int }} %</b><span>{{ x.stats[1] }}</span></div>
+  <div class="stat"><b class="ok">{{ r.floor_violations + r.below_minimum }}</b><span>{{ x.stats[2] }}</span></div>
+  <div class="stat"><b>{{ r.estimator_mae_kw }} kW</b><span>{{ x.stats[3] | replace(from="{share}", to=(r.metered_share * 100) | round | int ~ "") }}</span></div>
 </div>
 
 <section class="section">
-  <h2>Work with a feeder</h2>
+  <h2>{{ x.how_title }}</h2>
+  <ol class="how">
+    {% for s in x.how %}<li><b>{{ s.t }}</b><span>{{ s.d }}</span></li>{% endfor %}
+  </ol>
+</section>
+
+<section class="section">
+  <h2>{{ x.features_title }}</h2>
   <div class="grid3">
-    <div class="feature"><h3><a href="{{ get_url(path='@/docs/feeder-import.md') }}">Commission the model</a></h3><p>Import a radial CGMES feeder with its geography, check its operating ratings and trace each branch by its source equipment ID.</p></div>
-    <div class="feature"><h3><a href="{{ get_url(path='@/docs/telemetry.md') }}">Inspect a proposed limit</a></h3><p>Follow an IEC 104 measurement, over IEC 62351-3, from the station to the shadow decision, protected floor and expiry.</p></div>
-    <div class="feature"><h3><a href="{{ get_url(path='@/docs/flexibility-market.md') }}">Ask the market first</a></h3><p>Turn a day-ahead congestion forecast into a UFTP request, take signed offers into an inbox, order the cheapest that cover it and settle what was delivered.</p></div>
-    <div class="feature"><h3><a href="{{ get_url(path='@/docs/grid-state.md') }}#determined-or-not">Stay silent when blind</a></h3><p>Below the meter share VDE FNN requires for the station's measurements, FMS limits nobody and says why.</p></div>
-    <div class="feature"><h3><a href="{{ get_url(path='@/docs/telemetry.md') }}#send-limits-to-a-commissioned-msb">Send within five minutes</a></h3><p>Signed Control Measures orders over mutual TLS to the metering point operator, timed from grid result to answer.</p></div>
-    <div class="feature"><h3><a href="{{ get_url(path='@/docs/evidence.md') }}#document-each-measure">Document each measure</a></h3><p>Trigger, addressees and intensity for BK6-22-300, kept two years, with the präventiv window per area.</p></div>
+    {% for f in x.features %}
+    <div class="feature"><h3><a href="{{ get_url(path=f.page, lang=lang) }}{% if f.anchor %}#{{ f.anchor }}{% endif %}">{{ f.title }}</a></h3><p>{{ f.d }}</p></div>
+    {% endfor %}
   </div>
 </section>
 
 <section class="section">
-  <h2>{{ days | length }} reference days</h2>
-  <p>Each row compares the same synthetic day with and without control, against an AC power flow of the feeder. <code>fms sim all</code> prints this table; <a href="{{ get_url(path='@/docs/benchmark.md') }}"><code>fms bench</code></a> checks the estimate against the FNN accuracy bounds and runs measured FeederBW load.</p>
+  <h2>{{ x.days_title | replace(from="{n}", to=days | length ~ "") }}</h2>
+  <p>{{ x.days_lede | markdown(inline=true) | safe }}</p>
+  <div class="scroll">
   <table>
-    <thead><tr><th>Day</th><th>What happens</th><th>Congested min</th><th>Peak %</th><th>Households reduced</th><th>Below floor</th></tr></thead>
+    <thead><tr>{% for th in x.days_head %}<th>{{ th }}</th>{% endfor %}</tr></thead>
     <tbody>
     {% for d in days %}
-      <tr><td><code>{{ d.day }}</code></td><td>{{ d.title }}</td>
+      <tr><td><code>{{ d.day }}</code></td><td>{{ x.day_titles | get(key=d.day, default=d.title) }}</td>
         <td class="num">{{ d.without.congested_minutes | int }} → <span class="{% if d.with.congested_minutes == 0 %}good{% else %}warn{% endif %}">{{ d.with.congested_minutes | int }}</span></td>
         <td class="num">{{ d.without.peak_loading_percent | round | int }} → {{ d.with.peak_loading_percent | round | int }}</td>
         <td class="num">{{ d.households_reduced }} / {{ d.households }}</td>
@@ -82,11 +85,16 @@
     {% endfor %}
     </tbody>
   </table>
+  </div>
 </section>
 
 <section class="section">
-  <h2>Run it, or build your own</h2>
-  <p><code>fmsd</code> is the reference implementation: the operator desk, REST, MCP, signed webhooks and the market service in one binary. To build a different service, take its parts: <code>fms-core</code> decides, <code>fms-adapters</code> speaks CGMES, IEC 104, Control Measures and OpenADR, <code>fms-events</code> names the events with their schemas, and <code>fms-service</code> brings secrets, Standard Webhooks, probes and an inbox. <a href="{{ get_url(path='@/docs/build-a-service.md') }}">Build a service</a></p>
+  <h2>{{ x.build_title }}</h2>
+  <p>{{ x.build | markdown(inline=true) | safe }} <a href="{{ get_url(path='@/docs/build-a-service.md', lang=lang) }}">{{ x.build_link }} →</a></p>
 </section>
 
+<section class="section faq">
+  <h2>{{ x.faq_title }}</h2>
+  {% for q in x.faq %}<details{% if loop.first %} open{% endif %}><summary>{{ q.q }}</summary><p>{{ q.a }}</p></details>{% endfor %}
+</section>
 {% endblock content %}

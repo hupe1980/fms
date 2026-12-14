@@ -67,7 +67,7 @@ pub(super) struct Options {
     #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..=300))]
     tick_seconds: u64,
     /// Hand each limit and release to this commissioned MSB (JSON: destination, identity, trust,
-    /// signing, callback). Without it nothing is sent. The destination is the operator's test
+    /// signing, callback with its origin). Without it nothing is sent. The destination is the operator's test
     /// MSB or the lab peer; a field destination is a commissioning decision for people.
     #[arg(long, value_name = "FILE")]
     msb: Option<PathBuf>,

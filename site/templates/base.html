@@ -1,54 +1,87 @@
 <!doctype html>
-<html lang="en">
+{%- set de = lang == "de" -%}
+{%- if page is defined -%}{%- set here = page -%}{%- elif section is defined -%}{%- set here = section -%}{%- endif -%}
+{%- set home = here is defined and (here.relative_path == "_index.md" or here.relative_path == "_index.de.md") -%}
+{%- set root = get_url(path="/", lang=lang) -%}
+{%- if home -%}
+  {%- set meta_title = trans(key="home_title", lang=lang) -%}
+  {%- set meta_description = here.description | default(value=config.description) -%}
+{%- elif here is defined -%}
+  {%- set meta_title = here.title ~ " — FMS" -%}
+  {%- set meta_description = here.description | default(value=config.description) -%}
+{%- else -%}
+  {%- set meta_title = trans(key="not_found", lang=lang) ~ " — FMS" -%}
+  {%- set meta_description = config.description -%}
+{%- endif -%}
+{%- set canonical = current_url | default(value=root) -%}
+<html lang="{{ lang }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  {%- set home = current_path is defined and current_path == "/" -%}
-  {%- if page is defined -%}
-    {%- set meta_title = page.title ~ " — FMS" -%}
-    {%- set meta_description = page.description | default(value=config.description) -%}
-  {%- elif section is defined and not home -%}
-    {%- set meta_title = section.title ~ " — FMS" -%}
-    {%- set meta_description = section.description | default(value=config.description) -%}
-  {%- else -%}
-    {%- set meta_title = "FMS — § 14a EnWG flexibility management for low-voltage grids" -%}
-    {%- set meta_description = config.description -%}
-  {%- endif -%}
-  {%- set root = config.base_url ~ "/" -%}
-  {%- set canonical = current_url | default(value=root) -%}
-  {%- set crumb = meta_title | split(pat=" — ") | first -%}
   <title>{{ meta_title }}</title>
   <meta name="description" content="{{ meta_description }}">
   <link rel="canonical" href="{{ canonical }}">
+  {%- if here is defined %}
+  <link rel="alternate" hreflang="{{ lang }}" href="{{ canonical }}">
+  {%- for t in here.translations %}{% if t.lang != lang %}
+  <link rel="alternate" hreflang="{{ t.lang }}" href="{{ t.permalink }}">
+  {%- endif %}{% endfor %}
+  {%- for t in here.translations %}{% if t.lang == "en" %}
+  <link rel="alternate" hreflang="x-default" href="{{ t.permalink }}">
+  {%- endif %}{% endfor %}
+  {%- endif %}
+  <meta name="theme-color" content="#fbfaf7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111618" media="(prefers-color-scheme: dark)">
   <meta property="og:type" content="{% if home %}website{% else %}article{% endif %}">
   <meta property="og:site_name" content="FMS">
+  <meta property="og:locale" content="{{ trans(key='locale', lang=lang) }}">
+  <meta property="og:locale:alternate" content="{% if de %}en_US{% else %}de_DE{% endif %}">
   <meta property="og:title" content="{{ meta_title }}">
   <meta property="og:description" content="{{ meta_description }}">
   <meta property="og:url" content="{{ canonical }}">
   <meta property="og:image" content="{{ get_url(path='images/operator-desk.png') }}">
-  <meta property="og:image:alt" content="The FMS operator desk: a feeder's transformer loading, incidents and the limits sent">
+  <meta property="og:image:alt" content="{% if de %}Der FMS-Desk: Trafoauslastung eines Strangs, Vorfälle und gesendete Begrenzungen{% else %}The FMS operator desk: a feeder's transformer loading, incidents and the limits sent{% endif %}">
   <meta name="twitter:card" content="summary_large_image">
   <script type="application/ld+json">
   {%- if home %}
-  {"@context": "https://schema.org", "@type": "SoftwareApplication",
-   "name": "FMS", "alternateName": "Flexibilitätsmanagementsystem",
-   "description": {{ config.description | json_encode() | safe }},
-   "url": {{ canonical | json_encode() | safe }},
-   "applicationCategory": "BusinessApplication", "operatingSystem": "Linux, macOS, Windows",
-   "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
-   "featureList": ["Grid state estimation checked against VDE FNN accuracy bounds", "§ 14a limits above the Mindestleistung", "No limit when the grid state is not determinable (FNN Table 1)", "Control Measures orders within five minutes, TR-03116-3 signed", "Day-ahead flexibility market over UFTP", "Hash-chained evidence log", "Documentation of each measure (BK6-22-300 Ziff. 7.1)"],
-   "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"},
-   "keywords": "§ 14a EnWG, BK6-22-300, steuerbare Verbrauchseinrichtungen, Netzzustandsermittlung, distribution grid operator, low-voltage grid, flexibility management",
-   "sameAs": [{{ config.extra.repo | json_encode() | safe }}, "https://crates.io/crates/fms-core"]}
-  {%- else %}
-  [{"@context": "https://schema.org", "@type": "TechArticle",
-    "headline": {{ meta_title | json_encode() | safe }},
+  [{"@context": "https://schema.org", "@type": "WebSite", "name": "FMS", "url": {{ root | json_encode() | safe }}, "inLanguage": "{{ lang }}",
+    "description": {{ meta_description | json_encode() | safe }}},
+   {"@context": "https://schema.org", "@type": "SoftwareApplication",
+    "name": "FMS", "alternateName": "Flexibilitätsmanagementsystem",
     "description": {{ meta_description | json_encode() | safe }},
-    "url": {{ canonical | json_encode() | safe }}, "inLanguage": "en",
+    "url": {{ root | json_encode() | safe }}, "inLanguage": "{{ lang }}",
+    "applicationCategory": "BusinessApplication", "applicationSubCategory": "Grid operation", "operatingSystem": "Linux, macOS, Windows",
+    "softwareVersion": "pre-1.0", "isAccessibleForFree": true,
+    "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
+    "codeRepository": {{ config.extra.repo | json_encode() | safe }}, "programmingLanguage": "Rust",
+    "featureList": [{% for f in here.extra.features %}{{ f.title | json_encode() | safe }}{% if not loop.last %}, {% endif %}{% endfor %}],
+    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"},
+    "keywords": {{ here.extra.keywords | json_encode() | safe }},
+    "sameAs": [{{ config.extra.repo | json_encode() | safe }}, {{ config.extra.crate | json_encode() | safe }}]}
+   {%- if here.extra.faq %},
+   {"@context": "https://schema.org", "@type": "FAQPage", "inLanguage": "{{ lang }}", "mainEntity": [
+    {%- for q in here.extra.faq %}
+    {"@type": "Question", "name": {{ q.q | json_encode() | safe }}, "acceptedAnswer": {"@type": "Answer", "text": {{ q.a | json_encode() | safe }}}}{% if not loop.last %},{% endif %}
+    {%- endfor %}]}
+   {%- endif %}]
+  {%- elif here is defined %}
+  [{"@context": "https://schema.org", "@type": "TechArticle",
+    "headline": {{ here.title | json_encode() | safe }},
+    "description": {{ meta_description | json_encode() | safe }},
+    "url": {{ canonical | json_encode() | safe }}, "inLanguage": "{{ lang }}",
+    {%- if page is defined and page.updated %} "dateModified": "{{ page.updated }}",{% endif %}
+    "about": {"@type": "SoftwareApplication", "name": "FMS", "url": {{ root | json_encode() | safe }}},
     "isPartOf": {"@type": "WebSite", "name": "FMS", "url": {{ root | json_encode() | safe }}}},
    {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
     {"@type": "ListItem", "position": 1, "name": "FMS", "item": {{ root | json_encode() | safe }}},
-    {"@type": "ListItem", "position": 2, "name": {{ crumb | json_encode() | safe }}, "item": {{ canonical | json_encode() | safe }}}]}]
+    {%- if page is defined and page.relative_path is starting_with(pat="docs/") %}
+    {"@type": "ListItem", "position": 2, "name": {{ trans(key="docs", lang=lang) | json_encode() | safe }}, "item": {{ get_url(path="@/docs/_index.md", lang=lang) | json_encode() | safe }}},
+    {"@type": "ListItem", "position": 3, "name": {{ here.title | json_encode() | safe }}, "item": {{ canonical | json_encode() | safe }}}]}]
+    {%- else %}
+    {"@type": "ListItem", "position": 2, "name": {{ here.title | json_encode() | safe }}, "item": {{ canonical | json_encode() | safe }}}]}]
+    {%- endif %}
+  {%- else %}
+  {"@context": "https://schema.org", "@type": "WebPage", "name": {{ meta_title | json_encode() | safe }}, "inLanguage": "{{ lang }}"}
   {%- endif %}
   </script>
   <link rel="icon" href="{{ get_url(path='favicon.svg') }}" type="image/svg+xml">
@@ -57,19 +90,25 @@
   <link rel="stylesheet" href="{{ get_url(path='giallo-dark.css') }}" media="(prefers-color-scheme: dark)">
 </head>
 <body>
+  <a class="skip" href="#main">{{ trans(key="skip", lang=lang) }}</a>
   <header class="top">
-    <a class="brand" href="{{ get_url(path='/') }}"><img src="{{ get_url(path='favicon.svg') }}" alt="" width="22" height="22"> fms</a>
-    <nav>
-      <a href="{{ get_url(path='@/docs/getting-started.md') }}">Get started</a>
-      <a href="{{ get_url(path='@/docs/_index.md') }}">Docs</a>
-      <a href="{{ get_url(path='@/floor.md') }}">Floor calculator</a>
-      <a href="{{ get_url(path='@/docs/library.md') }}">Library</a>
+    <a class="brand" href="{{ root }}"><img src="{{ get_url(path='favicon.svg') }}" alt="" width="22" height="22"> fms</a>
+    <nav aria-label="{{ trans(key='menu', lang=lang) }}">
+      <a href="{{ get_url(path='@/docs/getting-started.md', lang=lang) }}">{{ trans(key="nav_start", lang=lang) }}</a>
+      <a href="{{ get_url(path='@/docs/_index.md', lang=lang) }}">{{ trans(key="nav_docs", lang=lang) }}</a>
+      <a href="{{ get_url(path='@/floor.md', lang=lang) }}">{{ trans(key="nav_floor", lang=lang) }}</a>
+      <a href="{{ get_url(path='@/docs/library.md', lang=lang) }}">{{ trans(key="nav_library", lang=lang) }}</a>
       <a href="{{ config.extra.repo }}">GitHub</a>
+      {%- if here is defined %}{% for t in here.translations %}{% if t.lang != lang %}
+      <a class="lang" href="{{ t.permalink }}" hreflang="{{ t.lang }}" lang="{{ t.lang }}">{% if t.lang == "de" %}DE{% else %}EN{% endif %}</a>
+      {%- endif %}{% endfor %}{% endif %}
     </nav>
   </header>
+  <main id="main">
   {% block content %}{% endblock content %}
+  </main>
   <footer>
-    <p>FMS · <a href="{{ config.extra.repo }}/blob/main/LICENSE-MIT">MIT</a> or <a href="{{ config.extra.repo }}/blob/main/LICENSE-APACHE">Apache-2.0</a> · <a href="{{ get_url(path='@/docs/rules.md') }}">Control rules and sources</a> · <a href="https://hupe1980.github.io/open-utility-stack/">Open Utility Stack</a></p>
+    <p>FMS · <a href="{{ config.extra.repo }}/blob/main/LICENSE-MIT">MIT</a> {% if de %}oder{% else %}or{% endif %} <a href="{{ config.extra.repo }}/blob/main/LICENSE-APACHE">Apache-2.0</a> · <a href="{{ get_url(path='@/docs/rules.md', lang=lang) }}">{{ trans(key="footer_rules", lang=lang) }}</a> · <a href="{{ config.extra.stack }}">{{ trans(key="footer_stack", lang=lang) }}</a></p>
   </footer>
   <script src="{{ get_url(path='js/zoom.js') }}" defer></script>
 </body>

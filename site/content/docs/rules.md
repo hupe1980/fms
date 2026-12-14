@@ -1,11 +1,16 @@
 +++
 title = "The rules"
-description = "BNetzA BK6-22-300 and the VDE FNN Hinweise, as the engine executes them — clause by clause."
-weight = 3
+description = "BNetzA BK6-22-300 and the VDE FNN Hinweise as FMS executes them, clause by clause: who is controllable, the Mindestleistung, when and how to reduce."
+weight = 32
+
+[extra]
+group = "engine"
 +++
 
-Every number below is a field of a `RuleSet` and a test. `RuleSet::validate` refuses any value
-outside these bounds: a rule set is configuration, and configuration can be edited.
+Every number below is a field of a `RuleSet` and covered by a test. A rule set is dated data:
+`bk6-22-300/netzorientiert` applies from 1 January 2024, and every command records the rule set
+it was made under. Because a rule set is configuration, and configuration can be edited,
+`RuleSet::validate` refuses any value outside the legal bounds.
 
 ## Who is controllable
 
@@ -15,7 +20,7 @@ outside these bounds: a rule set is configuration, and configuration can be edit
 | Netzanschlussleistung **above** 4.2 kW, on low voltage | Ziff. 2.4.1 |
 | Several heat pumps (or cooling units) behind one connection are **one** SteuVE if their sum is above 4.2 kW, whoever operates them | Ziff. 2.4.2 |
 | Qualifying devices commissioned from 1 January 2024 participate, subject to the documented special-rights and space-use exceptions | Ziff. 3.1.b |
-| Eligible pre-2024 devices with a prior §14a reduced charge enter by 1 January 2029. Other eligible legacy devices can transfer voluntarily. Night storage retains its separate regime. | Ziff. 10.1–10.4 |
+| Eligible pre-2024 devices with a prior § 14a reduced charge enter by 1 January 2029. Other eligible legacy devices can transfer voluntarily. Night storage keeps its separate regime. | Ziff. 10.1–10.4 |
 | Technical exemption requires evidenced inability to control, unreasonable retrofit effort and commissioning by 31 December 2026 | Ziff. 10.6 |
 
 ## What is owed: the Mindestleistung
@@ -23,54 +28,72 @@ outside these bounds: a rule set is configuration, and configuration can be edit
 | Mode | Floor | Clause |
 |---|---|---|
 | Direktansteuerung | 4.2 kW per SteuVE; 0.4 × power for heat pumps or cooling above 11 kW | Ziff. 4.5.1 |
-| One EMS | Base + (n − 1) · GZF · 4.2 kW, GZF 0.8 … 0.45. The base is 4.2 kW, or 40% of the larger thermal category total when either exceeds 11 kW. | Ziff. 4.5.2 |
+| One EMS | Base + (n − 1) · GZF · 4.2 kW, GZF 0.8 … 0.45. The base is 4.2 kW, or 0.4 × the larger thermal category total (heat pumps or cooling) when either exceeds 11 kW. | Ziff. 4.5.2 |
 | Relay (W4) | holds every SteuVE at the minimum | FNN Hinweis 2a |
 
-The operator chooses direct or EMS control per eligible unit. Each commissioned target receives a separate, whole-watt protected floor. [Mixed-premises walkthrough](@/docs/feeder-replay.md#commission-direct-and-ems-targets)
+The operator chooses direct or EMS control per eligible unit. Each commissioned target receives
+its own protected floor in whole watts.
+[Mixed-premises walkthrough](@/docs/feeder-replay.md#commission-direct-and-ems-targets)
 
-fms computes the floors with [metering](https://crates.io/crates/metering)'s `grid::para14a`, the same code the energy managers in the stack use, so the floor fms documents is the floor a device enforces. A test compares both over every device mix up to the thresholds. An edition whose numbers metering cannot compute (a minimum other than 4.2 kW, a thermal threshold other than 11 kW, a GZF table without 2 to 9 devices) is refused when it is loaded.
+FMS computes the floors with [metering](https://crates.io/crates/metering)'s `grid::para14a`,
+the same code energy managers use, so the floor FMS documents is the floor a device enforces. A
+test compares both over every device mix up to the thresholds. A rule set whose numbers metering
+cannot compute (a minimum other than 4.2 kW, a thermal threshold other than 11 kW, a GZF outside
+(0, 1]) is refused when it is loaded.
 
-A `Limit` can only be built through the floor computation. A request below the floor is
-raised to it, and the command records that it was.
+A `Limit` can only be built through the floor computation. A request below the floor is raised
+to it, and the command records that it was.
 
 ## When a reduction may happen
 
 - **Netzorientiert** (Ziff. 4). A reduction needs a congestion that the
-  Netzzustandsermittlung establishes. It lasts as long as it is necessary — there is no fixed
-  maximum. fms starts one only when the estimate is *determined* in the sense of FNN Hinweis
-  2e: its 99th-percentile error is within 10 % of the rating for current, or 2 % for voltage.
-  FMS uses a five-minute measurement freshness limit. FNN 2g addresses a separate interval, from the available determination result to issuing the reduction to the MSB. FMS compares the original decision time with the final pre-send clock at full precision. A limit older than five minutes requires a new decision. [Runnable timing exercise](@/docs/protocol-lab.md#rehearse-a-delayed-grid-result)
-- **Trigger** (FNN Hinweis 2c). The DSO may act from 80 % of the permissible loading or voltage
-  drop. fms acts at 90 % by default and aims a few per cent below that.
+  Netzzustandsermittlung establishes. It lasts as long as it is necessary; there is no fixed
+  maximum. FMS starts one only when the estimate is *determined* in the sense of FNN Hinweis
+  2e: its 99th-percentile error is within 10 % of the rating for current, or 2 % for voltage
+  ([Grid state](@/docs/grid-state.md#determined-or-not)). Measurements older than five minutes
+  are not used.
+- **Five minutes to the MSB** (Ziff. 4.2, FNN Hinweis 2g). A limit counts as issued without delay
+  when it leaves for the MSB within five minutes of the grid state determination. FMS checks the
+  original decision time against the clock immediately before sending; an older limit needs a
+  new decision. `fms timing` reads the delays from the evidence log.
+  [Runnable timing exercise](@/docs/protocol-lab.md#rehearse-a-delayed-grid-result)
+- **Trigger** (FNN Hinweis 2c). The grid operator may act from 80 % of the permissible loading
+  or voltage drop. FMS acts at 90 % by default and aims 5 % below that.
 - **Präventiv** (Ziff. 10.5). Planning data are allowed only where netzorientierte control is
   not yet possible:
   - at most two hours per day;
   - for at most 24 months per Netzbereich;
   - never after 31.12.2028.
 
-  In fms the depth tapers over the last half hour of a household's daily budget, and a release
+  In FMS the depth tapers over the last half hour of a household's daily budget, and a release
   forced by the budget is never deferred.
 
 ## How it is shared
 
-- **Non-discriminatory** (Ziff. 4.3). Ziff. 4.3 presumes that every SteuVE of the
-  Netzbereich relieves the grid equally, and it prescribes no formula. fms gives every SteuVE
-  it draws on the same depth α: each may draw `floor + (1 − α) · (installed − floor)`. By
-  default that is the whole Netzbereich. `--selection downstream` limits it to the SteuVE behind
-  the congested asset, and the CLI shows what each reading costs.
-- **Stepwise back** (Ziff. 4.3, FNN 2c). The depth returns in 15-minute slots, by half of
-  what remains, and only with margin to spare. Every command carries an end time.
+- **Non-discriminatory** (Ziff. 4.3). Ziff. 4.3 presumes that every SteuVE of the Netzbereich
+  relieves the grid equally, and it prescribes no formula. FMS gives every SteuVE it draws on the
+  same depth α: each may draw `floor + (1 − α) · (installed − floor)`. By default that is the
+  whole Netzbereich. `--selection downstream` limits it to the SteuVE behind the congested
+  asset, and `fms sim` shows what each reading costs
+  ([Simulator](@/docs/simulator.md#from-a-feeder-decision-to-a-protocol-order)).
+- **Stepwise back** (Ziff. 4.3, FNN Hinweis 2c). The depth returns in 15-minute slots, by half of
+  what remains, and only with margin to spare. Every command carries an end time (60 minutes by
+  default) and is renewed while needed.
 
 ## What is recorded and published
 
-- **Documentation** (Ziff. 7). Every command carries its reason: the asset, the estimate and
-  its uncertainty, the relief needed, the measurements used, and the rule set. The simulator records its own acknowledgements. Field execution requires a partner response with agreed semantics. The parties must retain the relevant records for at least two years under Annex 1 §7.3.
+- **Documentation** (Ziff. 7). Every command carries its reason: the asset, the estimate and its
+  uncertainty, the relief needed, the measurements used, and the rule set. Records are kept for
+  at least two years (Ziff. 7.3). In the simulator the acknowledgements are simulated; in the
+  field, execution is evidenced by a partner response with agreed semantics.
+  [Evidence](@/docs/evidence.md#document-each-measure)
 - **VNBdigital** (Ziff. 8.4, BDEW format v1.0). The publication is monthly, by the 15th, with
   one row per Netzbereich:
-  - PLZ;
+  - NeBe-ID and PLZ;
   - type of control;
-  - the maximum registered SteuVE population in the dated area register under the May 2025 application guide;
+  - the maximum registered SteuVE population in the dated area register, as the BDEW
+    application guide of May 2025 asks;
   - hours with any intervention;
-  - Eingriffsintensität, the monthly mean of the daily
-    `Σ (installed − allowed)/installed · duration/24 h`;
+  - Eingriffsintensität: the withheld share of the area's registered kW, weighted by duration,
+    over the month;
   - the measure and its expected completion.

@@ -103,6 +103,8 @@ enum Authentication {
 struct Wire {
     client: Client,
     auth: Authentication,
+    /// The role's content-signing key and certificate (TR-03116-3), with --tls-dir.
+    signer: Option<identities::Signer>,
 }
 
 impl Wire {
@@ -120,13 +122,14 @@ impl Wire {
                 .resolve(peer_name, (Ipv4Addr::LOCALHOST, 0).into())
                 .use_preconfigured_tls(tls.client)
                 .build()?;
-            return Ok(Self { client, auth: Authentication::MutualTls { server: tls.server, peer_name, fingerprint: tls.fingerprint } });
+            let signer = Some(identities::Signer::load(dir)?);
+            return Ok(Self { client, auth: Authentication::MutualTls { server: tls.server, peer_name, fingerprint: tls.fingerprint }, signer });
         }
         let token = std::env::var("FMS_MSB_DEMO_TOKEN")
             .ok()
             .filter(|t| !t.is_empty() && t.bytes().all(|c| c.is_ascii_graphic()))
             .ok_or("supply --tls-dir or set FMS_MSB_DEMO_TOKEN to a shared development token")?;
-        Ok(Self { client: client.build()?, auth: Authentication::Bearer(token) })
+        Ok(Self { client: client.build()?, auth: Authentication::Bearer(token), signer: None })
     }
 
     fn serve(
@@ -158,19 +161,23 @@ impl Wire {
     }
 
     async fn post(&self, port: u16, uri: &str, tx: Uuid, at: Timestamp) -> Result<()> {
-        let request = match &self.auth {
+        let created = Timestamp::from_second(at.as_second())?.to_string();
+        let mut request = match &self.auth {
             Authentication::Bearer(token) => self.client.post(format!("http://127.0.0.1:{port}{uri}")).bearer_auth(token),
-            Authentication::MutualTls { peer_name, .. } => self.client.post(format!("https://{peer_name}:{port}{uri}")),
+            Authentication::MutualTls { peer_name, .. } => {
+                let url = reqwest::Url::parse(&format!("https://{peer_name}:{port}{uri}"))?;
+                let request = self.client.post(url.clone());
+                match &self.signer {
+                    Some(signer) => signer.sign(request, url.as_str(), &tx.to_string(), &created)?,
+                    None => request,
+                }
+            }
         };
-        let response = request
-            .header("transactionId", tx.to_string())
-            .header("creationDateTime", Timestamp::from_second(at.as_second())?.to_string())
-            .send()
-            .await
-            .map_err(|_| match self.auth {
-                Authentication::Bearer(_) => "local Control Measures receiver unavailable",
-                Authentication::MutualTls { .. } => "Local TLS exchange failed. Check the receiver, role, peer certificate and expiry.",
-            })?;
+        request = request.header("transactionId", tx.to_string()).header("creationDateTime", created);
+        let response = request.send().await.map_err(|_| match self.auth {
+            Authentication::Bearer(_) => "local Control Measures receiver unavailable",
+            Authentication::MutualTls { .. } => "Local TLS exchange failed. Check the receiver, role, peer certificate and expiry.",
+        })?;
         if response.status() != StatusCode::ACCEPTED {
             return Err(format!("Control Measures receiver returned HTTP {}", response.status()).into());
         }
@@ -186,7 +193,7 @@ pub(super) async fn peer(options: Peer) -> Result<()> {
     let (tx, mut orders) = mpsc::channel(16);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, options.ports.msb_port)).await?;
     let recorder = options.transcript.as_deref().map(crate::capture::Recorder::create).transpose()?;
-    let router = control_measures::router(Arc::new(Msb(tx, recorder.map(Arc::new))));
+    let router = control_measures::router_behind_verifier(Arc::new(Msb(tx, recorder.map(Arc::new))));
     eprintln!("Synthetic MSB listening at {} · callbacks to 127.0.0.1:{}", listener.local_addr()?, options.ports.callback_port);
     let worker = async {
         while let Some(order) = orders.recv().await {
@@ -403,7 +410,7 @@ pub(super) async fn dispatch(options: Dispatch) -> Result<()> {
     let wire = Wire::new(&options.ports, "msb.localhost")?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, options.ports.callback_port)).await?;
     let (tx, replies) = mpsc::channel(16);
-    let router = control_measures::router(Arc::new(Operator(tx)));
+    let router = control_measures::router_behind_verifier(Arc::new(Operator(tx)));
     let engine = if let Some(scenario) = options.closed_loop { feeder_loop::engine(scenario)? } else { feeder::example_engine()? };
     let target = engine.targets().get(&ConnectionId("ems-1".into())).ok_or("missing example target")?.clone();
     let mut create = File::options();
@@ -446,7 +453,7 @@ mod commissioned {
     }
 
     /// SC-002: the commissioned sender reaches the lab's development MSB over mutual TLS with a
-    /// content signature, and the MSB's answers come back to the shared callback receiver.
+    /// content signature, and the MSB's signed answers come back to the shared callback receiver.
     #[tokio::test]
     async fn the_commissioned_sender_reaches_the_lab_peer_and_its_answers_come_back() -> Result<()> {
         let temp = tempfile::tempdir()?;
@@ -465,9 +472,11 @@ mod commissioned {
         let mut config = MsbConfig::load(&ids.join("controller").join("msb.json"))?;
         config.destination = format!("https://127.0.0.1:{msb_port}");
         config.callback.listen = (Ipv4Addr::LOCALHOST, callback_port).into();
+        config.callback.origin = format!("https://controller.localhost:{callback_port}");
         let (tx, mut answers) = mpsc::channel(8);
         let tls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(callback_tls(&config.callback)?));
-        tokio::spawn(axum_server::bind_rustls(config.callback.listen, tls).serve(callback_router(Callbacks(tx)).into_make_service()));
+        let routes = callback_router(Callbacks(tx), &config.callback)?;
+        tokio::spawn(axum_server::bind_rustls(config.callback.listen, tls).serve(routes.into_make_service()));
 
         let (mut engine, c) = crate::mock_msb::feeder()?;
         let at = Timestamp::from_second(Timestamp::now().as_second())?;
@@ -480,9 +489,9 @@ mod commissioned {
         assert_eq!(stage, Stage::Accepted, "{receipts:?}");
         for expected in ["Preliminary", "Succeeded"] {
             let answer = tokio::time::timeout(Duration::from_secs(5), answers.recv()).await?.ok_or("callback receiver closed")?;
-            // The peer may start listening after the first attempt: the answer then names the retry.
-            let attempts = receipts.iter().map(|r| r.attempt).max().unwrap_or(1);
-            assert!((1..=attempts).any(|n| order.attempt_transaction(n) == answer.reference), "{answer:?}");
+            // Signed by the peer's content-signing certificate, and naming the first transaction
+            // even when a retry was accepted (API guideline 1.0b § 3.4.1).
+            assert_eq!(answer.reference, order.transaction(), "{answer:?}");
             assert_eq!(format!("{:?}", answer.reply), expected);
         }
         Ok(())

@@ -1,0 +1,90 @@
++++
+title = "Entscheidung"
+description = "Wie das FMS eine Reduzierung nach § 14a mit einer benannten Aufteilungsregel verteilt, Leistung schrittweise freigibt und ein verbleibendes Defizit meldet."
+weight = 31
+
+[extra]
+group = "engine"
++++
+
+## Eine Tiefe für alle, auf die zugegriffen wird {#one-depth-for-everyone-drawn-on}
+
+Ist ein Kabel oder der Transformator überlastet, berechnet sein Regler eine Tiefe α zwischen 0
+und 1. Jede SteuVE, auf die er zugreift, darf dann
+
+```text
+allowed = floor + (1 − α) · (installed − floor)
+```
+
+beziehen. α = 0 bedeutet keine Reduzierung; α = 1 setzt jede SteuVE auf ihre Mindestleistung. Die
+Formel hängt nicht davon ab, was ein Haushalt gerade bezieht, denn das sieht der Netzbetreiber
+meist nicht. Sie behandelt Wärmepumpe und Wallbox gleich und misst genau das „installiert −
+zulässig“, das die Veröffentlichung ausweist.
+
+α wird in jedem Zyklus gegen die *unbegrenzte* Prognose gelöst: den gemessenen Fluss plus das, was
+jeder reduzierte Haushalt nach einer Freigabe wieder beziehen würde. Das Ziel ist
+`trigger · rating · (1 − margin)`. Wollen mehrere Regler denselben Haushalt, gilt die tiefste
+Reduzierung.
+
+## Die Regel, benannt {#the-rule-named}
+
+Die Formel oben ist eine Aufteilungsregel, Kalai–Smorodinsky: Zwischen einem *Rückfallpunkt*, den
+das Gesetz garantiert (der Mindestleistung), und einem *Idealpunkt*, den jede SteuVE beanspruchen
+würde, wenn das Netz nicht geteilt werden müsste, behält jede denselben Anteil λ = 1 − α der Lücke
+(Shilov, Matt und Bolognani, arXiv 2612.08945). Faire Aufteilungsverfahren unterscheiden sich nur
+in diesen beiden Punkten. Den Rückfallpunkt legt § 14a fest; den Idealpunkt wählt der
+Netzbetreiber, und das Bundle benennt ihn:
+
+```json
+"curtailment": {"utopia": "demand", "version": "2026-12-12"}
+```
+
+- **`installed`** (Standard): derselbe Anteil der installierten Leistung über der Mindestleistung,
+  ob ein Haushalt sie bezieht oder nicht. Ein Haushalt mit geringem Bezug wird erst begrenzt, wenn
+  der Anteil seinen Bezug erreicht.
+- **`demand`**: derselbe Anteil dessen, was jeder Haushalt nach Schätzung tatsächlich über seiner
+  Mindestleistung bezieht. Die Entlastung beginnt mit dem ersten Schritt, und keine Begrenzung
+  liegt über dem Bezug des Haushalts.
+
+Jeder andere Rückfallpunkt als `mindestleistung` wird beim Laden des Bundles abgewiesen. Bei einer
+anderen als der Standardregel nennt jede Begrenzung sie in ihrer Begründung
+(`kalai-smorodinsky/mindestleistung→demand@2026-12-12`), `fmsd commission` weist sie aus, und
+**Why this limit?** sagt, welche Regel die Reduzierung verteilt hat.
+
+## Schrittweise zurück {#back-step-by-step}
+
+α steigt sofort, wenn das Netz es braucht. Es sinkt höchstens einmal je 15-Minuten-Slot, um
+`release_step` (Standard: die Hälfte) des verbleibenden Rests, und nur, wenn das Betriebsmittel
+unter `trigger · rating · (1 − hysteresis)` bliebe. Die letzten Prozent werden erst freigegeben,
+wenn diese Reserve vorhanden ist. Jeder Schritt ist ein `restore`-Befehl, der letzte eine Freigabe.
+
+## Kein Massenschalten {#no-mass-switching}
+
+Höchstens `max_switch_share` der Ressourcen eines Strangs (Standard: die Hälfte) wechseln in einem
+Zyklus ihren Zustand. Tiefere Reduzierungen gehen vor, weil das Netz vorgeht, dann
+Rücknahmeschritte, dann Freigaben. Der Rest wartet auf den nächsten Zyklus, und ein
+`Deferred`-Alarm nennt die Anzahl. Eine Freigabe, weil ein präventives Budget aufgebraucht ist,
+ist rechtlich geboten und wird nie zurückgestellt.
+
+## Wenn die Mindestleistungen nicht reichen {#when-the-floors-are-not-enough}
+
+Kann selbst α = 1 ein Betriebsmittel nicht innerhalb seines *Bemessungswerts* halten, bleibt der
+Regler bei den Mindestleistungen und meldet das verbleibende thermische Defizit in kW. Ein
+Spannungsdefizit hält den betroffenen Knoten und das verbleibende Defizit in per unit fest. Die
+Monatsvorschau der Simulation schlägt *Netzausbau* für ein Betriebsmittel mit mindestens einer
+Stunde Defizit vor; der Tag `beyond-14a` zeigt das.
+
+## Eingriffe des Netzbetreibers {#operators}
+
+Eine Anweisung des Netzbetreibers ist eine Eingabe mit Urheber und Notiz. Sie wird wie jeder andere
+Befehl auf die Mindestleistung begrenzt, gilt, bis der Netzbetreiber sie aufhebt, und wird
+aufgezeichnet.
+
+## Warum, aus der Aufzeichnung {#why-from-the-record}
+
+Jeder Befehl trägt seine Begründung: die Auslöseschwelle, Schätzung und Grenzwert des
+Betriebsmittels, die benötigte Entlastung, die Eingaben hinter der Schätzung und die
+Mindestleistung mit ihrer Fundstelle. **Why this limit?** im Desk,
+`GET /api/v1/incidents/{id}/explanation` und das MCP-Werkzeug `explain_limit` lesen sie auf Deutsch
+und Englisch zurück; sie berechnen sie nie neu.
+[Nachlesen, warum eine Begrenzung gesetzt wurde](@/docs/operator.de.md#read-why-a-limit-was-set)

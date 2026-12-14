@@ -17,7 +17,7 @@ def render() -> str:
     config = tomllib.loads((SITE / "config.toml").read_text(encoding="utf-8"))
     base = config["base_url"].rstrip("/")
     pages = sorted(
-        ((front(p), p.stem) for p in (SITE / "content/docs").glob("*.md") if p.name != "_index.md"),
+        ((front(p), p.stem) for p in (SITE / "content/docs").glob("*.md") if p.name != "_index.md" and not p.name.endswith(".de.md")),
         key=lambda fp: (fp[0].get("weight", 0), fp[0]["title"]),
     )
     out = [
@@ -41,6 +41,7 @@ def render() -> str:
         "",
         "## Optional",
         "",
+        f"- [Deutsche Dokumentation]({base}/de/): the same pages in German",
         f"- [Source]({config['extra']['repo']}): MIT or Apache-2.0",
         "- [fms-core on crates.io](https://crates.io/crates/fms-core): the decision core as a library",
         "",

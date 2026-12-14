@@ -20,11 +20,21 @@ pub struct Order {
     resource: fms_core::model::SrId,
     connection: ConnectionId,
     msg: MessageId,
+    command: Command,
     uri: String,
     decided_at: Option<Timestamp>,
     until: Option<Timestamp>,
     started: Timestamp,
     finished: bool,
+}
+
+/// What an [`Order`] asks of the MSB.
+#[derive(Clone, Debug)]
+pub enum Command {
+    /// `konfiguration`: a power limit.
+    Limit(CommandControl),
+    /// `initialZustand`: back to the regular state.
+    Release(CommandRegular),
 }
 
 /// The first limit submission failed its local timing check.
@@ -98,7 +108,7 @@ impl Order {
         let sr = target.resource.as_ref().ok_or("connection has no SR-ID")?;
         let location = LocationId::ControllableResource(SrId::new(sr.as_ref()).map_err(|e| e.to_string())?);
         let from = wire_time(at)?;
-        let (op, field, data, connection, msg, until, assignment) = match event {
+        let (command, connection, msg, until, assignment) = match event {
             Output::Command(c) => {
                 let kw = c.limit.0;
                 if !c.per_device.is_empty() || c.attempt != 1 {
@@ -122,17 +132,9 @@ impl Order {
                     execution_time_from: from,
                     execution_time_until: Some(wire_time(c.valid_until)?),
                 };
-                ("konfiguration", "commandControl", serde_json::to_string(&body), &c.connection, c.msg, Some(c.valid_until), c.assignment.as_deref())
+                (Command::Limit(body), &c.connection, c.msg, Some(c.valid_until), c.assignment.as_deref())
             }
-            Output::Release(r) => (
-                "initialZustand",
-                "commandRegular",
-                serde_json::to_string(&CommandRegular { execution_time_from: from }),
-                &r.connection,
-                r.msg,
-                None,
-                r.assignment.as_deref(),
-            ),
+            Output::Release(r) => (Command::Release(CommandRegular { execution_time_from: from }), &r.connection, r.msg, None, r.assignment.as_deref()),
             _ => return Err("expected a dispatch command or release".into()),
         };
         if connection != &target.id {
@@ -141,6 +143,10 @@ impl Order {
         if assignment.is_some_and(|a| a.mode != target.mode || a.resource.as_ref() != Some(sr)) {
             return Err("dispatch registration differs from the recorded control assignment".into());
         }
+        let (op, field, data) = match &command {
+            Command::Limit(body) => ("konfiguration", "commandControl", serde_json::to_string(body)),
+            Command::Release(body) => ("initialZustand", "commandRegular", serde_json::to_string(body)),
+        };
         let query = form_urlencoded::Serializer::new(String::new())
             .append_pair("locationId", &location.to_string())
             .append_pair(field, &data.map_err(|e| e.to_string())?)
@@ -150,6 +156,7 @@ impl Order {
             location,
             connection: connection.clone(),
             msg,
+            command,
             uri: format!("/[Post]/steuerbefehl/{op}/?{query}"),
             decided_at: match event {
                 Output::Command(c) => Some(c.decided_at),
@@ -225,6 +232,11 @@ impl Order {
             }
         }
         Ok(&self.uri)
+    }
+
+    /// The command, as [`Self::uri_at`] encodes it.
+    pub fn command(&self) -> &Command {
+        &self.command
     }
 
     /// Value of the transactionId request header.

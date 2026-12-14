@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.11.0] — 2026-12-14
+
+### Added
+
+- Four-wire truth for unbalanced days (gridflow's `Grid::four_wire`, TN-C-S): `sim::PhaseTruth` judges each conductor, neutral included, and each phase-to-neutral voltage; a load without a phase assignment is refused by name. `Day::phases` (`Unbalance`) wires the households; a single-phase car charges at 3.7 kW.
+- Reference day `single-phase-evening`: the estate's cars on one phase, most on L1. Reading balanced instruments, fms leaves the overload alone.
+- `fms bench phases`: minutes a conductor or a phase voltage is out of limits while the mean phase is not, the observation that would have seen each (station per-phase current, gateway phase voltage, neither), with fms reading the station's worst phase, and with the phases rotated; `--symmetric` is the negative control; exit 1 when fms leaves a hidden minute.
+
+### Changed
+
+- **Breaking:** energy-api 0.55. Content signatures are ECDSA brainpoolP256r1, as the SM-PKI issues them (TR-03116-3, TR-03109-4); a P-256 signing key is refused at startup. The signing certificate needs key usage digitalSignature and no extended key usage.
+- **Breaking:** `msb.json` needs `callback.origin`, the https origin the MSB calls. The callback listener accepts an answer only with a content signature chained to `callback.trust` (401 otherwise) and without a body (413).
+- **Breaking:** flexibility 0.8, gridflow 0.16. `sim::Feeder` keeps each line's length (`lengths_m`), `sim::Day` has `phases`, and `sim::Report` carries `phases` on an unbalanced day.
+- `fms_adapters::msb::client::Sender` sends through energy-api's `ControlMeasuresClient`; `callback_router` takes the `Callback` configuration and returns a `Result`. `Order::command` gives the typed order.
+- `fms-lab msb-identities` issues a brainpool content-signing certificate for both roles; the lab MSB signs its callbacks and answers with the first transaction.
+- The site is in English and German, with a landing page, grouped docs, structured data (WebSite, SoftwareApplication, FAQPage, TechArticle) and hreflang alternates.
+
 ## [0.10.0] — 2026-12-12
 
 ### Added

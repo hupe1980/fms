@@ -26,7 +26,7 @@ With Docker instead, `just demo` serves the desk at http://127.0.0.1:8787/.
 | Component | Purpose |
 |---|---|
 | [fms-core](https://github.com/hupe1980/fms/tree/main/crates/fms-core) | The decision core: estimation, Mindestleistung floors, limits and the evidence log. Pure: no socket, file or clock |
-| [fms](https://github.com/hupe1980/fms/tree/main/crates/fms) | The command line: simulate feeders, benchmark against AC power flow, measured load and a voltage-feedback baseline, verify and time evidence, report and document measures, check rule sets and SR-IDs |
+| [fms](https://github.com/hupe1980/fms/tree/main/crates/fms) | The command line: simulate feeders, benchmark against AC power flow (balanced and four-wire), measured load and a voltage-feedback baseline, verify and time evidence, report and document measures, check rule sets and SR-IDs |
 | [fms-adapters](https://github.com/hupe1980/fms/tree/main/crates/fms-adapters) | Feeder import, IEC 104 telemetry with IEC 62351-3, Control Measures (with a signing mTLS sender) and OpenADR |
 | [fms-events](https://github.com/hupe1980/fms/tree/main/crates/fms-events) | fms's event types, classifications and JSON Schemas; CloudEvents envelopes. `no_std` without features |
 | [fms-service](https://github.com/hupe1980/fms/tree/main/crates/fms-service) | What a daemon beside fms needs: secrets, Standard Webhooks, probes and metrics, an inbox, an access gate, a clock |
@@ -34,7 +34,7 @@ With Docker instead, `just demo` serves the desk at http://127.0.0.1:8787/.
 | [fms-lab](https://github.com/hupe1980/fms/tree/main/tools/fms-lab) | Development peers and controller rehearsals |
 | [web/desk](https://github.com/hupe1980/fms/tree/main/web/desk) | React source for the operator interface embedded in `fmsd` |
 
-Use `just desk` for frontend development. Run `just venv` once to install the power-flow oracle, then `just ci` for the workspace checks. [Operator guide](https://hupe1980.github.io/fms/docs/operator/) · [CLI reference](https://hupe1980.github.io/fms/docs/cli/) · [Changelog](CHANGELOG.md)
+Use `just desk` for frontend development. Run `just venv` once to install the power-flow oracle, then `just ci` for the workspace checks. [Operator guide](https://hupe1980.github.io/fms/docs/operator/) · [CLI reference](https://hupe1980.github.io/fms/docs/cli/) · [Dokumentation auf Deutsch](https://hupe1980.github.io/fms/de/) · [Changelog](CHANGELOG.md)
 
 ## Part of the Open Utility Stack
 

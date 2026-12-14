@@ -2,7 +2,7 @@
 use crate::capture::Recorder;
 use energy_api::{
     Error,
-    models::electricity::{CommandControl, CommandRegular, LocationId, PreliminaryStatePositive, ReasonNegative, StateNegative, StatePositive},
+    models::electricity::{CommandControl, CommandRegular, LocationId, PreliminaryStatePositive, ReasonNegative, RequestMeta, StateNegative, StatePositive},
     server::control_measures::ControlMeasuresHandler,
 };
 use fms_adapters::ingress::Operation;
@@ -22,9 +22,9 @@ pub(super) struct Msb(pub mpsc::Sender<Received<Value>>, pub Option<std::sync::A
 #[derive(Clone)]
 pub(super) struct Operator(pub mpsc::Sender<Received<Reply>>);
 
-fn deliver<T>(tx: &mpsc::Sender<Received<T>>, transaction: &str, reference: &str, location: LocationId, data: T) -> std::result::Result<(), Error> {
+fn deliver<T>(tx: &mpsc::Sender<Received<T>>, meta: RequestMeta, reference: &str, location: LocationId, data: T) -> std::result::Result<(), Error> {
     let reference = Uuid::parse_str(reference).map_err(|_| Error::Http { status: 400, body: "invalid reference".into() })?;
-    let transaction = Uuid::parse_str(transaction).map_err(|_| Error::Http { status: 400, body: "invalid transaction".into() })?;
+    let transaction = meta.transaction_id;
     tx.try_send(Received { reference, transaction, location, data }).map_err(|_| Error::Http { status: 503, body: "receiver unavailable".into() })
 }
 
@@ -40,9 +40,10 @@ fn registered(location: &LocationId) -> std::result::Result<(), Error> {
 }
 
 impl Msb {
-    fn admit(&self, tx: &str, location: LocationId, operation: Operation, data: Value) -> Result<(), Error> {
+    /// The answer references the order's first transaction (API guideline 1.0b § 3.4.1).
+    fn admit(&self, meta: RequestMeta, location: LocationId, operation: Operation, data: Value) -> Result<(), Error> {
         registered(&location)?;
-        let reference = Uuid::parse_str(tx).map_err(|_| Error::Http { status: 400, body: "invalid transaction".into() })?;
+        let reference = meta.reference_id();
         let permit = self.0.try_reserve().map_err(|_| Error::Http { status: 503, body: "receiver unavailable".into() })?;
         if let Some(recorder) = &self.1 {
             recorder.record(reference, location.to_string(), operation).map_err(|_| Error::Http { status: 503, body: "capture unavailable".into() })?;
@@ -52,46 +53,37 @@ impl Msb {
     }
 }
 impl ControlMeasuresHandler for Msb {
-    async fn on_konfiguration(&self, tx: String, _: String, loc: LocationId, cmd: CommandControl) -> std::result::Result<(), Error> {
+    async fn on_konfiguration(&self, meta: RequestMeta, loc: LocationId, cmd: CommandControl) -> std::result::Result<(), Error> {
         let operation = Operation::limit(&cmd.maximum_power_value.0).ok_or_else(|| Error::Http { status: 400, body: "invalid ceiling".into() })?;
-        self.admit(&tx, loc, operation, json!(cmd))
+        self.admit(meta, loc, operation, json!(cmd))
     }
-    async fn on_initial_zustand(&self, tx: String, _: String, loc: LocationId, cmd: CommandRegular) -> std::result::Result<(), Error> {
-        self.admit(&tx, loc, Operation::Release {}, json!(cmd))
+    async fn on_initial_zustand(&self, meta: RequestMeta, loc: LocationId, cmd: CommandRegular) -> std::result::Result<(), Error> {
+        self.admit(meta, loc, Operation::Release {}, json!(cmd))
     }
 }
 
 impl ControlMeasuresHandler for Operator {
     async fn on_vorlaeufigepositiveantwort(
         &self,
-        transaction: String,
-        _: String,
+        meta: RequestMeta,
         reference: String,
         loc: LocationId,
         _: PreliminaryStatePositive,
     ) -> std::result::Result<(), Error> {
-        deliver(&self.0, &transaction, &reference, loc, Reply::Preliminary)
+        deliver(&self.0, meta, &reference, loc, Reply::Preliminary)
     }
-    async fn on_positive_antwort(
-        &self,
-        transaction: String,
-        _: String,
-        reference: String,
-        loc: LocationId,
-        _: StatePositive,
-    ) -> std::result::Result<(), Error> {
-        deliver(&self.0, &transaction, &reference, loc, Reply::Succeeded)
+    async fn on_positive_antwort(&self, meta: RequestMeta, reference: String, loc: LocationId, _: StatePositive) -> std::result::Result<(), Error> {
+        deliver(&self.0, meta, &reference, loc, Reply::Succeeded)
     }
     async fn on_negative_antwort(
         &self,
-        transaction: String,
-        _: String,
+        meta: RequestMeta,
         reference: String,
         loc: LocationId,
         _: StateNegative,
         reason: ReasonNegative,
     ) -> std::result::Result<(), Error> {
-        deliver(&self.0, &transaction, &reference, loc, Reply::Failed(reason))
+        deliver(&self.0, meta, &reference, loc, Reply::Failed(reason))
     }
 }
 
@@ -125,10 +117,10 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(1);
         let msb = Msb(tx, Some(std::sync::Arc::new(Recorder::create(&path)?)));
         let location = LocationId::ControllableResource(SrId::new("C1137355923")?);
-        let first = Uuid::new_v4();
-        msb.admit(&first.to_string(), location.clone(), Operation::Release {}, json!({}))?;
-        let refused = Uuid::new_v4();
-        assert!(msb.admit(&refused.to_string(), location, Operation::Release {}, json!({})).is_err());
+        let (first, refused) = (RequestMeta::new(None), RequestMeta::new(None));
+        msb.admit(first, location.clone(), Operation::Release {}, json!({}))?;
+        assert!(msb.admit(refused, location, Operation::Release {}, json!({})).is_err());
+        let (first, refused) = (first.transaction_id, refused.transaction_id);
         assert_eq!(rx.try_recv()?.reference, first);
         assert!(rx.try_recv().is_err());
         let rows = std::fs::read_to_string(path)?;

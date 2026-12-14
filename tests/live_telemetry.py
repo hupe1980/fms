@@ -169,7 +169,7 @@ def verify(folder):
     rtu_log, edge_log = folder / "rtu.log", folder / "edge.log"
     with running([LAB, "iec104-station", "--port", "0", "--sample-age-secs", "295"], rtu_log) as rtu:
         peer = address(rtu, rtu_log, r"IEC 104 station at (127\.0\.0\.1:\d+)")
-        with running(monitor(peer, capture, mapping, "--ticks", "16"), edge_log) as edge:
+        with running(monitor(peer, capture, mapping, "--ticks", "32"), edge_log) as edge:
             base = address(edge, edge_log, r"FMS telemetry desk at (http://127\.0\.0\.1:\d+)/telemetry")
             for path in ["/telemetry", "/api/v1/telemetry", "/api/v1/trends", "/api/v1/trends/series"]:
                 request(base + path, {}, 401)
@@ -192,12 +192,14 @@ def verify(folder):
             after = until(base, "a further quiet decision tick", lambda s: s["last_tick_at"] > stale["last_tick_at"])
             assert stale["proposal_count"] == after["proposal_count"]
 
-            # A freshly started RTU at the commissioned address can replenish observation.
+            # A freshly started RTU at the commissioned address can replenish observation. The
+            # reader backs off 1, 2, 4, 8 s (half again at most, jitter) while the station is away,
+            # and the session's 32 ticks keep it collecting until then, even on a loaded machine.
             with running([LAB, "iec104-station", "--port", peer.rsplit(":", 1)[1]], folder / "next-rtu.log"):
                 renewed = until(base, "new good readings after reconnect", lambda s: s["connection"] == "connected"
-                                and all(p["freshness"] == "fresh" for p in s["points"]))
+                                and all(p["freshness"] == "fresh" for p in s["points"]), timeout=30)
                 assert renewed["points"][0]["measured_at"] > stale["points"][0]["measured_at"]
-                done = until(base, "a completed capture", lambda s: s["capture"] == "complete", timeout=22)
+                done = until(base, "a completed capture", lambda s: s["capture"] == "complete", timeout=40)
             assert next(p for p in done["proposals"] if p["evidence_seq"] == first["evidence_seq"]) == first
             head = done["head"]
             auth = {"Authorization": "Bearer " + TOKEN}

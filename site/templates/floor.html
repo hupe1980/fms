@@ -1,32 +1,37 @@
 {% extends "base.html" %}
 {% block content %}
-<main class="prose narrow" style="max-width:980px">
+<div class="prose narrow wide">
   <h1>{{ page.title }}</h1>
   <p class="lede">{{ page.description }}</p>
   <form class="calc" id="calc" onsubmit="return false">
     <fieldset>
-      <legend>Behind one Netzanschluss</legend>
-      <label>Heat pump(s), incl. Heizstab <span class="unit"><input type="number" id="hp" min="0" step="0.1" value="9"> kW</span></label>
-      <label>Second heat pump <span class="unit"><input type="number" id="hp2" min="0" step="0.1" value="0"> kW</span></label>
-      <label>Wallbox <span class="unit"><input type="number" id="wb" min="0" step="0.1" value="11"> kW</span></label>
-      <label>Second wallbox <span class="unit"><input type="number" id="wb2" min="0" step="0.1" value="0"> kW</span></label>
-      <label>Space cooling <span class="unit"><input type="number" id="cool" min="0" step="0.1" value="0"> kW</span></label>
-      <label>Storage (charging) <span class="unit"><input type="number" id="bat" min="0" step="0.1" value="0"> kW</span></label>
+      <legend>{{ trans(key="floor_behind", lang=lang) }}</legend>
+      <label>{{ trans(key="floor_hp_in", lang=lang) }} <span class="unit"><input type="number" id="hp" min="0" step="0.1" value="9"> kW</span></label>
+      <label>{{ trans(key="floor_hp2_in", lang=lang) }} <span class="unit"><input type="number" id="hp2" min="0" step="0.1" value="0"> kW</span></label>
+      <label>{{ trans(key="floor_wb_in", lang=lang) }} <span class="unit"><input type="number" id="wb" min="0" step="0.1" value="11"> kW</span></label>
+      <label>{{ trans(key="floor_wb2_in", lang=lang) }} <span class="unit"><input type="number" id="wb2" min="0" step="0.1" value="0"> kW</span></label>
+      <label>{{ trans(key="floor_cool_in", lang=lang) }} <span class="unit"><input type="number" id="cool" min="0" step="0.1" value="0"> kW</span></label>
+      <label>{{ trans(key="floor_bat_in", lang=lang) }} <span class="unit"><input type="number" id="bat" min="0" step="0.1" value="0"> kW</span></label>
       <div class="modes">
-        <label><input type="radio" name="mode" value="ems" checked> one EMS</label>
-        <label><input type="radio" name="mode" value="direct"> Direktansteuerung</label>
+        <label><input type="radio" name="mode" value="ems" checked> {{ trans(key="floor_ems", lang=lang) }}</label>
+        <label><input type="radio" name="mode" value="direct"> {{ trans(key="floor_direct", lang=lang) }}</label>
       </div>
     </fieldset>
     <div class="result" aria-live="polite">
-      <div>Mindestleistung</div>
+      <div>{{ trans(key="floor_owed", lang=lang) }}</div>
       <div class="big" id="out">—</div>
       <div class="how" id="how"></div>
       <ul id="list"></ul>
     </div>
   </form>
-  <p class="selfcheck" id="selfcheck">Checking this page against the Rust engine…</p>
+  <p class="selfcheck" id="selfcheck">{{ trans(key="floor_checking", lang=lang) }}</p>
   {{ page.content | safe }}
-</main>
+</div>
 <script src="{{ get_url(path='js/floor.js') }}"></script>
-<script>fmsFloor.boot("{{ get_url(path='data/floor-vectors.json') }}");</script>
+<script>fmsFloor.boot("{{ get_url(path='data/floor-vectors.json') }}", {
+  none: {{ trans(key="floor_none", lang=lang) | json_encode() | safe }}, noneHow: {{ trans(key="floor_none_how", lang=lang) | json_encode() | safe }},
+  one: {{ trans(key="floor_one", lang=lang) | json_encode() | safe }}, agrees: {{ trans(key="floor_agrees", lang=lang) | json_encode() | safe }},
+  disagrees: {{ trans(key="floor_disagrees", lang=lang) | json_encode() | safe }},
+  kinds: {"heat-pump": {{ trans(key="floor_hp", lang=lang) | json_encode() | safe }}, "cooling": {{ trans(key="floor_cool", lang=lang) | json_encode() | safe }}, "charging-point": {{ trans(key="floor_wb", lang=lang) | json_encode() | safe }}, "storage": {{ trans(key="floor_bat", lang=lang) | json_encode() | safe }}}
+});</script>
 {% endblock content %}

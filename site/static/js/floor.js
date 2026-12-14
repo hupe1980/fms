@@ -32,26 +32,31 @@ var fmsFloor = (function () {
     return { total: total, steuve: s, how: b + " + (" + n + " − 1) · " + gzf(n) + " · 4.2 = " + total.toFixed(2) + " kW  [Ziff. 4.5.2]" };
   }
   function num(id) { var v = parseFloat(document.getElementById(id).value); return isFinite(v) && v > 0 ? v : 0; }
+  var T = { none: "no SteuVE", noneHow: "Nothing above 4.2 kW: § 14a does not apply to this connection.", one: "one SteuVE",
+    agrees: "✓ This calculator agrees with the Rust engine on all {n} test vectors it generated.",
+    disagrees: "✗ This calculator disagrees with the Rust engine on {bad} of {n} vectors. Please report it.",
+    kinds: { "heat-pump": "heat pumps", "cooling": "cooling", "charging-point": "wallbox", "storage": "storage" } };
   function render() {
     var d = [{ kind: "heat-pump", kw: num("hp") }, { kind: "heat-pump", kw: num("hp2") }, { kind: "charging-point", kw: num("wb") }, { kind: "charging-point", kw: num("wb2") }, { kind: "cooling", kw: num("cool") }, { kind: "storage", kw: num("bat") }].filter(function (x) { return x.kw > 0; });
     var mode = document.querySelector("input[name=mode]:checked").value;
     var f = floor(mode, d), out = document.getElementById("out"), how = document.getElementById("how"), list = document.getElementById("list");
     list.innerHTML = "";
-    if (!f) { out.textContent = "no SteuVE"; how.textContent = "Nothing above 4.2 kW: § 14a does not apply to this connection."; return; }
+    if (!f) { out.textContent = T.none; how.textContent = T.noneHow; return; }
     out.textContent = f.total.toFixed(2) + " kW";
     how.textContent = f.how;
-    f.steuve.forEach(function (s) { var li = document.createElement("li"); var name = { "heat-pump": "heat pumps", "cooling": "cooling", "charging-point": "wallbox", "storage": "storage" }[s.kind];
-      li.textContent = name + " · " + s.kw.toFixed(1) + " kW — one SteuVE"; list.appendChild(li); });
+    f.steuve.forEach(function (s) { var li = document.createElement("li"); var name = T.kinds[s.kind];
+      li.textContent = name + " · " + s.kw.toFixed(1) + " kW — " + T.one; list.appendChild(li); });
   }
-  function boot(vectorsUrl) {
+  function boot(vectorsUrl, text) {
+    if (text) T = text;
     document.getElementById("calc").addEventListener("input", render);
     render();
     var el = document.getElementById("selfcheck");
     fetch(vectorsUrl).then(function (r) { return r.json(); }).then(function (vs) {
       var bad = vs.filter(function (v) { var f = floor(v.mode, v.devices); var got = f ? Math.round(f.total * 1000) / 1000 : null; return got !== v.floor; });
-      el.innerHTML = bad.length === 0
-        ? "✓ This calculator agrees with the Rust engine on all " + vs.length + " test vectors it generated."
-        : "✗ This calculator disagrees with the Rust engine on " + bad.length + " of " + vs.length + " vectors — please report it.";
+      el.textContent = bad.length === 0
+        ? T.agrees.replace("{n}", vs.length)
+        : T.disagrees.replace("{bad}", bad.length).replace("{n}", vs.length);
       el.className = "selfcheck " + (bad.length === 0 ? "good" : "warn");
     }).catch(function () { el.textContent = ""; });
   }

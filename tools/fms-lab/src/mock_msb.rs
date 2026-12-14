@@ -57,8 +57,8 @@ pub(super) async fn run(refuse: bool, mut out: impl Write) -> Result<Log> {
     let (mut engine, connection) = feeder()?;
     let (order_tx, mut orders) = mpsc::channel(8);
     let (reply_tx, mut replies) = mpsc::channel(8);
-    let msb = control_measures::router(Arc::new(Msb(order_tx, None)));
-    let operator = control_measures::router(Arc::new(Operator(reply_tx)));
+    let msb = control_measures::router_behind_verifier(Arc::new(Msb(order_tx, None)));
+    let operator = control_measures::router_behind_verifier(Arc::new(Operator(reply_tx)));
     let mut log = Log::new();
     let mut at: Timestamp = "2026-01-15T17:00:00Z".parse()?;
     for limit in [Some(Kw(5.0)), None] {

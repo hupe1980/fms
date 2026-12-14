@@ -18,9 +18,11 @@ hyper-util = { version = "0.1", features = ["client-proxy"] }
 openadr = { workspace = true, features = ["ven", "vtn"] }
 clap.workspace = true
 serde_json.workspace = true
-energy-api = { workspace = true, features = ["server"] }
+energy-api = { workspace = true, features = ["client", "server"] }
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8", "pem"] }
+x509-cert = { version = "0.3", features = ["builder"] }
 # Exact power and the receiving-side converters, so a lab peer never shares fms' own arithmetic.
-flexibility = { version = "0.6", features = ["openadr"] }
+flexibility = { version = "0.8", features = ["openadr"] }
 axum = { version = "0.8", features = ["json", "query", "http1", "tokio"] }
 axum-server = { version = "0.9", features = ["tls-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum"] }
@@ -41,7 +43,7 @@ path = "interop/cls-eedi/tests/dispatch.rs"
 
 [dev-dependencies]
 cls-eedi = { version = "0.3", default-features = false }
-flexibility = { version = "0.6", features = ["openadr", "cls"] }
+flexibility = { version = "0.8", features = ["openadr", "cls"] }
 fms-core = { workspace = true, features = ["sim"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

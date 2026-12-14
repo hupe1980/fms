@@ -79,6 +79,8 @@ pub struct Feeder {
     pub connections: Vec<Connection>,
     /// Physics.
     pub households: Vec<Household>,
+    /// Each line's length in metres, in the specification's order (the four-wire truth needs it).
+    pub lengths_m: Vec<f64>,
 }
 
 /// Rating of NAYY 4×150 SE at 0,4 kV (≈ 275 A).
@@ -98,6 +100,7 @@ impl Feeder {
     pub fn generate_commissioned(seed: u64, shape: Shape, metered: f64, commissioned: Date) -> Feeder {
         let mut rng = Prng::new(seed);
         let root = NodeId::from("ONS");
+        let mut lengths_m = Vec::new();
         let grid_lines = {
             let mut lines = Vec::new();
             for (b, &n) in shape.branches.iter().enumerate() {
@@ -108,6 +111,7 @@ impl Feeder {
                     // NAYY 4×150 SE and 4×95 SE: R and X per km at 20 °C.
                     let (rating, r_per_km, x_per_km) = if thick { (CABLE_150_KW, 0.206, 0.080) } else { (CABLE_95_KW, 0.320, 0.082) };
                     let len_km = 0.03 + rng.uniform() * 0.02;
+                    lengths_m.push(len_km * 1000.0);
                     lines.push(Line {
                         id: format!("L{}-{:02}", b + 1, k + 1),
                         from: from.clone(),
@@ -216,6 +220,6 @@ impl Feeder {
         for c in &mut connections {
             c.failsafe = rules.floor(c, commissioned).map(|f| f.total.round_w());
         }
-        Feeder { grid, connections, households }
+        Feeder { grid, connections, households, lengths_m }
     }
 }

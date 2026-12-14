@@ -1,0 +1,10 @@
+{%- if lang == "de" %}{% set docs = get_section(path="docs/_index.de.md") %}{% else %}{% set docs = get_section(path="docs/_index.md") %}{% endif %}
+<nav class="side" aria-label="{{ trans(key='docs', lang=lang) }}">
+  <a class="side-title{% if current == docs.permalink %} here{% endif %}" href="{{ docs.permalink }}">{{ trans(key="docs", lang=lang) }}</a>
+  {%- for group in ["start", "operate", "rehearse", "engine", "reference"] %}
+  <p class="side-group">{{ trans(key="group_" ~ group, lang=lang) }}</p>
+  {%- for p in docs.pages %}{% if p.extra.group == group %}
+  <a href="{{ p.permalink }}"{% if p.permalink == current %} class="here" aria-current="page"{% endif %}>{{ p.title }}</a>
+  {%- endif %}{% endfor %}
+  {%- endfor %}
+</nav>

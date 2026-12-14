@@ -9,7 +9,7 @@ and the transport: the core opens no socket and file and reads no clock.
 | Cargo features | Build |
 |---|---|
 | none | Estimation with the VDE FNN determinability gate, Mindestleistung floors (computed by metering's `grid::para14a`), limits under a named curtailment rule, receipts, evidence |
-| `sim` | Plus the closed-loop feeder simulator, its truth an AC power flow ([gridflow](https://crates.io/crates/gridflow)), and a voltage-feedback baseline |
+| `sim` | Plus the closed-loop feeder simulator, its truth an AC power flow ([gridflow](https://crates.io/crates/gridflow)), balanced or four-wire on an unbalanced day, and a voltage-feedback baseline |
 
 ```sh
 cargo add fms-core

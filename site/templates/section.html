@@ -1,12 +1,10 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="doc">
-  <aside class="side">
-    <a class="side-title here" href="{{ section.permalink }}">Documentation</a>
-    {% for p in section.pages %}<a href="{{ p.permalink }}">{{ p.title }}</a>{% endfor %}
-  </aside>
+  {% set current = section.permalink %}{% include "sidebar.html" %}
   <article class="prose">
     <h1>{{ section.title }}</h1>
+    {% if section.description %}<p class="lede">{{ section.description }}</p>{% endif %}
     {{ section.content | safe }}
   </article>
 </div>

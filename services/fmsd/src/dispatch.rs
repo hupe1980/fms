@@ -89,8 +89,8 @@ impl Dispatch {
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(callback_tls(&config.callback)?));
         let listener = TcpListener::bind(config.callback.listen).await?;
         let (answer_tx, answers) = mpsc::channel(64);
-        let routes = callback_router(Callbacks(answer_tx));
-        eprintln!("MSB callbacks at https://{} (client certificate required)", listener.local_addr()?);
+        let routes = callback_router(Callbacks(answer_tx), &config.callback)?;
+        eprintln!("MSB callbacks at https://{} for {} (client certificate and content signature required)", listener.local_addr()?, config.callback.origin);
         tokio::spawn(async move {
             loop {
                 let Ok((stream, peer)) = listener.accept().await else { continue };

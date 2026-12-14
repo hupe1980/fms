@@ -4,7 +4,7 @@ members = ["crates/fms-core", "crates/fms", "crates/fms-adapters", "crates/fms-e
 default-members = ["crates/fms-core", "crates/fms"]
 
 [workspace.package]
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
@@ -14,14 +14,14 @@ homepage = "https://hupe1980.github.io/fms/"
 [workspace.dependencies]
 iec60870 = { version = "0.6", default-features = false, features = ["cs104", "tokio"] }
 openadr = { version = "0.14", default-features = false, features = ["jiff"] }
-energy-api = { version = "0.54", default-features = false }
+energy-api = { version = "0.55", default-features = false }
 form_urlencoded = "1"
 uuid = { version = "1", features = ["v4"] }
 jiff = { version = "1", default-features = false, features = ["std", "serde", "tzdb-bundle-always"] }
-fms-core = { version = "0.10", path = "crates/fms-core" }
-fms-adapters = { version = "0.10", path = "crates/fms-adapters" }
-fms-events = { version = "0.10", path = "crates/fms-events" }
-fms-service = { version = "0.10", path = "crates/fms-service" }
+fms-core = { version = "0.11", path = "crates/fms-core" }
+fms-adapters = { version = "0.11", path = "crates/fms-adapters" }
+fms-events = { version = "0.11", path = "crates/fms-events" }
+fms-service = { version = "0.11", path = "crates/fms-service" }
 clap = { version = "4", features = ["derive", "env"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
