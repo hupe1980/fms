@@ -16,7 +16,7 @@ include = ["/src/**", "/fixtures/**", "/README.md"]
 cim = ["dep:cim-kit", "dep:roxmltree"]
 iec104 = ["dep:iec60870", "dep:tokio", "iec60870/tls", "iec60870/serde"]
 openadr = ["dep:openadr", "dep:flexibility", "flexibility/openadr", "dep:rubo4e"]
-control-measures = ["dep:reqwest", "dep:rustls", "dep:tokio", "tokio/time", "tokio/sync", "dep:axum", "dep:time", "dep:base64ct", "energy-api/client", "energy-api/server"]
+control-measures = ["dep:reqwest", "dep:rustls", "dep:tokio", "tokio/time", "tokio/sync", "dep:axum", "dep:time", "energy-api/client", "energy-api/server"]
 
 [dependencies]
 cim-kit = { version = "0.6", default-features = false, features = ["cgmes3"], optional = true }
@@ -37,7 +37,6 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 axum = { version = "0.8", default-features = false, optional = true }
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum", "tls12"], optional = true }
 time = { version = "0.3", optional = true }
-base64ct = { version = "1", features = ["alloc"], optional = true }
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }

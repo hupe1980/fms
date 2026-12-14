@@ -161,25 +161,22 @@ fn certificates(paths: &[PathBuf]) -> Result<Vec<CertificateDer<'static>>, Confi
     paths.iter().map(|path| chain(path)).collect::<Result<Vec<_>, _>>().map(|all| all.concat())
 }
 
-fn pem(cert: &CertificateDer<'_>) -> String {
-    use base64ct::{Base64, Encoding};
-    let body = Base64::encode_string(cert.as_ref());
-    let lines: Vec<&str> = body.as_bytes().chunks(64).map(|l| std::str::from_utf8(l).unwrap_or_default()).collect();
-    format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", lines.join("\n"))
-}
-
 fn roots(paths: &[PathBuf]) -> Result<rustls::RootCertStore, ConfigError> {
     let mut roots = rustls::RootCertStore::empty();
-    for path in paths {
-        for cert in CertificateDer::pem_file_iter(path).map_err(|e| err(format_args!("{}: {e}", path.display())))? {
-            roots.add(cert.map_err(|e| err(format_args!("{}: {e}", path.display())))?).map_err(|e| err(format_args!("{}: {e}", path.display())))?;
-        }
+    for cert in certificates(paths)? {
+        roots.add(cert).map_err(err)?;
     }
     Ok(roots)
 }
 
+/// Every certificate in a PEM file; a file without one is refused, so a mistyped trust file
+/// fails at startup instead of at the first handshake.
 fn chain(path: &Path) -> Result<Vec<CertificateDer<'static>>, ConfigError> {
-    CertificateDer::pem_file_iter(path).and_then(|i| i.collect::<Result<Vec<_>, _>>()).map_err(|e| err(format_args!("{}: {e}", path.display())))
+    let certs = CertificateDer::pem_file_iter(path).and_then(|i| i.collect::<Result<Vec<_>, _>>()).map_err(|e| err(format_args!("{}: {e}", path.display())))?;
+    if certs.is_empty() {
+        return Err(err(format_args!("{}: no certificate in file", path.display())));
+    }
+    Ok(certs)
 }
 
 fn key(path: &Path) -> Result<PrivateKeyDer<'static>, ConfigError> {
@@ -232,7 +229,7 @@ impl Sender {
         let tls = TlsConfig {
             client_cert_pem: Some(read(&config.identity.cert)?),
             client_key_pem: Some(read(&config.identity.key)?),
-            root_ca_pems: certificates(&config.trust)?.iter().map(pem).collect(),
+            root_ca_pems: config.trust.iter().map(|path| chain(path).and_then(|_| read(path))).collect::<Result<_, _>>()?,
             accept_invalid_certs: false,
         };
         let signing = content_security::signing_key_from_pem(&read(&config.signing.key)?).map_err(|_| err("signing key: not a PKCS#8 brainpoolP256r1 key"))?;

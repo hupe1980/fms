@@ -296,7 +296,7 @@ async fn an_unreachable_msb_is_unresolved_after_every_attempt_and_the_engine_is_
     assert_eq!(stage, Stage::Unresolved);
     let last = receipts.last().unwrap();
     assert_eq!(last.attempt, 3);
-    assert!(last.detail.as_deref().unwrap().contains("transport"), "{last:?}");
+    assert!(last.detail.as_deref().unwrap().ends_with("transport: connection refused"), "the evidence names the cause: {last:?}");
     assert!(last.engine_input().is_none(), "the engine's own acknowledgement timeout decides");
 }
 
@@ -315,6 +315,23 @@ fn plain_http_and_a_readable_key_are_refused() {
 }
 
 #[tokio::test]
+async fn a_trust_bundle_is_read_whole_and_an_empty_one_is_refused() {
+    let (pki, other) = (pki(), pki());
+    let d = pki.dir.path();
+    let bundle = format!("{}{}", std::fs::read_to_string(other.dir.path().join("ca.pem")).unwrap(), std::fs::read_to_string(d.join("ca.pem")).unwrap());
+    std::fs::write(d.join("ca.pem"), bundle).unwrap();
+    let msb = Msb::default();
+    let base = serve(&pki, msb.clone()).await;
+    let sender = Sender::new(&config(&pki, &base)).unwrap().with_backoff(Duration::from_millis(5));
+    let (stage, receipts) = run(&sender, &order(), 10).await;
+    assert_eq!(stage, Stage::Accepted, "our root is the second in the file: {receipts:?}");
+
+    std::fs::write(d.join("ca.pem"), "# the issuers go here\n").unwrap();
+    let e = Sender::new(&config(&pki, &base)).unwrap_err();
+    assert!(e.to_string().ends_with("ca.pem: no certificate in file"), "{e}");
+}
+
+#[tokio::test]
 async fn an_msb_outside_the_trust_anchors_is_never_reached() {
     let (ours, theirs) = (pki(), pki());
     let msb = Msb::default();
@@ -324,6 +341,8 @@ async fn an_msb_outside_the_trust_anchors_is_never_reached() {
     assert_eq!(stage, Stage::Unresolved, "{receipts:?}");
     assert!(msb.seen.lock().unwrap().is_empty(), "no request reached an MSB the anchors do not name");
     assert!(receipts.iter().all(|r| r.engine_input().is_none()), "nothing is acknowledged");
+    let detail = receipts.last().and_then(|r| r.detail.as_deref()).unwrap_or_default();
+    assert!(detail.ends_with("transport: TLS certificate verification failed"), "told apart from an MSB that is down: {detail}");
 }
 
 #[tokio::test]

@@ -150,7 +150,7 @@ With `--msb FILE` the monitor sends each limit and release to the metering point
 }
 ```
 
-- **Transport.** HTTPS only, mutual TLS with `identity`, the MSB's certificate chained to `trust`, no redirect, no proxy, 10 s per request. Private keys must be readable by their owner only (`chmod 600`), or the monitor does not start.
+- **Transport.** HTTPS only, mutual TLS with `identity`, the MSB's certificate chained to `trust`, no redirect, no proxy, 10 s per request. A trust file may hold the root and its sub-CAs; a file without a certificate stops the start. Private keys must be readable by their owner only (`chmod 600`), or the monitor does not start.
 - **Signature.** Each request carries a TR-03116-3 content signature (`X-BDEW-SIGNATURE`, ECDSA brainpoolP256r1) over the URL and its headers. The signing certificate is an SM-PKI content-signing certificate (key usage digitalSignature, no extended key usage). A retry carries a new `transactionId` and repeats the first as `initialTransactionId`, the order's idempotency key.
 - **Five minutes.** A limit leaves within five minutes of the grid result it answers (Anlage 1 Ziff. 4.2) or not at all; later it is recorded as *withheld*. A release has no such window. After `max_attempts` (1 to 5, default 3) failed attempts an order is *unresolved*, and the engine is not told it arrived.
 - **Answers.** The MSB's callbacks arrive on `callback.listen`. Each needs a client certificate and a content signature over `callback.origin` plus the path, both chained to `callback.trust`; an unsigned answer gets 401, one with a body 413. An answer references the order's first transaction. A positive answer settles the incident; a negative one is a refusal the engine acts on.

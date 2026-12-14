@@ -940,9 +940,9 @@ dependencies = [
 
 [[package]]
 name = "energy-api"
-version = "0.55.0"
+version = "0.56.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bb5bc7d982ae26d629c982d0cef87c356a684b2815c36c1382d922c5cd025e1"
+checksum = "766326080343e0b6777131e48fbb953024f0d1bc84189f9b34e69e7608080de7"
 dependencies = [
  "axum",
  "base64ct",
@@ -952,6 +952,7 @@ dependencies = [
  "p256",
  "reqwest",
  "rubo4e",
+ "rustls",
  "rustls-pki-types",
  "rustls-webpki",
  "serde",
@@ -1041,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "fms"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "clap",
  "fms-core",
@@ -1055,11 +1056,10 @@ dependencies = [
 
 [[package]]
 name = "fms-adapters"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "axum",
  "axum-server",
- "base64ct",
  "cim-kit",
  "energy-api",
  "flexibility",
@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "fms-core"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "gridflow",
  "jiff",
@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "fms-events"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "cloudevents-kit",
  "jiff",
@@ -1107,7 +1107,7 @@ dependencies = [
 
 [[package]]
 name = "fms-lab"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "axum",
  "axum-server",
@@ -1140,7 +1140,7 @@ dependencies = [
 
 [[package]]
 name = "fms-service"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -1161,7 +1161,7 @@ dependencies = [
 
 [[package]]
 name = "fmsd"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "axum",
  "base64 0.23.1",

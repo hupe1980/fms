@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1] — 2026-12-14
+
+### Changed
+
+- energy-api 0.56. A failed Control Measures delivery records its cause in the evidence log: `transport: request timed out`, `connection refused` or `TLS certificate verification failed`.
+- A trust file in `msb.json` may hold a whole issuer bundle; a trust or certificate file without a certificate is refused at startup. fms-adapters no longer needs `base64ct`.
+
 ## [0.11.0] — 2026-12-14
 
 ### Added
