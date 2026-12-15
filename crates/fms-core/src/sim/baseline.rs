@@ -92,7 +92,7 @@ impl Comparison {
 /// If the generated feeder does not fit together (a bug).
 pub fn compare(day: &super::Day, seed: u64) -> Result<Comparison, SetupError> {
     let feeder = super::Feeder::generate(seed, day.shape, day.metered);
-    let run = |policy| simulate_at(day, &feeder, seed, policy, Selection::Netzbereich, 1.0, None).map(|s| s.outcome);
+    let run = |policy| simulate_at(day, &feeder, seed, policy, Selection::Netzbereich, 1.0, None, None).map(|s| s.outcome);
     let (none, voltage_feedback, fms) = (run(Policy::Off)?, run(Policy::VoltageFeedback)?, run(Policy::Fms)?);
     let key = |o: &Outcome| (o.congested_minutes, (o.curtailed_kwh * 10.0).round());
     let verdict = match key(&fms).partial_cmp(&key(&voltage_feedback)) {

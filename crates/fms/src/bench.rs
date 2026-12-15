@@ -2,6 +2,7 @@
 use crate::Style;
 use clap::Subcommand;
 use fms_core::engine::Output;
+use fms_core::phases::Verdict;
 use fms_core::sim::{self, Accuracy, Day, STEPS_PER_DAY, Shape};
 use fms_core::state::MeteringSetup;
 use jiff::civil::Date;
@@ -51,7 +52,9 @@ pub enum Command {
     /// The balanced view against the four-wire truth (gridflow, TN-C-S): minutes a conductor or
     /// a phase voltage is out of limits while the mean phase is not, which observation would
     /// have seen them, and what reading the station's worst phase or rotating the phases does.
-    /// Exit 1 if the FMS leaves a hidden minute.
+    /// Then, asset by asset, the rotation the station's per-phase currents propose, carried out
+    /// on the truth. Exit 1 if the station sees a phase-only overload that no proposed rotation
+    /// clears.
     Phases {
         /// The reference day.
         #[arg(long, default_value = "single-phase-evening")]
@@ -63,6 +66,31 @@ pub enum Command {
         #[arg(long)]
         symmetric: bool,
         /// Print the reports as JSON, each household's wiring included.
+        #[arg(long)]
+        json: bool,
+        /// Write each seed's per-phase station currents without control here, as
+        /// `station-seed<N>.csv` for `fms rotation`.
+        #[arg(long)]
+        export: Option<PathBuf>,
+    },
+    /// Day-ahead feeder-head load forecasts scored with probcast: fms's calendar profile against
+    /// naive-day, naive-week and climatology, and an open model's forecasts when given (AI20).
+    /// Ranks by weighted interval score; prints peak error and 80 % coverage. Exit 1 if an open
+    /// model was given and fms does not beat it.
+    Forecast {
+        /// 15-minute CSV `timestamp_utc,p_kw` (`scripts/feederbw-excerpt.py --quarter-hours`); repeat per feeder.
+        #[arg(long = "load", required = true)]
+        loads: Vec<PathBuf>,
+        /// The open model's forecasts for the same feeder, `issued_at,target_utc,q0.1,…,q0.9`
+        /// (`scripts/chronos-baseline.py`); one per `--load`, in order.
+        #[arg(long = "open-model")]
+        open_model: Vec<PathBuf>,
+        /// The feeder's hourly weather, `timestamp_utc,temperature_c,radiation_w_m2`
+        /// (`scripts/feederbw-excerpt.py --weather`); one per `--load`, in order. fms corrects its
+        /// profile for it; give the open model the same weather for a fair comparison.
+        #[arg(long = "weather")]
+        weather: Vec<PathBuf>,
+        /// Print the ranking as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -95,6 +123,31 @@ pub enum Command {
 const CONFIGURATIONS: [(&str, MeteringSetup, f64); 3] =
     [("feeders + 15 %", MeteringSetup::Feeders, 0.15), ("transformer + 30 %", MeteringSetup::Transformer, 0.30), ("none + 70 %", MeteringSetup::None, 0.70)];
 
+/// The sparse field study fms is compared with: a real 50-node Danish LV feeder (400 kVA,
+/// 10.4/0.4 kV), per-phase voltage meters at 6 of 50 nodes (12 %), 15-minute values, scored at
+/// three withheld nodes on four dates (arXiv 2609.29315, Table 1, CC BY 4.0). Its estimator
+/// (MSLP) and the single-stage LP it improves on, in volts phase to neutral.
+const FIELD: FieldResult = FieldResult {
+    source: "arXiv 2609.29315, Table 1: real 50-node Danish LV feeder, voltage meters at 12 % of nodes, 15 min, 4 dates",
+    mslp_mae_v: (0.641, 0.867),
+    mslp_rmse_v: (0.842, 1.141),
+    mslp_max_v: (3.437, 7.581),
+    lp_rmse_v: (0.999, 1.377),
+};
+
+#[derive(serde::Serialize)]
+struct FieldResult {
+    source: &'static str,
+    mslp_mae_v: (f64, f64),
+    mslp_rmse_v: (f64, f64),
+    mslp_max_v: (f64, f64),
+    lp_rmse_v: (f64, f64),
+}
+
+/// The field study's sparsity in fms's terms: the station measured, 12 % of households metered.
+/// Below FNN's required 30 %: fms does not limit on it, but it still estimates.
+const SPARSE: (&str, MeteringSetup, f64) = ("transformer + 12 % ¹", MeteringSetup::Transformer, 0.12);
+
 #[derive(serde::Serialize)]
 struct Row {
     configuration: &'static str,
@@ -108,7 +161,8 @@ pub fn run(cmd: Command, st: &Style) -> Result<ExitCode, String> {
     match cmd {
         Command::Accuracy { day, seeds, power_factor, json } => accuracy(&day, seeds, power_factor, json, st),
         Command::Baseline { day, seed, json } => baseline(&day, seed, json, st),
-        Command::Phases { day, seeds, symmetric, json } => phases(&day, seeds, symmetric, json, st),
+        Command::Phases { day, seeds, symmetric, json, export } => phases(&day, seeds, symmetric, json, export.as_deref(), st),
+        Command::Forecast { loads, open_model, weather, json } => crate::forecast::run(&loads, &open_model, &weather, json, st),
         Command::Feeder { load, meta, feeder, transformer_kva, seed, out } => feeder_run(&load, &meta, feeder, transformer_kva, seed, &out, st),
     }
 }
@@ -119,36 +173,65 @@ fn accuracy(day: &str, seeds: u64, power_factor: f64, json: bool, st: &Style) ->
     }
     let d = sim::day(day).ok_or_else(|| format!("no day called {day:?} — `fms days` lists them"))?;
     let mut rows = Vec::new();
-    for (configuration, ons, share) in CONFIGURATIONS {
+    for (configuration, ons, share) in CONFIGURATIONS.into_iter().chain([SPARSE]) {
         for seed in 1..=seeds {
             let accuracy = sim::accuracy(&d, seed, ons, share, power_factor).map_err(|e| e.to_string())?;
             let pass = accuracy.current_p99 <= CURRENT_BOUND && accuracy.voltage_p99 <= VOLTAGE_BOUND;
             rows.push(Row { configuration, seed, accuracy, pass });
         }
     }
+    // FNN's bounds judge the configurations FNN names; the sparse row is a comparison only.
+    let judged = |r: &&Row| r.configuration != SPARSE.0;
     if json {
-        println!("{}", serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())?);
+        let doc = serde_json::json!({ "rows": rows, "field": FIELD });
+        println!("{}", serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?);
     } else {
         println!("{}", st.bold(&format!("Grid state accuracy · {day} · cos φ {power_factor} · AC truth (gridflow)")));
-        println!("{}", st.dim("  configuration          seed   current P99 (≤ 10 %)   voltage P99 (≤ 2 %)"));
+        println!("{}", st.dim("  configuration          seed   current P99 (≤ 10 %)   voltage P99 (≤ 2 %)      voltage error MAE / RMSE / max"));
         for r in &rows {
-            let verdict = if r.pass { st.good("✓") } else { st.bad("✗") };
+            let verdict = if !judged(&r) {
+                st.dim("·")
+            } else if r.pass {
+                st.good("✓")
+            } else {
+                st.bad("✗")
+            };
             println!(
-                "  {:<22} {:>4}   {:>10.2} %            {:>9.3} %         {verdict}",
+                "  {:<22} {:>4}   {:>10.2} %            {:>9.3} %         {verdict}   {:>6.2} / {:.2} / {:.2} V",
                 r.configuration,
                 r.seed,
                 r.accuracy.current_p99 * 100.0,
-                r.accuracy.voltage_p99 * 100.0
+                r.accuracy.voltage_p99 * 100.0,
+                r.accuracy.voltage_mae_v,
+                r.accuracy.voltage_rmse_v,
+                r.accuracy.voltage_max_v
             );
         }
+        let sparse: Vec<&Row> = rows.iter().filter(|r| !judged(r)).collect();
+        let worst = |f: fn(&Row) -> f64| sparse.iter().map(|r| f(r)).fold(0.0, f64::max);
+        println!();
+        println!(
+            "  {} fms, sparse: RMSE up to {:.2} V, max up to {:.2} V. Field (MSLP): RMSE {:.2}–{:.2} V, max {:.2}–{:.2} V; its single-stage LP: RMSE {:.2}–{:.2} V.",
+            st.bold("¹"),
+            worst(|r| r.accuracy.voltage_rmse_v),
+            worst(|r| r.accuracy.voltage_max_v),
+            FIELD.mslp_rmse_v.0,
+            FIELD.mslp_rmse_v.1,
+            FIELD.mslp_max_v.0,
+            FIELD.mslp_max_v.1,
+            FIELD.lp_rmse_v.0,
+            FIELD.lp_rmse_v.1
+        );
+        println!("{}", st.dim(&format!("    {}.", FIELD.source)));
+        println!("{}", st.dim("    Not like for like, and the synthetic truth flatters fms: its loads follow the profiles the estimator assumes, the feeder is balanced, its meters report power (no voltage) and every node is scored. The field figure is the one to meet on an operator's feeder. 12 % is below FNN's 30 %: fms estimates but would not limit."));
     }
-    Ok(if rows.iter().all(|r| r.pass) { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+    Ok(if rows.iter().filter(judged).all(|r| r.pass) { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
 /// Largest load or metadata file read.
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 
-fn read_bounded(path: &Path) -> Result<String, String> {
+pub(crate) fn read_bounded(path: &Path) -> Result<String, String> {
     let len = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
     if len > MAX_FILE {
         return Err(format!("{}: {len} bytes, more than 64 MiB", path.display()));
@@ -438,12 +521,23 @@ fn baseline(day: &str, seed: u64, json: bool, st: &Style) -> Result<ExitCode, St
     Ok(if lost == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-fn phases(day: &str, seeds: u64, symmetric: bool, json: bool, st: &Style) -> Result<ExitCode, String> {
+fn phases(day: &str, seeds: u64, symmetric: bool, json: bool, export: Option<&Path>, st: &Style) -> Result<ExitCode, String> {
     let d = sim::day(day).ok_or_else(|| format!("no day called {day:?} — `fms days` lists them"))?;
     let unbalance = symmetric.then_some(sim::Unbalance::SYMMETRIC);
     let reports = (1..=seeds).map(|seed| sim::phases(&d, seed, unbalance).map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>()?;
-    let left = reports.iter().filter(|r| r.phases.with.hidden_minutes > 0.0).count();
-    let code = if left == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    if let Some(dir) = export {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for r in &reports {
+            let path = dir.join(format!("station-seed{}.csv", r.seed));
+            std::fs::write(&path, fms_core::phases::to_csv(&r.readings)).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    let proposals: Vec<(u64, &sim::StationProposal)> = reports.iter().flat_map(|r| r.station.iter().map(move |p| (r.seed, p))).collect();
+    let open = |p: &sim::StationProposal| {
+        matches!(p.assessment.verdict, Verdict::Rotate | Verdict::Reinforce) && !p.check.as_ref().is_some_and(sim::RotationCheck::clears)
+    };
+    let unresolved = proposals.iter().filter(|(_, p)| open(p)).count();
+    let code = if unresolved == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     if json {
         println!("{}", serde_json::to_string_pretty(&reports).map_err(|e| e.to_string())?);
         return Ok(code);
@@ -503,11 +597,56 @@ fn phases(day: &str, seeds: u64, symmetric: bool, json: bool, st: &Style) -> Res
             );
         }
     }
+    let left = reports.iter().filter(|r| r.phases.with.hidden_minutes > 0.0).count();
     println!();
     if left == 0 {
         println!("{}", st.good(&format!("The FMS left no hidden minute on {seeds} seed(s).")));
     } else {
-        println!("{}", st.bad(&format!("The FMS left hidden minutes on {left} of {seeds} seed(s): the balanced view does not see them.")));
+        println!(
+            "{}",
+            st.dim(&format!("The FMS left hidden minutes on {left} of {seeds} seed(s): § 14a's 4.2 kW minimum is above a single-phase car's 3.7 kW."))
+        );
+    }
+
+    println!();
+    println!("{}", st.bold("Rotation · proposed from the station's per-phase currents, carried out on the truth without control"));
+    let needing: Vec<&(u64, &sim::StationProposal)> =
+        proposals.iter().filter(|(_, p)| matches!(p.assessment.verdict, Verdict::Rotate | Verdict::Reinforce)).collect();
+    if needing.is_empty() {
+        println!("{}", st.good("No station asset has a conductor above its rating that the balanced view does not see."));
+    }
+    for (seed, p) in needing {
+        let a = &p.assessment;
+        let head = format!(
+            "{seed:<4} {:<6} L1/L2/L3 {:.0}/{:.0}/{:.0} %, {:.0} min phase-only",
+            a.asset, a.peak_percent[0], a.peak_percent[1], a.peak_percent[2], a.phase_only_minutes
+        );
+        let tail = match (&a.rotation, &p.check) {
+            (Some(r), Some(c)) if c.clears() => {
+                st.good(&format!("{r} → worst conductor {:.0} % in the truth ✓", c.after.peak_percent.iter().copied().fold(0.0, f64::max)))
+            }
+            (Some(r), Some(c)) => st.bad(&format!(
+                "{r} → {:.0} min left at {:.0} % ✗: the {} chargers moved (of {} on {} behind the asset) did not all charge in those minutes",
+                c.after.phase_only_minutes + c.after.balanced_minutes,
+                c.after.peak_percent.iter().copied().fold(0.0, f64::max),
+                c.moved.len(),
+                c.available,
+                r.from
+            )),
+            _ => st.bad("reinforce: no rotation of at most 12 chargers clears it"),
+        };
+        println!("{head}  {tail}");
+    }
+    println!();
+    for line in fms_core::phases::ASSUMPTIONS {
+        println!("{}", st.dim(line));
+    }
+    println!(
+        "{}",
+        st.dim(&format!("⚠ engineering judgement: the truth earths the neutral at each customer through {} Ω.", first.phases.customer_earthing_ohm))
+    );
+    if let Some(dir) = export {
+        println!("{}", st.dim(&format!("Station currents written to {}; read them with `fms rotation`.", dir.display())));
     }
     Ok(code)
 }

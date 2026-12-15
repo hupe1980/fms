@@ -20,7 +20,8 @@ hash.
 ```console
 $ fms verify evidence.jsonl
 ✓ 1351 records, chain intact
-  head 9a193cb78d6b1c181262d06a0023badece33d80d655c5abe10df5c84fd1b041a
+  head       9a193cb78d6b1c181262d06a0023badece33d80d655c5abe10df5c84fd1b041a
+  tree head  1351:bf3d07a8d9f3a1d48004f93edbb4615676aef4b576c01dc8c040307ff9fa5fd6
 $ fms verify evidence.jsonl --expect-head 9f3a…
 ✗ the anchored head is not in this log — records were removed from its end, or it is another log
 ```
@@ -41,6 +42,70 @@ its inputs with a newer engine can produce enriched records and a different head
 Read `reason.needed` in the constraint's unit: kW for thermal relief, the required change in
 per-unit voltage for voltage relief. If all eligible reductions still leave a node below its
 hard voltage floor, a `voltage-shortfall` alarm records the remaining gap as `missing_pu`.
+
+## Prove one record
+
+A customer asking about their limit, or the regulator asking about one measure, needs that one
+record, not the log: the log names every other connection. Over the same lines, unchanged, FMS
+keeps an [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162#section-2.1) Merkle tree, the one
+Certificate Transparency uses. `fms verify` prints its **tree head**, `SIZE:ROOT`. Publish or
+anchor that the way you keep the head.
+
+```console
+$ fms prove evidence.jsonl --record 1 > limit.json
+$ fms check-proof limit.json --head 1351:bf3d07a8…
+✓ record 1 is in the log of 1351 records with root bf3d07a8…
+  command 2026-01-15T17:00:00Z  connection=H405c  floor=10.5  limit=10.5  regime=netzorientiert  valid_until=2026-01-15T18:00:00Z
+```
+
+The proof holds the record's line and about log₂(n) hashes, eleven for this log. The recipient
+needs no other record and no FMS installation beyond `fms check-proof`. It checks against the head
+they got from you through another channel. A changed line, another record or another head fails
+with exit 1.
+
+To show that the log only grew since an anchored head, without handing over the log:
+
+```console
+$ fms prove evidence.jsonl --extends 100 > grew.json
+$ fms check-proof grew.json --old 100:6d26… --head 1351:bf3d07a8…
+✓ the log of 1351 records extends the anchored first 100: none of them changed
+$ fms verify evidence.jsonl --anchor 100:6d26…
+✓ extends the anchored tree head; 1251 records after it are not covered by the anchor
+```
+
+**Disclosure.** A proof discloses no other record, but the proven record is shown whole. A limit's
+`reason.inputs` names the meters behind the decision, connection IDs of neighbours included. Pass
+on a limit's proof as you would pass on the record itself.
+
+### Sign the tree head
+
+A tree head alone is anchored however you choose: a dated letter, a ticket, a registered email.
+A signed checkpoint carries its own proof of origin. It is a
+[C2SP checkpoint](https://c2sp.org/tlog-checkpoint), the format of Go's checksum database and
+Sigstore, signed with Ed25519 through [factlog](https://crates.io/crates/factlog):
+
+```console
+$ fms keygen --out evidence.key
+✓ wrote the signing key to evidence.key; keep it off the log's backups
+  public key  60dacde5…
+$ fms checkpoint evidence.jsonl --origin fms.example-dso.de/evidence --key evidence.key --state checkpoints/ > checkpoint.note
+✓ signed 1351 records as fms.example-dso.de/evidence (new publisher state)
+$ fms prove evidence.jsonl --record 1 --checkpoint checkpoint.note --origin fms.example-dso.de/evidence --public-key 60dacde5… > limit.json
+$ fms check-proof limit.json --origin fms.example-dso.de/evidence --public-key 60dacde5…
+✓ record 1 is in fms.example-dso.de/evidence's log of 1351 records, as signed
+```
+
+Publish the origin and the public key once, on your website or in the customer contract. The
+recipient needs nothing else. The proof is a standard
+[C2SP detached proof](https://c2sp.org/tlog-proof) with the checkpoint inside it.
+
+- **Rollback.** The state directory remembers the last checkpoint. A log that is shorter than it,
+  or differs in its first records, is not signed again. Keep the directory and the key off the
+  log's backups, so restoring an old log does not restore the memory of it.
+- **Witnesses.** Independent [witnesses](https://c2sp.org/tlog-cosignature) cosign a checkpoint
+  only if it extends the last one they saw, so two different logs under one key are caught.
+  `--witness NAME=PUBLIC_KEY` (repeatable, with `--quorum N`) makes `check-proof` require their
+  cosignatures.
 
 ## Documentation for one connection
 

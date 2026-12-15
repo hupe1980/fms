@@ -1,9 +1,14 @@
 //! The radial low-voltage topology: one transformer, line sections, nodes.
 //!
 //! Flows are the sums of the loads downstream; voltages follow the linearised branch-flow
-//! model (LinDistFlow) at unity power factor: `ΔV = Σ R·P / V²` along the path to the
+//! model (LinDistFlow) at unity power factor: `ΔV = Σ z·P / S` along the path to the
 //! transformer. Both are linear in the loads, which is what lets the estimator carry its
 //! uncertainty through them exactly and the allocator know each load's sensitivity.
+//!
+//! The decision reads per-unit values only. [`Topology::new`] normalises the feeder once, on
+//! the base of its transformer (S = the rating, V = the nominal voltage, Z = V²/S); after that
+//! no ohm and no kilovolt is read. A feeder given at another voltage level with the same
+//! per-unit impedances decides the same, which is what lets one rule set serve every feeder.
 
 use crate::model::NodeId;
 use crate::units::Kw;
@@ -71,6 +76,8 @@ pub enum TopologyError {
     Unreachable(String),
     /// A non-positive rating or a negative resistance.
     BadParameter(String),
+    /// A nominal voltage that gives no per-unit base (not finite, not positive), as given.
+    NominalVoltage(String),
 }
 
 impl fmt::Display for TopologyError {
@@ -79,6 +86,7 @@ impl fmt::Display for TopologyError {
             TopologyError::NotRadial(n) => write!(f, "node {n} is fed by more than one line; only radial feeders are supported"),
             TopologyError::Unreachable(l) => write!(f, "line {l} is not connected to the transformer"),
             TopologyError::BadParameter(a) => write!(f, "asset {a} has a non-positive rating or a negative resistance"),
+            TopologyError::NominalVoltage(v) => write!(f, "nominal voltage {v} kV gives no per-unit base: it must be finite and positive"),
         }
     }
 }
@@ -98,6 +106,10 @@ pub enum AssetRef {
 #[derive(Debug, Clone)]
 pub struct Topology {
     spec: GridSpec,
+    /// The power base: the transformer's rating, kW.
+    s_base: f64,
+    /// Per line, its resistance in per unit of `Z_base = V²/S`.
+    z: Vec<f64>,
     /// For each node, the indices of the lines from the transformer to it, root first.
     paths: BTreeMap<NodeId, Vec<usize>>,
     /// Descendant line indices in specification order, including the line itself.
@@ -148,7 +160,25 @@ impl Topology {
                 }
             }
         }
-        Ok(Topology { spec, paths, below })
+        let s_base = spec.transformer.rating.0;
+        let z_base = spec.v_nom_kv * spec.v_nom_kv * 1000.0 / s_base;
+        if !(spec.v_nom_kv.is_finite() && spec.v_nom_kv > 0.0 && z_base.is_finite() && z_base > 0.0) {
+            return Err(TopologyError::NominalVoltage(spec.v_nom_kv.to_string()));
+        }
+        let z = spec.lines.iter().map(|l| l.r_ohm / z_base).collect();
+        Ok(Topology { spec, s_base, z, paths, below })
+    }
+
+    /// The power base, kW: the transformer's rating.
+    #[must_use]
+    pub fn s_base(&self) -> Kw {
+        Kw(self.s_base)
+    }
+
+    /// Each line's resistance in per unit, in the specification's order.
+    #[must_use]
+    pub fn z_pu(&self) -> &[f64] {
+        &self.z
     }
 
     /// The specification it was built from.
@@ -204,9 +234,8 @@ impl Topology {
     #[must_use]
     pub fn voltage_sensitivity(&self, at: &NodeId, load: &NodeId) -> f64 {
         let (Some(pa), Some(pl)) = (self.paths.get(at), self.paths.get(load)) else { return 0.0 };
-        let v2 = self.spec.v_nom_kv * self.spec.v_nom_kv * 1000.0;
-        let r: f64 = pa.iter().zip(pl.iter()).take_while(|(a, b)| a == b).filter_map(|(i, _)| self.spec.lines.get(*i)).map(|l| l.r_ohm).sum();
-        -r / v2
+        let z: f64 = pa.iter().zip(pl.iter()).take_while(|(a, b)| a == b).filter_map(|(i, _)| self.z.get(*i)).sum();
+        -z / self.s_base
     }
 
     /// Depth of a node (number of lines to the transformer).
@@ -220,19 +249,19 @@ impl Topology {
     /// through a section carries the losses beyond it, and current grows as voltage sags.
     #[must_use]
     pub fn losses_below(&self, line_loads: &[f64], vm: &[f64]) -> Vec<f64> {
-        let lines = &self.spec.lines;
-        let v2 = self.spec.v_nom_kv.powi(2) * 1000.0;
-        let mut own = vec![0.0; lines.len()];
-        let mut acc = vec![0.0; lines.len()];
+        let n = self.z.len();
+        let mut own = vec![0.0; n];
+        let mut acc = vec![0.0; n];
         for _ in 0..4 {
-            own = lines
+            own = self
+                .z
                 .iter()
                 .enumerate()
-                .map(|(i, l)| {
+                .map(|(i, z)| {
                     let beyond = acc.get(i).copied().unwrap_or(0.0) - own.get(i).copied().unwrap_or(0.0);
-                    let f = line_loads.get(i).copied().unwrap_or(0.0) + beyond;
+                    let f = (line_loads.get(i).copied().unwrap_or(0.0) + beyond) / self.s_base;
                     let v = vm.get(i).copied().unwrap_or(1.0).max(0.5);
-                    l.r_ohm * f * f / (v2 * v * v)
+                    z * f * f / (v * v) * self.s_base
                 })
                 .collect();
             acc = self.below.iter().map(|b| b.iter().map(|k| own.get(*k).copied().unwrap_or(0.0)).sum()).collect();
@@ -249,10 +278,9 @@ impl Topology {
     /// The voltage drop along the path to `node` caused by the loss flow.
     #[must_use]
     pub fn loss_voltage_drop(&self, node: &NodeId, losses_below: &[f64]) -> f64 {
-        let v2 = self.spec.v_nom_kv.powi(2) * 1000.0;
         self.paths
             .get(node)
-            .map_or(0.0, |p| p.iter().map(|i| self.spec.lines.get(*i).map_or(0.0, |l| l.r_ohm) * losses_below.get(*i).copied().unwrap_or(0.0) / v2).sum())
+            .map_or(0.0, |p| p.iter().map(|i| self.z.get(*i).copied().unwrap_or(0.0) * losses_below.get(*i).copied().unwrap_or(0.0) / self.s_base).sum())
     }
 
     /// Flows and voltages for known loads per node: the linear branch-flow model with its

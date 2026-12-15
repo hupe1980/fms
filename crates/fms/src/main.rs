@@ -1,7 +1,10 @@
 //! `fms` — run the reference days, compute floors, verify evidence, produce the publication.
 
 mod bench;
+mod forecast;
+mod proof;
 mod publication;
+mod rotation;
 mod timing;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -53,13 +56,81 @@ enum Cmd {
         #[arg(required = true)]
         devices: Vec<String>,
     },
-    /// Verify an evidence log's hash chain — and, with an anchored head, that nothing was cut off.
+    /// Verify an evidence log's hash chain, print its tree head, and check it against an anchor.
     Verify {
         /// The `evidence.jsonl` file.
         log: PathBuf,
         /// The head hash anchored elsewhere; a chain can prove its prefix, only this proves its end.
         #[arg(long)]
         expect_head: Option<String>,
+        /// A tree head `SIZE:ROOT` recorded elsewhere: the log must extend it.
+        #[arg(long, value_name = "SIZE:ROOT")]
+        anchor: Option<fms_core::transparency::TreeHead>,
+    },
+    /// Prove one record without the rest of the log, or that the log only grew (RFC 9162).
+    /// Prints the proof as JSON.
+    Prove {
+        /// The `evidence.jsonl` file.
+        log: PathBuf,
+        /// The record to prove, by sequence number.
+        #[arg(long, conflicts_with = "extends", required_unless_present = "extends")]
+        record: Option<u64>,
+        /// Prove the log extends its first SIZE records.
+        #[arg(long, value_name = "SIZE")]
+        extends: Option<u64>,
+        /// Prove the record in this signed checkpoint (from `fms checkpoint`): a C2SP proof.
+        #[arg(long, value_name = "NOTE", requires_all = ["origin", "public_key"])]
+        checkpoint: Option<PathBuf>,
+        /// The checkpoint's origin.
+        #[arg(long)]
+        origin: Option<String>,
+        /// The log's public key (hex), as `fms keygen` printed it.
+        #[arg(long)]
+        public_key: Option<String>,
+    },
+    /// Check a proof from `fms prove` offline, against what you trust from elsewhere; exit 1 if it fails.
+    CheckProof {
+        /// The proof (JSON).
+        proof: PathBuf,
+        /// For an unsigned proof: the tree head `SIZE:ROOT`, as published.
+        #[arg(long, value_name = "SIZE:ROOT")]
+        head: Option<fms_core::transparency::TreeHead>,
+        /// For a consistency proof: the earlier tree head.
+        #[arg(long, value_name = "SIZE:ROOT", requires = "head")]
+        old: Option<fms_core::transparency::TreeHead>,
+        /// For a signed proof: the log's origin.
+        #[arg(long, requires = "public_key")]
+        origin: Option<String>,
+        /// For a signed proof: the log's public key (hex).
+        #[arg(long, requires = "origin")]
+        public_key: Option<String>,
+        /// A witness that must have cosigned, `NAME=PUBLIC_KEY`; repeat for several.
+        #[arg(long = "witness", requires = "origin")]
+        witnesses: Vec<String>,
+        /// How many of the witnesses must have cosigned (default: all).
+        #[arg(long, requires = "witnesses")]
+        quorum: Option<usize>,
+    },
+    /// Make an Ed25519 signing key for checkpoints; print its public key.
+    Keygen {
+        /// Where to write the secret key (never overwritten; mode 0600).
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Sign the log's tree head as a C2SP checkpoint and print it. The state directory remembers
+    /// the last one and refuses a log that is shorter or rewritten.
+    Checkpoint {
+        /// The `evidence.jsonl` file.
+        log: PathBuf,
+        /// The log's name in the checkpoint, e.g. `fms.example-dso.de/evidence`.
+        #[arg(long)]
+        origin: String,
+        /// The signing key file from `fms keygen`.
+        #[arg(long)]
+        key: PathBuf,
+        /// The publisher's state directory (created on first use); keep it off the log's backups.
+        #[arg(long)]
+        state: PathBuf,
     },
     /// Review a single reporting month or export an approved field aggregate.
     #[command(subcommand)]
@@ -79,6 +150,25 @@ enum Cmd {
         /// Print the rows and the summary as JSON.
         #[arg(long)]
         json: bool,
+        /// Print the site's timing page instead; only from a log whose limits met a commissioned MSB.
+        #[arg(long, requires = "measured_at", conflicts_with = "json")]
+        page: bool,
+        /// Where the run was recorded, named on the page (e.g. `musterstadt: fms → mako → imsys`).
+        #[arg(long)]
+        measured_at: Option<String>,
+    },
+    /// Propose the phase rotation that clears an overload only one conductor sees, from a
+    /// station's per-phase currents (Ziff. 7.1 c, Netzoptimierung). Exit 1 if an asset needs a
+    /// measure.
+    Rotation {
+        /// CSV `timestamp_utc,station,asset,rated_a,i_l1_a,i_l2_a,i_l3_a` (`fms bench phases --export` writes one).
+        file: PathBuf,
+        /// Output format.
+        #[arg(long, value_enum, default_value_t = rotation::Format::Text)]
+        format: rotation::Format,
+        /// The share of the rating at which the balanced view acts (FNN Hinweis 2c; BK6-22-300's rule set: 0.9).
+        #[arg(long, default_value_t = RuleSet::bk6_22_300().trigger)]
+        trigger: f64,
     },
     /// Measure the estimator against an AC power flow (FNN Hinweis Netzzustandsermittlung §6).
     #[command(subcommand)]
@@ -270,7 +360,16 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Verify { log, expect_head } => {
+        Cmd::Prove { log, record, extends, checkpoint, origin, public_key } => {
+            let signed = checkpoint.as_deref().zip(origin.as_deref()).zip(public_key.as_deref()).map(|((c, o), k)| (c, o, k));
+            proof::prove(&log, record, extends, signed)
+        }
+        Cmd::CheckProof { proof: file, head, old, origin, public_key, witnesses, quorum } => {
+            proof::check(&file, &proof::Trust { head, old, origin, public_key, witnesses, quorum }, st)
+        }
+        Cmd::Keygen { out } => proof::keygen(&out, st),
+        Cmd::Checkpoint { log, origin, key, state } => proof::checkpoint(&log, &origin, &key, &state, st),
+        Cmd::Verify { log, expect_head, anchor } => {
             let text = read(&log)?;
             match Log::from_jsonl(&text) {
                 Ok(l) => {
@@ -290,8 +389,10 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
                         return Ok(ExitCode::FAILURE);
                     }
                     println!("{} {} records, chain intact", st.good("✓"), l.records().len());
-                    println!("  head {}", st.dim(l.head()));
-                    Ok(ExitCode::SUCCESS)
+                    println!("  head       {}", st.dim(l.head()));
+                    println!("  tree head  {}", st.dim(&fms_core::transparency::head(&l).to_string()));
+                    let anchored = anchor.is_none_or(|a| proof::anchor(&l, &a, st));
+                    Ok(if anchored { ExitCode::SUCCESS } else { ExitCode::FAILURE })
                 }
                 Err(b) => {
                     println!("{} {b}", st.bad("✗ broken at"));
@@ -300,10 +401,13 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
             }
         }
         Cmd::Publish(action) => publication::run(action).map_err(|e| e.to_string()),
-        Cmd::Timing { log, json } => {
+        Cmd::Rotation { file, format, trigger } => rotation::run(&file, format, trigger, st),
+        Cmd::Timing { log, json, page, measured_at } => {
             let l = Log::from_jsonl(&read(&log)?).map_err(|b| format!("evidence log broken at {b}"))?;
             let t = timing::timing(&l);
-            if json {
+            if page {
+                print!("{}", timing::page(&t, measured_at.as_deref().unwrap_or_default(), l.records().len(), l.head())?);
+            } else if json {
                 println!("{}", serde_json::to_string_pretty(&t).map_err(|e| e.to_string())?);
             } else {
                 timing::print(&t, st);

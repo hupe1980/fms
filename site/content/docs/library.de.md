@@ -35,6 +35,7 @@ loop {
 - Jeder `Command` trägt `limit ≥ floor`, ein Ende `valid_until` und einen `reason`. Jede `command::InputRef` in `reason.inputs` hält Quelle, Messzeitpunkt und ein `ReadingTarget::Connection` oder `ReadingTarget::Asset` fest. Eine Wiederholung behält die ursprünglichen Referenzen.
 - `engine.view()` liefert die Transformatorschätzung und die Engpässe des letzten Zyklus für eine Anzeige.
 - `fms_core::evidence::{documentation, publication}` erzeugen aus dem Protokoll Berichte.
+- `fms_core::transparency::{head, Inclusion, Consistency}` liefern den Baumkopf des Protokolls nach RFC 9162 und beweisen einen Datensatz oder das Wachstum des Protokolls, ohne es herauszugeben. Die Datensätze bleiben unverändert. [Einen Datensatz beweisen](@/docs/evidence.md#prove-one-record)
 
 `Log::from_jsonl` liest eine vollständige Nachweisdatei und prüft ihre Kette; `Output::from_json` liest ein einzelnes Ereignis. Beide verwenden den eigenen Decoder von FMS für gebrochene Messwerte und ganzzahlige Kennungen, auch in einem Build, in dem eine andere Abhängigkeit JSON mit beliebiger Genauigkeit aktiviert.
 
@@ -53,3 +54,7 @@ Eine `Release` für ein in Betrieb genommenes Ziel trägt die `assignment` des u
 `EvidenceHead` hasht die Ausgaben der Entscheidungslogik fortlaufend, mit derselben Reihenfolge und Kodierung wie `Log`. `fmsd compare` vergleicht damit zwei Nachweisköpfe und behält nur die erste Abweichung im Detail. `publication` über ein statisches Register ist eine Vorschau für die Simulation; für die Berichterstattung im Feld gelten das datierte Register und die Freigabe durch einen Prüfer. [Monatsprüfung](@/docs/evidence.de.md#review-a-reporting-month)
 
 `fms_core::congestion::assess(&topology, asset, &forecast)` liefert je Bilanzierungsintervall (ISP) den prognostizierten Fluss über ein Betriebsmittel, seine Streuung, den Bemessungswert und die Überschreitung des P95-Bands. Die Befehle des [Flexibilitätsmarkts](@/docs/flexibility-market.de.md) in fmsd bauen darauf auf.
+
+## Bezogene Größen und Phasenbewertung
+
+`Topology::new` nimmt den Strang in Volt, Ohm und Kilowatt und hält ihn bezogen auf die Basis des Transformators (`s_base`, `z_pu`). Die Entscheidung liest nichts anderes, also passt ein Regelwerk für jede Spannungsebene. `fms_core::phases::assess(&series, trigger, margin)` liest die phasenweisen Ströme einer Ortsnetzstation für ein Betriebsmittel und gibt ein `Verdict` (`within-rating`, `controlled`, `rotate`, `reinforce`) mit den wenigsten einphasigen Ladeeinrichtungen zurück, die zu verlegen sind, und wohin. `phases::from_csv` liest das Format von `fms rotation`; `phases::ASSUMPTIONS` nennt die ingenieurmäßige Einschätzung hinter einem Vorschlag. [Phasentausch](@/docs/benchmark.de.md#on-an-operators-station-data)

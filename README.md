@@ -1,6 +1,6 @@
 # FMS
 
-FMS is a Flexibilitätsmanagementsystem for distribution grid operators. It estimates a low-voltage feeder's loading, asks the flexibility market first (UFTP), and calculates § 14a limits only when the grid needs them and its state is determinable (VDE FNN). Every input and decision goes into a hash-chained evidence log, and each measure is documented for BK6-22-300. The edge service reads IEC 104 stations over IEC 62351-3, sends limits to a commissioned MSB within five minutes, and serves an operator desk, REST, MCP and signed webhooks.
+FMS is a Flexibilitätsmanagementsystem for distribution grid operators. It estimates a low-voltage feeder's loading, asks the flexibility market first (UFTP), and calculates § 14a limits only when the grid needs them and its state is determinable (VDE FNN). Every input and decision goes into a hash-chained evidence log, any one record provable to its customer with a signed RFC 9162 proof, and each measure is documented for BK6-22-300. The edge service reads IEC 104 stations over IEC 62351-3, sends limits to a commissioned MSB within five minutes, and serves an operator desk, REST, MCP and signed webhooks.
 
 > **Experimental.** These are pre-1.0 releases. APIs can change. Test with your counterparties before production use.
 
@@ -26,7 +26,7 @@ With Docker instead, `just demo` serves the desk at http://127.0.0.1:8787/.
 | Component | Purpose |
 |---|---|
 | [fms-core](https://github.com/hupe1980/fms/tree/main/crates/fms-core) | The decision core: estimation, Mindestleistung floors, limits and the evidence log. Pure: no socket, file or clock |
-| [fms](https://github.com/hupe1980/fms/tree/main/crates/fms) | The command line: simulate feeders, benchmark against AC power flow (balanced and four-wire), measured load and a voltage-feedback baseline, verify and time evidence, report and document measures, check rule sets and SR-IDs |
+| [fms](https://github.com/hupe1980/fms/tree/main/crates/fms) | The command line: simulate feeders; benchmark the estimate against AC power flow and the day-ahead forecast against Chronos-2; verify, time, prove and sign evidence; report and document measures; propose phase rotations |
 | [fms-adapters](https://github.com/hupe1980/fms/tree/main/crates/fms-adapters) | Feeder import, IEC 104 telemetry with IEC 62351-3, Control Measures (with a signing mTLS sender) and OpenADR |
 | [fms-events](https://github.com/hupe1980/fms/tree/main/crates/fms-events) | fms's event types, classifications and JSON Schemas; CloudEvents envelopes. `no_std` without features |
 | [fms-service](https://github.com/hupe1980/fms/tree/main/crates/fms-service) | What a daemon beside fms needs: secrets, Standard Webhooks, probes and metrics, an inbox, an access gate, a clock |

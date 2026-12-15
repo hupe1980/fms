@@ -25,6 +25,7 @@ use crate::engine::{Alarm, Engine, Input, Output, SetupError};
 use crate::evidence::{Log, PublicationRow, publication};
 use crate::grid::{AssetRef, Topology};
 use crate::model::{Connection, ConnectionId, DeviceKind};
+use crate::phases;
 use crate::rules::{RuleSet, Selection};
 use crate::state::{Measurement, MeteringSetup, Profile, Reading, required_metering_share};
 use crate::time::berlin;
@@ -240,6 +241,44 @@ pub struct PhaseReport {
     pub phases: Phases,
     /// How each household is wired.
     pub membership: Vec<Membership>,
+    /// What the station's per-phase RTU proposes, asset by asset, without control, each
+    /// rotation checked on the four-wire truth.
+    pub station: Vec<StationProposal>,
+    /// What the station's per-phase RTU reported without control, for `fms rotation`.
+    #[serde(skip)]
+    pub readings: Vec<phases::Series>,
+}
+
+/// One station asset's assessment from its per-phase currents, and its rotation tried on the
+/// truth.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StationProposal {
+    /// What the station's data says.
+    #[serde(flatten)]
+    pub assessment: phases::Assessment,
+    /// The rotation carried out in the truth, when one was proposed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<RotationCheck>,
+}
+
+/// A proposed rotation carried out on the four-wire truth, without control.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RotationCheck {
+    /// The chargers moved: connection, old phase, new phase.
+    pub moved: Vec<(ConnectionId, Phase, Phase)>,
+    /// Single-phase chargers on the old phase behind the asset; fewer than proposed means the
+    /// excess is not only from chargers, and the check moves what there is.
+    pub available: usize,
+    /// The asset afterwards, from the same station data.
+    pub after: phases::Assessment,
+}
+
+impl RotationCheck {
+    /// Whether the rotation leaves no conductor of the asset above its rating.
+    #[must_use]
+    pub fn clears(&self) -> bool {
+        self.after.verdict == phases::Verdict::WithinRating
+    }
 }
 
 /// Run `day` on the four-wire truth, with `unbalance` in place of its own (its own, or every
@@ -253,6 +292,17 @@ pub fn phases(day: &Day, seed: u64, unbalance: Option<Unbalance>) -> Result<Phas
     let run = run(&day, seed)?;
     let feeder = Feeder::generate(seed, day.shape, day.metered);
     let membership = memberships(&feeder, seed, &unbalance);
+    let topo = Topology::new(feeder.grid.clone()).map_err(|_| SetupError::UnknownNode(ConnectionId::from("?"), "topology".into()))?;
+    let uncontrolled = simulate(&day, &feeder, seed, false, Selection::Netzbereich)?;
+    let mut proposals = Vec::new();
+    for series in &uncontrolled.station {
+        let assessment = phases::assess(series, RuleSet::bk6_22_300().trigger, RuleSet::bk6_22_300().margin);
+        let check = match &assessment.rotation {
+            Some(r) => Some(check_rotation(&day, &feeder, &topo, seed, &membership, &series.asset, r)?),
+            None => None,
+        };
+        proposals.push(StationProposal { assessment, check });
+    }
     let station = Day { phases: Some(Unbalance { worst_phase_station: true, ..unbalance }), ..day.clone() };
     let station = simulate(&station, &feeder, seed, true, Selection::Netzbereich)?.tally.map(PhaseTally::round);
     let mut phases = run.report.phases.ok_or_else(|| SetupError::UnknownNode(ConnectionId::from("?"), "no four-wire truth".into()))?;
@@ -261,7 +311,42 @@ pub fn phases(day: &Day, seed: u64, unbalance: Option<Unbalance>) -> Result<Phas
         let rotated = Day { phases: Some(Unbalance { rotated: true, ..unbalance }), ..day.clone() };
         phases.rotated = simulate(&rotated, &feeder, seed, false, Selection::Netzbereich)?.tally.map(PhaseTally::round);
     }
-    Ok(PhaseReport { day: day.name.into(), seed, phases, membership })
+    Ok(PhaseReport { day: day.name.into(), seed, phases, membership, station: proposals, readings: uncontrolled.station })
+}
+
+/// Carry out `r` on the truth: the first chargers on its phase behind `asset`, in feeder order,
+/// moved as proposed; then the asset as the station sees it, without control.
+fn check_rotation(
+    day: &Day,
+    feeder: &Feeder,
+    topo: &Topology,
+    seed: u64,
+    membership: &[Membership],
+    asset: &str,
+    r: &phases::Rotation,
+) -> Result<RotationCheck, SetupError> {
+    let behind = |c: &Connection| {
+        asset == feeder.grid.transformer.id || feeder.grid.lines.iter().position(|l| l.id == asset).is_some_and(|i| topo.downstream(AssetRef::Line(i), &c.node))
+    };
+    let candidates: Vec<usize> =
+        membership.iter().zip(&feeder.connections).enumerate().filter(|(_, (m, c))| m.charging == Some(r.from) && behind(c)).map(|(i, _)| i).collect();
+    let targets = r.to.iter().flat_map(|(p, n)| std::iter::repeat_n(*p, *n));
+    let mut wiring = membership.to_vec();
+    let mut moved = Vec::new();
+    for (i, to) in candidates.iter().zip(targets) {
+        if let Some(m) = wiring.get_mut(*i) {
+            m.charging = Some(to);
+            moved.push((m.connection.clone(), r.from, to));
+        }
+    }
+    let sim = simulate_at(day, feeder, seed, Policy::Off, Selection::Netzbereich, 1.0, None, Some(&wiring))?;
+    let after = sim
+        .station
+        .iter()
+        .find(|s| s.asset == asset)
+        .map(|s| phases::assess(s, RuleSet::bk6_22_300().trigger, RuleSet::bk6_22_300().margin))
+        .ok_or_else(|| SetupError::UnknownNode(ConnectionId::from("?"), crate::model::NodeId(format!("asset {asset} without station data"))))?;
+    Ok(RotationCheck { moved, available: candidates.len(), after })
 }
 
 const WINTER: Shape =
@@ -686,8 +771,8 @@ pub fn run_with(day: &Day, seed: u64, selection: Selection) -> Result<Run, Setup
 pub fn run_measured(day: &Day, seed: u64, head_kw: &[f64; STEPS_PER_DAY]) -> Result<Run, SetupError> {
     // Measured days may predate the reference days' commissioning; § 14a applies from 2024.
     let feeder = Feeder::generate_commissioned(seed, day.shape, day.metered, date(2024, 1, 1));
-    let base = simulate_at(day, &feeder, seed, Policy::Off, Selection::Netzbereich, 1.0, Some(head_kw))?;
-    let mut with = simulate_at(day, &feeder, seed, Policy::Fms, Selection::Netzbereich, 1.0, Some(head_kw))?;
+    let base = simulate_at(day, &feeder, seed, Policy::Off, Selection::Netzbereich, 1.0, Some(head_kw), None)?;
+    let mut with = simulate_at(day, &feeder, seed, Policy::Fms, Selection::Netzbereich, 1.0, Some(head_kw), None)?;
     let mut report = with.report.take().unwrap_or_default();
     report.without = base.outcome;
     let replay = with.samples.into_iter().zip(base.samples).map(|((at, controlled), (_, baseline))| ReplayPoint { at, controlled, baseline }).collect();
@@ -704,6 +789,8 @@ struct Sim {
     report: Option<Report>,
     /// On a day with unbalance, the four-wire tally.
     tally: Option<PhaseTally>,
+    /// On a day with unbalance, what a per-phase station RTU reports.
+    station: Vec<phases::Series>,
 }
 
 /// The estimator's errors against the AC truth, as FNN Hinweis Netzzustandsermittlung §6 counts them.
@@ -722,9 +809,19 @@ pub struct Accuracy {
     pub current_p99: f64,
     /// P99 of |U_est − U_true| / U_n over every minute and node.
     pub voltage_p99: f64,
+    /// The voltage error in volts phase to neutral (U_n = 230 V), as field studies report it:
+    /// mean absolute, root mean square and largest, over every minute and node.
+    pub voltage_mae_v: f64,
+    /// See `voltage_mae_v`.
+    pub voltage_rmse_v: f64,
+    /// See `voltage_mae_v`.
+    pub voltage_max_v: f64,
     /// Minutes × assets and minutes × nodes compared.
     pub samples: (usize, usize),
 }
+
+/// Phase-to-neutral nominal voltage, V.
+const U_PHASE_V: f64 = 230.0;
 
 /// Run `day` with the FMS under the metering `ons` and the `metered` share of households, with
 /// loads at `power_factor`, and measure the estimator against the AC truth.
@@ -734,17 +831,23 @@ pub struct Accuracy {
 pub fn accuracy(day: &Day, seed: u64, ons: MeteringSetup, metered: f64, power_factor: f64) -> Result<Accuracy, SetupError> {
     let day = Day { ons, metered, ..day.clone() };
     let feeder = Feeder::generate(seed, day.shape, day.metered);
-    let sim = simulate_at(&day, &feeder, seed, Policy::Fms, Selection::Netzbereich, power_factor, None)?;
+    let sim = simulate_at(&day, &feeder, seed, Policy::Fms, Selection::Netzbereich, power_factor, None, None)?;
     let p99 = |mut v: Vec<f64>| {
         v.sort_by(f64::total_cmp);
         v.get(((v.len() as f64) * 0.99).ceil() as usize).or(v.last()).copied().unwrap_or(0.0)
     };
     let samples = (sim.errors.current.len(), sim.errors.voltage.len());
-    Ok(Accuracy { current_p99: p99(sim.errors.current), voltage_p99: p99(sim.errors.voltage), samples })
+    let v = &sim.errors.voltage;
+    let n = v.len().max(1) as f64;
+    let round3 = |x: f64| (x * 1000.0).round() / 1000.0;
+    let voltage_mae_v = round3(v.iter().sum::<f64>() / n * U_PHASE_V);
+    let voltage_rmse_v = round3((v.iter().map(|e| e * e).sum::<f64>() / n).sqrt() * U_PHASE_V);
+    let voltage_max_v = round3(v.iter().copied().fold(0.0, f64::max) * U_PHASE_V);
+    Ok(Accuracy { current_p99: p99(sim.errors.current), voltage_p99: p99(sim.errors.voltage), voltage_mae_v, voltage_rmse_v, voltage_max_v, samples })
 }
 
 fn simulate(day: &Day, feeder: &Feeder, seed: u64, fms: bool, selection: Selection) -> Result<Sim, SetupError> {
-    simulate_at(day, feeder, seed, fms.into(), selection, 1.0, None)
+    simulate_at(day, feeder, seed, fms.into(), selection, 1.0, None, None)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -759,6 +862,7 @@ fn simulate_at(
     selection: Selection,
     power_factor: f64,
     head: Option<&[f64; STEPS]>,
+    wiring: Option<&[Membership]>,
 ) -> Result<Sim, SetupError> {
     let fms = policy == Policy::Fms;
     let mut rules = if day.praeventiv { RuleSet::bk6_22_300_praeventiv(date(2026, 1, 1)) } else { RuleSet::bk6_22_300() };
@@ -793,7 +897,18 @@ fn simulate_at(
     let mut rng = Prng::new(seed.wrapping_mul(31).wrapping_add(7));
     let mut boxes = vec![Box_ { limit: None, channel_up: true, failsafe_since: None }; n];
     // On a day with unbalance: the four-wire truth and every household's wiring.
-    let phased = day.phases.map(|u| (PhaseTruth::new(&topo, &feeder.lengths_m, power_factor), memberships(feeder, seed, &u)));
+    let phased = day
+        .phases
+        .map(|u| (PhaseTruth::new(&topo, &feeder.lengths_m, power_factor), wiring.map_or_else(|| memberships(feeder, seed, &u), <[Membership]>::to_vec)));
+    let mut station: Vec<phases::Series> = phased
+        .as_ref()
+        .map(|(pt, _)| {
+            pt.station_assets()
+                .into_iter()
+                .map(|(asset, rated_a)| phases::Series { station: feeder.grid.transformer.node.0.clone(), asset, rated_a, readings: Vec::new() })
+                .collect()
+        })
+        .unwrap_or_default();
     let ev_cap = (0..n)
         .map(|i| {
             let single = phased.as_ref().and_then(|(_, m)| m.get(i)).is_some_and(|m| m.charging.is_some());
@@ -1039,6 +1154,9 @@ fn simulate_at(
         }
         let (truth, seen) = match four {
             Some(f) => {
+                for (series, amps) in station.iter_mut().zip(&f.station) {
+                    series.readings.push(phases::Reading { at: now, amps: amps.map(|a| (a * 10.0).round() / 10.0) });
+                }
                 if let Some(t) = &mut tally {
                     let congested = |fl: &crate::grid::Flows| {
                         topo.assets().any(|a| {
@@ -1254,7 +1372,7 @@ fn simulate_at(
             phases: None,
         }
     });
-    Ok(Sim { errors, samples, outcome, series, log, report, tally })
+    Ok(Sim { errors, samples, outcome, series, log, report, tally, station })
 }
 
 fn round1(x: f64) -> f64 {
@@ -1361,3 +1479,6 @@ fn household(
     }
     Draw { net: base + actual - pv, steuve_demand: demand, steuve_actual: actual, base, ev: ev_a }
 }
+
+#[cfg(test)]
+mod per_unit;

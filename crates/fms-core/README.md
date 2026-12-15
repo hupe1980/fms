@@ -8,7 +8,7 @@ and the transport: the core opens no socket and file and reads no clock.
 
 | Cargo features | Build |
 |---|---|
-| none | Estimation with the VDE FNN determinability gate, Mindestleistung floors (computed by metering's `grid::para14a`), limits under a named curtailment rule, receipts, evidence |
+| none | Per-unit estimation with the VDE FNN determinability gate, Mindestleistung floors (computed by metering's `grid::para14a`), limits under a named curtailment rule, receipts, evidence, RFC 9162 tree heads and proofs over it (`merkle`, `transparency`); `phases` assesses a station's per-phase currents and proposes a rotation |
 | `sim` | Plus the closed-loop feeder simulator, its truth an AC power flow ([gridflow](https://crates.io/crates/gridflow)), balanced or four-wire on an unbalanced day, and a voltage-feedback baseline |
 
 ```sh

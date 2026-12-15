@@ -1,11 +1,13 @@
 # fms
 
 The FMS command line, on [`fms-core`](https://crates.io/crates/fms-core): simulate a feeder
-day with and without control, verify and report the evidence log, time each limit against the
+day with and without control, verify and report the evidence log, prove one record to its
+customer without the rest of the log (RFC 9162, signed C2SP checkpoints), time each limit against the
 five minutes of Ziff. 4.2, compute a connection's Mindestleistung, check an SR-ID, publish the
-§ 14a figures and document each measure, and benchmark the estimate against an AC power flow,
-measured FeederBW feeder load and a voltage-feedback controller, and find a phase overload the
-balanced estimate cannot see.
+§ 14a figures and document each measure, propose the phase rotation a station's per-phase
+currents call for, and benchmark the estimate against an AC power flow and a sparse field study,
+limits on measured FeederBW feeder load, a voltage-feedback controller, hidden phase overloads,
+and the day-ahead feeder forecast against an open foundation model.
 
 ```sh
 cargo install fms
@@ -14,6 +16,7 @@ fms floor --help
 fms bench accuracy
 fms bench baseline
 fms bench phases
+fms rotation station.csv
 ```
 
 From the workspace root: `cargo run --locked --release -p fms -- sim cold-snap`.

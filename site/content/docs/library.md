@@ -35,6 +35,7 @@ loop {
 - Every `Command` carries `limit ≥ floor`, an end time `valid_until` and a `reason`. Each `command::InputRef` in `reason.inputs` records the source, measurement time and a `ReadingTarget::Connection` or `ReadingTarget::Asset`. A retry keeps the original references.
 - `engine.view()` gives the last cycle's transformer estimate and congestions for a display.
 - `fms_core::evidence::{documentation, publication}` turn the log into reports.
+- `fms_core::transparency::{head, Inclusion, Consistency}` give the log's RFC 9162 tree head and prove one record, or the log's growth, to someone without the log. The log's records are unchanged. [Prove one record](@/docs/evidence.md#prove-one-record)
 
 `Log::from_jsonl` reads a complete evidence file and verifies its chain; `Output::from_json` reads a single event. Both use FMS's own decoder for fractional readings and integer identifiers, even in a build where another dependency enables arbitrary-precision JSON.
 
@@ -53,3 +54,7 @@ A commissioned `Release` carries the original command's `assignment`; its parent
 `EvidenceHead` hashes engine output incrementally, with the same sequence and encoding as `Log`. `fmsd compare` uses it to compare two evidence heads while keeping only the first detailed difference. `publication` over a static register is a simulation preview; field reporting uses the dated register and reviewer approval. [Monthly review](@/docs/evidence.md#review-a-reporting-month)
 
 `fms_core::congestion::assess(&topology, asset, &forecast)` gives, for each imbalance settlement period (ISP), the forecast flow through one asset, its spread, the rating and the excess of the P95 band. fmsd's [flexibility market](@/docs/flexibility-market.md) commands build on it.
+
+## Per-unit values and phase assessment
+
+`Topology::new` takes the feeder in volts, ohms and kilowatts and holds it in per-unit values on the transformer's base (`s_base`, `z_pu`). The decision reads nothing else, so one rule set fits every voltage level. `fms_core::phases::assess(&series, trigger, margin)` reads a station's per-phase currents for one asset and returns a `Verdict` (`within-rating`, `controlled`, `rotate`, `reinforce`) with the fewest single-phase chargers to move and where. `phases::from_csv` reads the format `fms rotation` takes; `phases::ASSUMPTIONS` names the engineering judgement behind a proposal. [Rotation](@/docs/benchmark.md#on-an-operators-station-data)

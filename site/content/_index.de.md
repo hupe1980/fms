@@ -21,7 +21,7 @@ how = [
   { t = "Schätzen", d = "Auslastung und Spannung jedes Strangs mit ihrer Unsicherheit, oder „nicht ermittelbar“." },
   { t = "Den Markt fragen", d = "Ein Engpass am Vortag wird zur UFTP-Anfrage an Aggregatoren." },
   { t = "Begrenzen", d = "Nur die Reduktion, die das Netz braucht, nie unter die Mindestleistung." },
-  { t = "Nachweisen", d = "Jede Eingabe und jeder Befehl im hashverketteten Nachweisprotokoll." },
+  { t = "Nachweisen", d = "Jede Eingabe und jeder Befehl im signierten Nachweisprotokoll; jeder Datensatz einzeln beweisbar." },
 ]
 features_title = "Mit einem Strang arbeiten"
 features = [
@@ -39,7 +39,7 @@ build_title = "Betreiben oder selbst bauen"
 build = "`fmsd` ist der Referenzdienst: Desk, REST, MCP, signierte Webhooks und der Markt in einem Binary. Seine Teile sind Crates: `fms-core` entscheidet, `fms-adapters` spricht CGMES, IEC 104, Control Measures und OpenADR, `fms-events` benennt die Ereignisse mit ihren Schemata, und `fms-service` bringt Secrets, Standard Webhooks, Probes und eine Inbox."
 build_link = "Einen Dienst bauen"
 faq_title = "Häufige Fragen"
-keywords = "§ 14a EnWG, BK6-22-300, steuerbare Verbrauchseinrichtungen, SteuVE, Mindestleistung, Netzzustandsermittlung, Verteilnetzbetreiber, Niederspannungsnetz, Flexibilitätsmanagement, Engpassmanagement, netzorientierte Steuerung, Control Measures, UFTP, OpenADR"
+keywords = "§ 14a EnWG, BK6-22-300, steuerbare Verbrauchseinrichtungen, SteuVE, Mindestleistung, Netzzustandsermittlung, Verteilnetzbetreiber, Niederspannungsnetz, Flexibilitätsmanagement, Engpassmanagement, netzorientierte Steuerung, Control Measures, UFTP, OpenADR, Nachweisprotokoll, RFC 9162, Lastprognose"
 
 [extra.day_titles]
 cold-snap = "Kältewelle im Januar: Wärmepumpen überlasten den Trafo"
@@ -71,6 +71,14 @@ a = "Unter der Messabdeckung, die der VDE-FNN-Hinweis Netzzustandsermittlung ver
 [[extra.faq]]
 q = "Wie erreicht eine Begrenzung das Gerät?"
 a = "Als Control-Measures-Auftrag an den Messstellenbetreiber, über gegenseitiges TLS mit einer Inhaltssignatur nach TR-03116-3, binnen fünf Minuten nach dem Netzergebnis. Eine Begrenzung, die später ankäme, wird zurückgehalten und protokolliert. Für das Labor gibt es zusätzlich OpenADR 3.1 und EEBUS."
+
+[[extra.faq]]
+q = "Wie prüft ein Kunde eine Begrenzung, ohne die anderer zu sehen?"
+a = "Mit fms prove gibt der Netzbetreiber genau diesen Datensatz heraus, mit einem Inklusionsbeweis nach RFC 9162 gegen einen signierten C2SP-Checkpoint. fms check-proof prüft ihn offline mit dem veröffentlichten Schlüssel des Netzbetreibers; kein anderer Datensatz wird offengelegt."
+
+[[extra.faq]]
+q = "Wie gut ist die Day-ahead-Lastprognose von FMS?"
+a = "Auf FeederBW-Strängen, auf die sie nicht abgestimmt wurde, liegt die deterministische Prognose von FMS mit demselben Wetter beim WIS gleichauf mit dem Foundation-Modell Chronos-2 und schlägt es an der Tagesspitze. fms bench forecast wiederholt den Vergleich."
 
 [[extra.faq]]
 q = "Ist FMS im Feld im Einsatz?"

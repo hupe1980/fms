@@ -1,6 +1,6 @@
 [package]
 name = "fms"
-description = "The FMS command line: simulate feeders, verify and time the evidence log, publish § 14a figures and document each measure, benchmark the grid-state estimate and the controller"
+description = "The FMS command line: simulate feeders, verify, prove and sign the evidence log, publish § 14a figures, benchmark the estimate and the day-ahead forecast"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,6 +21,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 jiff.workspace = true
 rubo4e = { version = "0.15", default-features = false, features = ["identifiers"] }
+probcast = "0.10"
+factlog = { version = "0.6.1", features = ["transparency"] }
 
 [lints]
 workspace = true

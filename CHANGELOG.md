@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.12.0] — 2026-12-15
+
+### Added
+
+- **Evidence proofs.** `fms prove` and `fms check-proof` show one record to its customer or the
+  regulator without the rest of the log: an RFC 9162 inclusion proof, or a consistency proof that
+  the log only grew. `fms keygen` and `fms checkpoint` sign the tree head as a C2SP checkpoint
+  (Ed25519, through [factlog](https://crates.io/crates/factlog)); `check-proof` takes
+  `--witness NAME=KEY --quorum N`. `fms verify` prints the tree head and takes `--anchor`. The
+  records are unchanged. Library: `fms_core::merkle`, `fms_core::transparency`.
+- **Phase rotation.** `fms_core::phases` and `fms rotation FILE` assess a station's per-phase
+  currents and propose the fewest single-phase chargers to move (Anlage 1 Ziff. 7.1 c).
+  `fms bench phases` checks the proposal on the four-wire truth.
+- **Feeder forecast.** `fms bench forecast` ranks fms's day-ahead forecast against Chronos-2 and
+  probcast's baselines on FeederBW ([probcast](https://crates.io/crates/probcast) 0.10): WIS,
+  daily-peak error, peak-alarm F1, coverage, each with a paired 95 % interval. With the same
+  weather, on ten held-out feeders, fms ties Chronos-2 on WIS (1.010) and beats it at the peak
+  (0.846).
+- `fms bench accuracy` reports voltage error in volts beside a published field result.
+- `fms timing --page --measured-at NAME` writes the timing page from a commissioned run.
+
+### Changed
+
+- **Breaking:** gridflow 0.18. `Topology` is per unit on the transformer's base (`s_base`,
+  `z_pu`); the same rule set decides at 0.4, 0.69 and 20 kV.
+- **Breaking:** `Phase` moved to `fms_core::phases`. `sim::PhaseFlows` and `sim::PhaseReport`
+  gain `station`; `sim::Accuracy` gains `voltage_mae_v`, `voltage_rmse_v`, `voltage_max_v`;
+  `fms bench accuracy --json` is `{"rows", "field"}`.
+- **Breaking:** `fms bench phases` exits 1 when a proposed rotation does not clear the overload.
+
 ## [0.11.1] — 2026-12-14
 
 ### Changed

@@ -1,7 +1,8 @@
 //! # fms — a Flexibilitätsmanagementsystem
 //!
 //! Estimates low-voltage feeder state, calculates § 14a limits at or above the protected
-//! minimum and records decisions and acknowledgements in a verifiable log.
+//! minimum and records decisions and acknowledgements in a verifiable log, each record
+//! provable on its own ([`transparency`], RFC 9162).
 //!
 //! ```
 //! use fms_core::prelude::*;
@@ -34,7 +35,9 @@ pub mod dispatch;
 pub mod engine;
 pub mod evidence;
 pub mod grid;
+pub mod merkle;
 pub mod model;
+pub mod phases;
 pub mod receipt;
 pub mod replay_json;
 pub mod rules;
@@ -42,6 +45,7 @@ pub mod rules;
 pub mod sim;
 pub mod state;
 pub mod time;
+pub mod transparency;
 pub mod units;
 
 /// The types most programs need.

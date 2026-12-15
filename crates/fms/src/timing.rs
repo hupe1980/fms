@@ -30,6 +30,8 @@ pub(crate) struct Row {
     answer_s: Option<f64>,
     outcome: &'static str,
     attempts: u32,
+    /// `commissioned` (an MSB over Control Measures) or `development` (the lab's peer).
+    via: &'static str,
 }
 
 /// The figures over all limits.
@@ -46,6 +48,8 @@ pub(crate) struct Summary {
     max_answer_s: Option<f64>,
     withheld: usize,
     unresolved: usize,
+    /// `commissioned`, `development`, `mixed`, or `none`.
+    source: &'static str,
 }
 
 #[derive(Debug, Serialize)]
@@ -92,7 +96,7 @@ pub(crate) fn timing(log: &Log) -> Timing {
     let mut order: Vec<(ConnectionId, MessageId)> = Vec::new();
     let mut rows: BTreeMap<(ConnectionId, MessageId), Row> = BTreeMap::new();
     for r in log.records() {
-        // (target, message, release, stage, first issue, observed, attempt)
+        // (target, message, release, stage, first issue, observed, attempt, via)
         let seen = match &r.event {
             Output::Command(c) if c.attempt == 1 => {
                 let key = (c.connection.clone(), c.msg);
@@ -111,20 +115,22 @@ pub(crate) fn timing(log: &Log) -> Timing {
                         answer_s: None,
                         outcome: "not sent",
                         attempts: 0,
+                        via: "none",
                     },
                 );
                 continue;
             }
-            Output::Dispatch(d) => (&d.connection, d.msg, d.release, d.stage, d.first_issue_at, d.observed_at, d.attempt),
-            Output::DevelopmentMsbReceipt(d) => (&d.connection, d.msg, d.release, d.stage, d.issue_checked_at, r.at, 1),
+            Output::Dispatch(d) => (&d.connection, d.msg, d.release, d.stage, d.first_issue_at, d.observed_at, d.attempt, "commissioned"),
+            Output::DevelopmentMsbReceipt(d) => (&d.connection, d.msg, d.release, d.stage, d.issue_checked_at, r.at, 1, "development"),
             _ => continue,
         };
-        let (connection, msg, release, stage, first_issue, observed, attempt) = seen;
+        let (connection, msg, release, stage, first_issue, observed, attempt, via) = seen;
         if release {
             continue;
         }
         let Some(row) = rows.get_mut(&(connection.clone(), msg)) else { continue };
         row.first_issue_at = row.first_issue_at.or(first_issue);
+        row.via = via;
         row.attempts = row.attempts.max(attempt);
         match stage {
             Stage::Accepted => row.accepted_at = row.accepted_at.or(Some(observed)),
@@ -165,6 +171,12 @@ pub(crate) fn timing(log: &Log) -> Timing {
         max_answer_s: answer.last().copied(),
         withheld: limits.iter().filter(|r| r.outcome == "withheld").count(),
         unresolved: limits.iter().filter(|r| r.outcome == "unresolved").count(),
+        source: match (limits.iter().any(|r| r.via == "commissioned"), limits.iter().any(|r| r.via == "development")) {
+            (true, true) => "mixed",
+            (true, false) => "commissioned",
+            (false, true) => "development",
+            (false, false) => "none",
+        },
     };
     Timing { summary, limits }
 }
@@ -200,4 +212,55 @@ pub(crate) fn print(t: &Timing, st: &crate::Style) {
             r.outcome
         );
     }
+}
+
+/// The timing page: Markdown with Zola front matter, the figures of one recorded run and where
+/// they were measured. Only a log whose every limit met a commissioned MSB becomes the page; the
+/// lab's loopback peer answers in a fraction of a second and would mislead.
+///
+/// # Errors
+/// A log without a commissioned limit, or with a development receipt among them.
+pub(crate) fn page(t: &Timing, measured_at: &str, records: usize, head: &str) -> Result<String, String> {
+    let m = &t.summary;
+    match m.source {
+        "commissioned" => {}
+        "development" => {
+            return Err("every limit in this log met the development peer (the lab's loopback): that is not the timing. Record a run over a commissioned chain with `fmsd monitor --msb`".into());
+        }
+        "mixed" => return Err("this log mixes commissioned and development receipts: record the chain on its own".into()),
+        _ => return Err("no limit in this log met an MSB: nothing to time".into()),
+    }
+    let measured_at = measured_at.trim();
+    if measured_at.is_empty() {
+        return Err("--measured-at must name where the run was recorded".into());
+    }
+    if measured_at.chars().count() > 120 || measured_at.chars().any(|c| c.is_control() || matches!(c, '<' | '>' | '[' | ']' | '`' | '*' | '|')) {
+        return Err("--measured-at must be one line of at most 120 characters without markup (<, >, [, ], `, *, |)".into());
+    }
+    let first = t.limits.iter().map(|r| r.decided_at).min();
+    let last = t.limits.iter().map(|r| r.decided_at).max();
+    let day = |x: Option<Timestamp>| x.map_or_else(|| "–".into(), |t| t.strftime("%Y-%m-%d %H:%M UTC").to_string());
+    let mut p = String::new();
+    p.push_str("+++\ntitle = \"Timing\"\ndescription = \"How long a § 14a limit takes from the grid result to the metering operator and back, from one recorded run.\"\n\n[extra]\ngroup = \"reference\"\n+++\n\n");
+    p.push_str(&format!(
+        "Measured at **{}**, {} to {}. {} limits handed to the metering operator; {} issued, {} withheld, {} unresolved.\n\n",
+        measured_at,
+        day(first),
+        day(last),
+        m.limits,
+        m.issued,
+        m.withheld,
+        m.unresolved
+    ));
+    p.push_str("| Step | Median | p95 | Max |\n|---|---|---|---|\n");
+    p.push_str(&format!("| Grid result → first issue (Ziff. 4.2: at most 300 s) | {} | {} | {} |\n", s(m.median_issue_s), s(m.p95_issue_s), s(m.max_issue_s)));
+    p.push_str(&format!("| First issue → the metering operator's answer | {} | {} | {} |\n\n", s(m.median_answer_s), s(m.p95_answer_s), s(m.max_answer_s)));
+    p.push_str(&if m.over_five_minutes == 0 {
+        "No first issue took longer than five minutes.\n\n".to_owned()
+    } else {
+        format!("{} first issues took longer than five minutes.\n\n", m.over_five_minutes)
+    });
+    p.push_str("The figures come from fms's evidence log, read by `fms timing LOG`: the grid result is the decision's time, the first issue the moment the order left fms, the answer the metering operator's signed callback. What happens behind the metering operator (the gateway, the control box, the device) is in its own records.\n\n");
+    p.push_str(&format!("Evidence: {records} records, head `{head}`. `fms verify LOG --expect-head {head}` checks a copy of the log against it.\n"));
+    Ok(p)
 }

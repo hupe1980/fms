@@ -21,7 +21,7 @@ how = [
   { t = "Estimate", d = "Each feeder's loading and voltage with its uncertainty, or “not determinable”." },
   { t = "Ask the market", d = "A day-ahead congestion becomes a UFTP request to aggregators." },
   { t = "Limit", d = "Only the reduction the grid needs, never below the Mindestleistung." },
-  { t = "Prove", d = "Every input and command in a hash-chained evidence log." },
+  { t = "Prove", d = "Every input and command in a signed evidence log; one record provable on its own." },
 ]
 features_title = "Work with a feeder"
 features = [
@@ -39,7 +39,7 @@ build_title = "Run it, or build your own"
 build = "`fmsd` is the reference service: the operator desk, REST, MCP, signed webhooks and the market in one binary. Its parts are crates: `fms-core` decides, `fms-adapters` speaks CGMES, IEC 104, Control Measures and OpenADR, `fms-events` names the events with their schemas, and `fms-service` brings secrets, Standard Webhooks, probes and an inbox."
 build_link = "Build a service"
 faq_title = "Questions"
-keywords = "§ 14a EnWG, BK6-22-300, steuerbare Verbrauchseinrichtungen, SteuVE, Mindestleistung, Netzzustandsermittlung, distribution grid operator, low-voltage grid, flexibility management, congestion management, Control Measures, UFTP, OpenADR"
+keywords = "§ 14a EnWG, BK6-22-300, steuerbare Verbrauchseinrichtungen, SteuVE, Mindestleistung, Netzzustandsermittlung, distribution grid operator, low-voltage grid, flexibility management, congestion management, Control Measures, UFTP, OpenADR, evidence log, RFC 9162, load forecast"
 day_titles = {}
 faq = [
   { q = "What is FMS?", a = "FMS (Flexibilitätsmanagementsystem) is open-source software for distribution grid operators. It estimates the state of a low-voltage feeder, asks the flexibility market first, and limits controllable devices under § 14a EnWG only when the grid needs it, recording every decision in a hash-chained evidence log." },
@@ -47,6 +47,8 @@ faq = [
   { q = "How does FMS decide whether to limit?", a = "Every cycle it estimates each transformer's and line's loading and each node's voltage with an uncertainty, from station measurements, smart meter gateways and profiles. It limits only when the estimate crosses the rule set's trigger, shares the reduction over the Netzbereich, and never sends a limit below a device's floor." },
   { q = "What happens when the grid state cannot be determined?", a = "Below the meter share VDE FNN's Hinweis Netzzustandsermittlung requires (70 % without station measurement, 30 % with the transformer, 15 % with every feeder), FMS limits nobody and raises one alarm." },
   { q = "How does a limit reach a device?", a = "As a Control Measures order to the metering point operator, over mutual TLS with a TR-03116-3 content signature, within five minutes of the grid result. A limit that would arrive later is withheld and recorded. OpenADR 3.1 and EEBUS paths exist for the lab." },
+  { q = "How can a customer check a limit without seeing anyone else's?", a = "With fms prove the grid operator hands over that one record and an RFC 9162 inclusion proof against a signed C2SP checkpoint. fms check-proof checks it offline with the operator's published key; no other record is disclosed." },
+  { q = "How good is FMS's day-ahead load forecast?", a = "On FeederBW feeders it was not tuned on, with the same weather, FMS's deterministic forecast ties the foundation model Chronos-2 on WIS and beats it at the daily peak. fms bench forecast reproduces the comparison." },
   { q = "Is FMS used in the field?", a = "Not yet. FMS is pre-1.0 and runs in shadow mode: it computes and records limits on synthetic feeders and lab peers. Sending to a real metering point operator is a commissioning decision for people." },
   { q = "Does AI decide the limits?", a = "No. Limits, floors, orders and market requests are computed deterministically. An AI agent may read and explain them over MCP, never produce one." },
   { q = "Which licence and language?", a = "MIT or Apache-2.0. FMS is written in Rust; the decision core fms-core has no socket, database or clock and is published on crates.io." },

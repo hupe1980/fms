@@ -21,7 +21,8 @@ vorigen Datensatzes und seinen eigenen Hash.
 ```console
 $ fms verify evidence.jsonl
 ✓ 1351 records, chain intact
-  head 9a193cb78d6b1c181262d06a0023badece33d80d655c5abe10df5c84fd1b041a
+  head       9a193cb78d6b1c181262d06a0023badece33d80d655c5abe10df5c84fd1b041a
+  tree head  1351:bf3d07a8d9f3a1d48004f93edbb4615676aef4b576c01dc8c040307ff9fa5fd6
 $ fms verify evidence.jsonl --expect-head 9f3a…
 ✗ the anchored head is not in this log — records were removed from its end, or it is another log
 ```
@@ -46,6 +47,73 @@ Lesen Sie `reason.needed` in der Einheit der Restriktion: kW bei thermischer Ent
 nötige Änderung der Spannung in p.u. bei Spannungsentlastung. Bleibt ein Knoten trotz aller
 zulässigen Reduzierungen unter seiner harten Spannungsuntergrenze, hält ein Alarm
 `voltage-shortfall` die verbleibende Lücke als `missing_pu` fest.
+
+## Einen Datensatz beweisen {#prove-one-record}
+
+Fragt ein Kunde nach seiner Begrenzung oder die Regulierungsbehörde nach einer Maßnahme, braucht
+es diesen einen Datensatz, nicht das Protokoll: Das Protokoll nennt jeden anderen Anschluss. Über
+dieselben, unveränderten Zeilen führt FMS einen Merkle-Baum nach
+[RFC 9162](https://www.rfc-editor.org/rfc/rfc9162#section-2.1), den Baum von Certificate
+Transparency. `fms verify` gibt seinen **Baumkopf** `SIZE:ROOT` aus. Veröffentlichen oder
+hinterlegen Sie ihn wie den Kopf-Hash.
+
+```console
+$ fms prove evidence.jsonl --record 1 > limit.json
+$ fms check-proof limit.json --head 1351:bf3d07a8…
+✓ record 1 is in the log of 1351 records with root bf3d07a8…
+  command 2026-01-15T17:00:00Z  connection=H405c  floor=10.5  limit=10.5  regime=netzorientiert  valid_until=2026-01-15T18:00:00Z
+```
+
+Der Beweis enthält die Zeile des Datensatzes und etwa log₂(n) Hashes, elf für dieses Protokoll.
+Der Empfänger braucht keinen anderen Datensatz und außer `fms check-proof` keine FMS-Installation.
+Geprüft wird gegen den Baumkopf, den er auf anderem Weg von Ihnen erhalten hat. Eine geänderte
+Zeile, ein anderer Datensatz oder ein anderer Baumkopf scheitern mit Exit-Code 1.
+
+Dass das Protokoll seit einem hinterlegten Baumkopf nur gewachsen ist, zeigen Sie ohne das
+Protokoll herauszugeben:
+
+```console
+$ fms prove evidence.jsonl --extends 100 > grew.json
+$ fms check-proof grew.json --old 100:6d26… --head 1351:bf3d07a8…
+✓ the log of 1351 records extends the anchored first 100: none of them changed
+$ fms verify evidence.jsonl --anchor 100:6d26…
+✓ extends the anchored tree head; 1251 records after it are not covered by the anchor
+```
+
+**Offenlegung.** Ein Beweis legt keinen anderen Datensatz offen, der bewiesene aber ganz. Das Feld
+`reason.inputs` einer Begrenzung nennt die Zähler hinter der Entscheidung, darunter
+Anschluss-IDs von Nachbarn. Geben Sie den Beweis einer Begrenzung weiter wie den Datensatz selbst.
+
+### Den Baumkopf signieren {#sign-the-tree-head}
+
+Einen bloßen Baumkopf hinterlegen Sie auf einem Weg Ihrer Wahl: datierter Brief, Ticket,
+Einschreiben. Ein signierter Checkpoint trägt den Nachweis seiner Herkunft selbst. Er ist ein
+[C2SP-Checkpoint](https://c2sp.org/tlog-checkpoint), das Format der Prüfsummendatenbank von Go
+und von Sigstore, mit Ed25519 signiert über [factlog](https://crates.io/crates/factlog):
+
+```console
+$ fms keygen --out evidence.key
+✓ wrote the signing key to evidence.key; keep it off the log's backups
+  public key  60dacde5…
+$ fms checkpoint evidence.jsonl --origin fms.example-dso.de/evidence --key evidence.key --state checkpoints/ > checkpoint.note
+✓ signed 1351 records as fms.example-dso.de/evidence (new publisher state)
+$ fms prove evidence.jsonl --record 1 --checkpoint checkpoint.note --origin fms.example-dso.de/evidence --public-key 60dacde5… > limit.json
+$ fms check-proof limit.json --origin fms.example-dso.de/evidence --public-key 60dacde5…
+✓ record 1 is in fms.example-dso.de/evidence's log of 1351 records, as signed
+```
+
+Veröffentlichen Sie Origin und öffentlichen Schlüssel einmal, auf Ihrer Website oder im
+Kundenvertrag. Mehr braucht der Empfänger nicht. Der Beweis ist ein standardisierter
+[C2SP-Detached-Proof](https://c2sp.org/tlog-proof), der den Checkpoint enthält.
+
+- **Zurückrollen.** Das Zustandsverzeichnis merkt sich den letzten Checkpoint. Ein Protokoll, das
+  kürzer ist oder in seinen ersten Datensätzen abweicht, wird nicht erneut signiert. Halten Sie
+  Verzeichnis und Schlüssel aus den Sicherungen des Protokolls heraus, damit das Wiederherstellen
+  eines alten Protokolls nicht auch die Erinnerung daran wiederherstellt.
+- **Zeugen.** Unabhängige [Zeugen](https://c2sp.org/tlog-cosignature) zeichnen einen Checkpoint
+  nur gegen, wenn er den zuletzt gesehenen fortsetzt; zwei verschiedene Protokolle unter einem
+  Schlüssel fallen so auf. Mit `--witness NAME=PUBLIC_KEY` (wiederholbar, mit `--quorum N`)
+  verlangt `check-proof` ihre Gegenzeichnung.
 
 ## Dokumentation für einen Anschluss {#documentation-for-one-connection}
 

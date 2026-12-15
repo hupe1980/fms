@@ -17,15 +17,22 @@ group = "reference"
 | `fms sim cold-snap --seed 1 --out run` | Run one day with and without control and save its evidence, register, telemetry and monthly review manifest. `all` runs every day. |
 | `fms floor --mode ems heat-pump:9 wallbox:11` | Calculate a connection’s protected minimum power (`--mode direct` for direct control). |
 | `fms verify LOG --expect-head HASH` | Verify the hash chain, and with an independently recorded head that nothing was cut off. |
+| `fms prove LOG --record SEQ` | Prove one record without the rest of the log (RFC 9162 inclusion proof, JSON); `--extends SIZE` proves the log only grew since its first SIZE records. `fms verify` prints the tree head `SIZE:ROOT`; `--anchor SIZE:ROOT` checks the log extends one recorded elsewhere. |
+| `fms check-proof PROOF --head SIZE:ROOT` | Check a proof offline against a tree head from elsewhere (`--old SIZE:ROOT` for growth); exit 1 if it fails. |
+| `fms keygen --out KEY` | Make an Ed25519 signing key for checkpoints (never overwritten, mode 0600); print its public key. |
+| `fms checkpoint LOG --origin O --key KEY --state DIR` | Sign the log's tree head as a C2SP checkpoint; refuse a log shorter than, or different from, the last one signed. `fms prove --checkpoint NOTE --origin O --public-key HEX` then writes a C2SP proof, and `fms check-proof --origin O --public-key HEX [--witness NAME=HEX --quorum N]` checks it. |
 | `fms explain LOG CONNECTION` | List a connection’s recorded limits, reasons and acknowledgements. |
 | `fms publish review --manifest FILE --json` | Review one reporting month. Check the status and blockers before export. |
 | `fms publish export --manifest FILE --approval NAME --out NEW.csv` | Export an approved, reconciled field month. |
 | `fms publish document --manifest FILE --out NEW.md` | Document each measure of the month (Ziff. 7.1) and check präventive Steuerung per area (Ziff. 10.5). `--json` for JSON. Exit 1 with findings. |
 | `fms timing LOG` | Time each limit from grid result to first issue and to the MSB’s answer. Exit 1 when a first issue took longer than 300 s. |
+| `fms timing LOG --page --measured-at WHERE` | Print the site’s timing page from a recorded run, naming where it was measured and the evidence head it came from. Refused for a log whose limits met the lab’s development peer. |
+| `fms rotation STATION.csv` | From a station’s per-phase currents, propose the phase rotation that clears an overload only one conductor sees (Ziff. 7.1 c). `--format markdown` for the measure documentation. Exit 1 when an asset needs a grid measure. |
 | `fms sr-id ID` | Validate an SR-ID, or complete ten characters with the check digit. |
-| `fms bench accuracy --seeds 3` | Measure the grid-state estimate against an AC power flow and the FNN bounds. Exit 1 when one fails. |
+| `fms bench accuracy --seeds 3` | Measure the grid-state estimate against an AC power flow and the FNN bounds, and in volts beside a sparse field study. Exit 1 when an FNN configuration fails. |
 | `fms bench feeder --load F168.csv --meta META.csv --out DIR` | Run limits on a measured FeederBW feeder-head load, with and without control. |
-| `fms bench phases` | Run a day on the four-wire truth: minutes a phase or the neutral is out of limits while the mean phase is not, and which measurement would have seen them. Exit 1 when FMS leaves one. |
+| `fms bench phases --export DIR` | Run a day on the four-wire truth: minutes a phase or the neutral is out of limits while the mean phase is not, which measurement would have seen them, and the rotation the station proposes, carried out on the truth. Exit 1 when a proposal does not clear its asset. |
+| `fms bench forecast --load F.csv [--weather F.csv] [--open-model F.csv]` | Backtest day-ahead feeder-load forecasts with probcast: fms’s forecast (calendar profile, weather correction, conformal recalibration) against probcast’s baselines, Hong’s vanilla regression with weather, and an open model (Chronos-2), by WIS, by the error at the daily peak and by peak-alarm F1. Exit 1 when an open model is given and fms does not beat it. |
 | `fms bench baseline` | Run the reference days without control, with a voltage-feedback controller and with FMS. Exit 1 when the baseline wins a day. |
 
 [Reporting inputs and approval](@/docs/evidence.md#review-a-reporting-month) · [Reference days](@/docs/simulator.md) · [Benchmarks](@/docs/benchmark.md)

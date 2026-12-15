@@ -105,31 +105,9 @@ pub const CUSTOMER_EARTHING_OHM: f64 = 10.0;
 /// A four-wire line's conductors, the neutral last.
 const CONDUCTORS: [Terminal; 4] = [Terminal::A, Terminal::B, Terminal::C, Terminal::N];
 /// Its phases.
+pub use crate::phases::Phase;
+
 const PHASES: [Terminal; 3] = [Terminal::A, Terminal::B, Terminal::C];
-
-/// One phase conductor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub enum Phase {
-    /// L1.
-    L1,
-    /// L2.
-    L2,
-    /// L3.
-    L3,
-}
-
-impl Phase {
-    /// All three, in order.
-    pub const ALL: [Phase; 3] = [Phase::L1, Phase::L2, Phase::L3];
-
-    fn index(self) -> usize {
-        match self {
-            Phase::L1 => 0,
-            Phase::L2 => 1,
-            Phase::L3 => 2,
-        }
-    }
-}
 
 /// How a load is wired.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -196,6 +174,9 @@ pub struct PhaseFlows {
     /// The largest voltage unbalance of any node (negative over positive sequence), per cent;
     /// EN 50160 allows 2 %.
     pub unbalance_percent: f64,
+    /// What a per-phase station RTU reports: each phase current, A, of the transformer and of
+    /// each feeder head, in the order of [`PhaseTruth::station_assets`].
+    pub station: Vec<[f64; 3]>,
 }
 
 /// An AC power flow of one feeder built four-wire: TN-C-S, the busbar's star point solidly
@@ -208,6 +189,8 @@ pub struct PhaseTruth {
     lines: Vec<i64>,
     /// The transformer's rated current, A.
     transformer_rated: f64,
+    /// Feeder heads: index into the lines and rated current, A.
+    heads: Vec<(usize, f64)>,
 }
 
 impl PhaseTruth {
@@ -222,7 +205,19 @@ impl PhaseTruth {
         let u = balanced.spec.v_nom_kv * 1000.0;
         let lines = balanced.template.lines.iter().map(|l| l.id).collect();
         let transformer_rated = balanced.spec.transformer.rating.0 * 1000.0 / (3f64.sqrt() * u);
-        PhaseTruth { balanced, lines, transformer_rated }
+        let bus = &balanced.spec.transformer.node;
+        let heads = balanced.spec.lines.iter().enumerate().filter(|(_, l)| l.from == *bus).map(|(i, l)| (i, l.rating.0 * 1000.0 / (3f64.sqrt() * u))).collect();
+        PhaseTruth { balanced, lines, transformer_rated, heads }
+    }
+
+    /// What the station measures per phase: the transformer, then each feeder head, with its
+    /// rated current per conductor, A.
+    #[must_use]
+    pub fn station_assets(&self) -> Vec<(String, f64)> {
+        let spec = &self.balanced.spec;
+        std::iter::once((spec.transformer.id.clone(), self.transformer_rated))
+            .chain(self.heads.iter().map(|(i, rated)| (spec.lines.get(*i).map_or_else(String::new, |l| l.id.clone()), *rated)))
+            .collect()
     }
 
     /// The step's flows for `loads`.
@@ -276,6 +271,7 @@ impl PhaseTruth {
         let mut neutral_percent: f64 = 0.0;
         let mut trafo = [Complex64::new(0.0, 0.0); 4];
         let mut leaving = 0.0;
+        let mut heads = Vec::with_capacity(self.heads.len());
         for (i, id) in self.lines.iter().enumerate() {
             let p = branches.id.iter().position(|x| x == id).and_then(|k| branches.p_from.get(k)).map_or(0.0, |p| p / 1000.0);
             // Each conductor's current over the line's rating, neutral last.
@@ -286,6 +282,7 @@ impl PhaseTruth {
                 for (sum, t) in trafo.iter_mut().zip(CONDUCTORS) {
                     *sum += solution.current(*id, Side::From, t).unwrap_or_default();
                 }
+                heads.push(PHASES.map(|t| solution.current(*id, Side::From, t).unwrap_or_default().norm()));
             }
             // Loading is current: the mean phase is what a balanced current measurement shows.
             let mean = loading.iter().take(3).sum::<f64>() / 3.0;
@@ -322,6 +319,7 @@ impl PhaseTruth {
             worst: Flows { line: worst_line, transformer: worst_trafo, voltage: worst_v },
             neutral_percent,
             unbalance_percent,
+            station: std::iter::once([trafo[0].norm(), trafo[1].norm(), trafo[2].norm()]).chain(heads).collect(),
         })
     }
 }

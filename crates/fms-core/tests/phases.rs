@@ -77,3 +77,32 @@ fn balanced_days_keep_the_balanced_truth() {
     let p = unbalanced.phases.expect("the four-wire account");
     assert_eq!(unbalanced.with.congested_minutes, p.with.four_wire_minutes, "the day is judged phase by phase");
 }
+
+/// The station's per-phase currents name the asset and the fewest chargers to rotate; carried
+/// out on the four-wire truth without control, the rotation clears the asset.
+#[test]
+fn the_station_proposes_a_rotation_that_clears_the_overload_on_the_truth() {
+    use fms_core::phases::{Phase, Verdict};
+    for seed in 1..=2 {
+        let r = sim::phases(&day(), seed, None).unwrap();
+        let rotate: Vec<_> = r.station.iter().filter(|p| p.assessment.verdict == Verdict::Rotate).collect();
+        assert!(!rotate.is_empty(), "seed {seed}: no rotation proposed: {:?}", r.station);
+        for p in rotate {
+            let rot = p.assessment.rotation.as_ref().unwrap();
+            assert_eq!(rot.from, Phase::L1, "the installers' phase");
+            let check = p.check.as_ref().unwrap();
+            assert_eq!(check.moved.len(), rot.moved());
+            assert!(check.clears(), "seed {seed} {}: {:?}", p.assessment.asset, check.after);
+        }
+        // What the station reported reads back as the same assessments.
+        let again: Vec<_> = r.readings.iter().map(|s| fms_core::phases::assess(s, 0.9, 0.05)).collect();
+        assert_eq!(again, r.station.iter().map(|p| p.assessment.clone()).collect::<Vec<_>>());
+    }
+}
+
+/// The negative control proposes nothing: no conductor is above its rating.
+#[test]
+fn the_symmetric_control_proposes_no_rotation() {
+    let r = sim::phases(&day(), 1, Some(Unbalance::SYMMETRIC)).unwrap();
+    assert!(r.station.iter().all(|p| p.assessment.rotation.is_none() && p.check.is_none()), "{:?}", r.station);
+}
