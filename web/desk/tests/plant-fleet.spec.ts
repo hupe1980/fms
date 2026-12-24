@@ -2,10 +2,10 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { audit, fmsd, reflows } from "./setup";
 
 test("walk a private fleet by page, hand off a case and resume at the same row", async ({ browser }) => {
   const directory = await mkdtemp(join(tmpdir(), "fms-browser-fleet-"));
@@ -20,8 +20,7 @@ test("walk a private fleet by page, hand off a case and resume at the same row",
     example.instruction.plant_id = id;
     await writeFile(join(directory, `${id}.json`), JSON.stringify(example));
   }
-  const daemon = resolve("../../target/release", process.platform === "win32" ? "fmsd.exe" : "fmsd");
-  const server = spawn(daemon, ["serve", "--plant-check-dir", directory, "--port", "0"], {
+  const server = spawn(fmsd, ["serve", "--plant-check-dir", directory, "--port", "0"], {
     env: { ...process.env, FMS_REVIEW_TOKEN: "fleet-browser" },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -43,7 +42,7 @@ test("walk a private fleet by page, hand off a case and resume at the same row",
     await page.goto(base);
     await expect(page).toHaveURL(`${base}/plants`);
     await expect(page.getByRole("heading", { name: "Plant reviews" })).toBeVisible();
-    const list = page.getByRole("navigation", { name: "Available plants" });
+    const list = page.getByRole("region", { name: "Available plants" });
     const count = list.getByRole("status");
     const links = list.getByRole("link");
     const search = list.getByRole("searchbox");
@@ -87,9 +86,8 @@ test("walk a private fleet by page, hand off a case and resume at the same row",
     await expect(links).toHaveCount(1);
     await expect(links).toContainText("PV-51");
     await expect(count).toHaveText("1 matching plant");
-    expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
-    const audit = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-    expect(audit.violations.map((issue) => issue.id)).toEqual([]);
+    await reflows(page);
+    await audit(page);
     await page.goto(pin.href);
     await expect(page.getByRole("heading", { name: "North roof 48" })).toBeVisible();
     pin.searchParams.set("sha256", "0".repeat(64));
@@ -110,7 +108,7 @@ test("walk a private fleet by page, hand off a case and resume at the same row",
 test("a pending or failed directory search cannot substitute another plant", async ({ page }) => {
   const base = process.env.FMS_DEMO_URL ?? "";
   await page.goto(`${base}/plant-check?choose=1`);
-  const list = page.getByRole("navigation", { name: "Available plants" });
+  const list = page.getByRole("region", { name: "Available plants" });
   const search = list.getByRole("searchbox");
   let delivered = () => {};
   const delayed = new Promise<void>((resolve) => {
@@ -136,7 +134,7 @@ test("a pending or failed directory search cannot substitute another plant", asy
   release();
   await delayed;
   await expect(list.getByRole("link")).toContainText("BESS-04");
-  await expect(page.getByRole("navigation", { name: "Compare demo cases" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Compare demo cases" })).toBeVisible();
   await page.route("**/api/v1/plants?q=PV-17", (route) => route.fulfill({ status: 503 }), { times: 1 });
   await search.fill("PV-17");
   await expect(list.getByRole("alert")).toContainText("Plant list unavailable");

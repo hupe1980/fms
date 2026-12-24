@@ -188,11 +188,11 @@ def feeder_trends_demo(binary, directory):
                 row = rows[sample["row_id"]]
                 assert sample["arrived_at"] == row["arrived_at"]
                 if row["event"]["kind"] == "measurement":
-                    assert sample["kw"] == row["event"]["reading"]["total"]
+                    assert sample["value"] == row["event"]["reading"]["total"]
                     assert sample["at"] == row["event"]["at"] and sample["status"] == "observed"
                 else:
-                    assert sample["kw"] is None and sample["status"] == "withdrawn"
-        site_values = [sample["kw"] for sample in site["samples"]]
+                    assert sample["value"] is None and sample["status"] == "withdrawn"
+        site_values = [sample["value"] for sample in site["samples"]]
         assert site_values[3] == 0 and min(v for v in site_values if v is not None) == -11
         assert site_values[9:11] == [None, 2]
 

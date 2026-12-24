@@ -4,6 +4,7 @@ description = "Read IEC 104 stations over IEC 62351-3, follow a shadow proposal,
 weight = 13
 
 [extra]
+seo_title = "IEC 104 telemetry and § 14a limits to the MSB"
 group = "operate"
 +++
 
@@ -11,7 +12,7 @@ group = "operate"
 
 ## Where the data comes from
 
-The grid operator supplies the station and feeder register, topology, equipment ratings and commissioned control assignments. Load the feeder as a version 2 model with empty or omitted `rows`. A second file maps the RTU's common address and information object address (IOA) to an asset or premises in that feeder revision. Measurements arrive over IEC 104. A household EMS may receive limits over a separately commissioned delivery path; it does not supply topology.
+The grid operator supplies the station and feeder register, topology, equipment ratings and commissioned control assignments. Load the feeder as a version 2 model with empty or omitted `rows`. A second file maps the RTU's common address and information object address (IOA) to an asset, a premises or a busbar phase in that feeder revision. Measurements arrive over IEC 104. A household EMS may receive limits over a separately commissioned delivery path; it does not supply topology.
 
 ## Follow an overload in the lab
 
@@ -43,7 +44,11 @@ Open the printed **Telemetry** URL and sign in as `operator` with that password.
 
 ## Inspect recent measurements
 
-The **Active power trend** above the point cards keeps the 8 kW and 25 kW readings even if you open the desk after the rise. **View trend** on a point card shows its channel and source times. **Pause updates** freezes the view while the monitor keeps recording. Reopen the capture to inspect the same rows offline. [Read a signed power trend](@/docs/operator.md#inspect-a-measurement-trend)
+The **Measured trend** above the point cards keeps the 8 kW and 25 kW readings even if you open the desk after the rise. **View trend** on a point card shows its channel and source times. **Pause updates** freezes the view while the monitor keeps recording; every state on screen then says it was true when paused. If the desk loses its feed, live values are hidden until it returns, and what you had opened stays open. Reopen the capture to inspect the same rows offline. [Read a signed power trend](@/docs/operator.md#inspect-a-measurement-trend)
+
+## Watch the open alarms
+
+**Open alarms** lists what the decision core reports and has not withdrawn: a grid state that is not determinable, a shortfall the floors leave, feed-in above a rating, a station whose readings contradict everything else, or a voltage outside 230 V ± 10 %. Each line names the subject, since when, and the evidence record. An alarm asks for a look; it limits nobody. With `--ops-listen`, `fms_open_alarms` carries the count to Prometheus.
 
 ## Explain a proposed limit
 
@@ -69,7 +74,7 @@ target/release/fmsd example voltage-drop --out "$run/west.json"
 target/release/fmsd serve --bundle "$run/west.json" --port 0
 ```
 
-In **Incidents**, open the limit for **ems-west**. **H1** reported 25 kW of active power. FMS estimates **0.9033 p.u. at west-end**, below the **0.928 p.u.** operating threshold, and proposes **13.517 kW** for ems-west with a **4.2 kW** protected floor. Open the node in the feeder topology to see its supply path through **L-west**; the second branch ends at **east-end**. An independent AC power flow on the same inputs gives 0.9031 p.u. at west-end and 1.0000 p.u. at east-end. [pandapower bus results](https://pandapower.readthedocs.io/en/stable/elements/bus.html#result-parameters)
+In **Incidents**, open the limit for **ems-west**. **H1** reported 25 kW of active power. FMS estimates **0.9033 p.u. at west-end**, below the **0.91 p.u.** operating threshold, and proposes **18.66 kW** for ems-west with a **4.2 kW** protected floor. Open the node in the feeder topology to see its supply path through **L-west**; the second branch ends at **east-end**. An independent AC power flow on the same inputs gives 0.9031 p.u. at west-end and 1.0000 p.u. at east-end. [pandapower bus results](https://pandapower.readthedocs.io/en/stable/elements/bus.html#result-parameters)
 
 ![Command evidence for ems-west. The voltage node links to west-end in the same feeder. The panel separates estimated voltage and its threshold from the proposed limit and protected floor.](../../images/voltage-location.png)
 
@@ -109,9 +114,15 @@ The command records its target, floor and expiry; its input references are under
 
 ## Commission a source
 
-The examples use common address 1, IOA 100 for T1 and IOA 101 for H1. Each binding declares W, kW or MW and its import or export sign. Before connecting, the monitor checks unique addresses, unique destinations and the exact feeder and topology revision. One monitor observes one station. A map holds 1 to 512 points, each on a distinct commissioned destination. A feeder model holds one transformer, up to 256 line sections and up to 128 premises.
+The examples use common address 1, IOA 100 for T1 and IOA 101 for H1. Each power binding declares W, kW or MW and its import or export sign. A station that measures its low-voltage busbar adds up to three voltage points, phase to neutral in volts and without a direction. They feed the [voltage-band alarm](@/docs/grid-state.md#voltage-band) and limit nobody:
 
-Send periodic or spontaneous short floating-point active power with time tag (M_ME_TF_1) and good quality. CP56Time2a is read as UTC unless the map sets `"time_zone"`: `"cet-cest"` reads CET, or CEST when the summer-time (SU) flag is set; a fixed offset such as `"+01:00"` applies all year. A tag whose SU flag the station clock could not have written at that instant is refused as `invalid-time`: SU on a UTC or fixed-offset map, SU missing in summer, or a local time skipped by the spring change. `fms-lab iec104-station --tz cet-cest` rehearses a local-time station.
+```json
+{"ca": 1, "ioa": 110, "target": {"busbar": "L1"}, "unit": "V"}
+```
+
+Before connecting, the monitor checks unique addresses, unique destinations and the exact feeder and topology revision. One monitor observes one station. A map holds 1 to 512 points, each on a distinct commissioned destination. A feeder model holds one transformer, up to 256 line sections and up to 128 premises.
+
+Send periodic or spontaneous short floating-point values with time tag (M_ME_TF_1) and good quality. CP56Time2a is read as UTC unless the map sets `"time_zone"`: `"cet-cest"` reads CET, or CEST when the summer-time (SU) flag is set; a fixed offset such as `"+01:00"` applies all year. A tag whose SU flag the station clock could not have written at that instant is refused as `invalid-time`: SU on a UTC or fixed-offset map, SU missing in summer, or a local time skipped by the spring change. `fms-lab iec104-station --tz cet-cest` rehearses a local-time station.
 
 The desk shows the source measurement time and the time the receiver read the point; the capture orders inputs by local admission time. A new unusable observation withdraws the point's previous value, and older or repeated readings cannot refresh it. After a link loss the monitor reconnects after 1 s, doubling up to 60 s, with half of each wait random so that an area's stations do not all return in the same second. It never sends a general interrogation: an untimed reply would withdraw a good reading. Field use needs the operator's commissioned RTU, point list and clock convention. [IEC 60870 protocol implementation](https://github.com/hupe1980/iec60870)
 
@@ -126,7 +137,7 @@ target/release/fmsd monitor --model feeder.json --map map.json --station 127.0.0
   --tls-dir ids/master --tls-server-name station.localhost --capture capture.json --port 0
 ```
 
-![The North station's desk over IEC 62351-3. Below Recording · Station connected, the session reads TLSv1_3, TLS13_AES_256_GCM_SHA384, the post-quantum key exchange X25519MLKEM768 and CN=station; T1 and H1 show fresh 8 kW readings.](../../images/live-telemetry-tls.png)
+![The North station's desk over IEC 62351-3. Below Station connected · Recording, the session reads TLSv1_3, TLS13_AES_256_GCM_SHA384, the post-quantum key exchange X25519MLKEM768 and CN=station; T1 and H1 show fresh 8 kW readings.](../../images/live-telemetry-tls.png)
 
 The desk status names the session, for example `IEC 62351-3 · TLSv1_3 · TLS13_AES_256_GCM_SHA384 · X25519MLKEM768 · CN=station`, or the reason the last handshake was refused, before any IEC 104 frame. Plain IEC 104 is accepted only to a numeric loopback address, such as the local end of a protected forward. The monitor only receives: its session has no way to send a command. [Profile deviations](https://docs.rs/iec60870/0.6.0/iec60870/tls/index.html)
 
@@ -165,6 +176,8 @@ target/release/fms-lab msb-peer --tls-dir msb-ids/msb &
 target/release/fmsd monitor --model feeder.json --map map.json --station 127.0.0.1:2404 \
   --capture capture.json --msb msb-ids/controller/msb.json --port 0
 ```
+
+To keep deciding and sending when a machine fails, run three nodes: [Failover](@/docs/failover.md).
 
 A field destination is a commissioning decision taken by people: the MSB's address, its SM-PKI roots and the certificate it answers with.
 

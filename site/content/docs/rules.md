@@ -4,13 +4,22 @@ description = "BNetzA BK6-22-300 and the VDE FNN Hinweise as FMS executes them, 
 weight = 32
 
 [extra]
+seo_title = "BNetzA BK6-22-300 and VDE FNN rules, clause by clause"
 group = "engine"
 +++
 
 Every number below is a field of a `RuleSet` and covered by a test. A rule set is dated data:
-`bk6-22-300/netzorientiert` applies from 1 January 2024, and every command records the rule set
-it was made under. Because a rule set is configuration, and configuration can be edited,
-`RuleSet::validate` refuses any value outside the legal bounds.
+every command records the edition it was made under, and a recording replays under that edition.
+Because a rule set is configuration, and configuration can be edited, `RuleSet::validate` refuses
+any value outside the legal bounds.
+
+| Edition | Valid from | Voltage control acts below |
+|---|---|---|
+| `bk6-22-300/netzorientiert/fnn-2025-03` (current) | 1 March 2025 | 0.91 p.u. (−9 %) |
+| `bk6-22-300/netzorientiert` | 1 January 2024 | 0.928 p.u. (−7.2 %) |
+
+The first edition took the −8 % of FNN Hinweis 2c for the whole permitted voltage drop. It is 80 %
+of the 10 % that DIN EN 50160 permits. The current edition corrects that; new decisions use it.
 
 ## Who is controllable
 
@@ -58,7 +67,9 @@ to it, and the command records that it was.
   new decision. `fms timing` reads the delays from the evidence log.
   [Runnable timing exercise](@/docs/protocol-lab.md#rehearse-a-delayed-grid-result)
 - **Trigger** (FNN Hinweis 2c). The grid operator may act from 80 % of the permissible loading
-  or voltage drop. FMS acts at 90 % by default and aims 5 % below that.
+  (temperature-dependent) or of the permitted voltage drop, which is −8 % of nominal. FMS acts at
+  90 % by default, for voltage at −9 %, and a rule set that acts earlier than −8 % is refused. For
+  loading it aims 5 % below the trigger.
 - **Präventiv** (Ziff. 10.5). Planning data are allowed only where netzorientierte control is
   not yet possible:
   - at most two hours per day;

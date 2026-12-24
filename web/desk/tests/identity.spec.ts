@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { audit } from "./setup";
 
 // Behind the operator's authenticating proxy, which names the person in X-Forwarded-User.
 test.use({
@@ -15,8 +15,7 @@ for (const width of [1280, 320]) {
     const banner = page.getByRole("banner");
     await expect(banner).toContainText("Signed in as Jana Schulz");
     await expect(banner.getByTitle("Signed in as Jana Schulz")).toBeVisible();
-    const scan = await new AxeBuilder({ page }).include("header").analyze();
-    expect(scan.violations).toEqual([]);
+    await audit(page, "header");
   });
 }
 

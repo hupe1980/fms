@@ -1,10 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { areas, audit, lab, reflows } from "./setup";
 
 function rehearsal(missed = false): Buffer {
-  const lab = resolve("../../target/release", process.platform === "win32" ? "fms-lab.exe" : "fms-lab");
   const result = spawnSync(lab, ["openadr-site-cap", ...(missed ? ["--missed"] : [])], { timeout: 30000 });
   expect(result.status, result.stderr.toString()).toBe(0);
   return result.stdout;
@@ -15,18 +13,16 @@ test.use({ baseURL: process.env.FMS_DEMO_URL });
 test("review measured and missed OpenADR responses from the lab at 320px", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 820 });
   await page.goto("/");
-  const profile = page.getByRole("link", { name: "OpenADR rehearsal" });
+  const profile = (await areas(page)).getByRole("link", { name: "OpenADR rehearsal" });
   await profile.focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/control-profile$/);
   await page.reload();
   const picker = page.getByLabel("Open a rehearsal recording");
   const uploads: string[] = [];
-  // Chromium may first fetch the embedded font when the recording adds meter text.
-  // The header may ask again who is signed in. Neither request carries the recording.
-  const allowed = ["/assets/geist-latin-wght-normal.woff2", "/api/v1/session"].map(
-    (p) => new URL(p, page.url()).href,
-  );
+  // The frame may ask again who is signed in and which feeder is loaded. Neither request carries
+  // the recording.
+  const allowed = ["/api/v1/feeder", "/api/v1/session"].map((p) => new URL(p, page.url()).href);
   page.on("request", (request) => {
     if (request.method() !== "GET" || !allowed.includes(request.url())) uploads.push(request.url());
   });
@@ -50,15 +46,14 @@ test("review measured and missed OpenADR responses from the lab at 320px", async
     }
     await expect(rows.nth(1)).toContainText(`Requested ceiling · ${expected.cap_kw} kW`);
     await expect(rows.nth(2)).toContainText("Target draw matches its baseline");
-    const trace = evidence.getByText("Protocol identifiers and versions");
+    const trace = evidence.locator("summary").filter({ hasText: "Protocol identifiers and versions" });
     await trace.focus();
     await page.keyboard.press("Enter");
     await expect(evidence.getByText(expected.event_id, { exact: true })).toBeVisible();
     await expect(evidence.getByText(expected.report_id, { exact: true })).toBeVisible();
-    expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+    await reflows(page);
   }
-  const audit = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-  expect(audit.violations.map((violation) => violation.id)).toEqual([]);
+  await audit(page);
   expect(uploads).toEqual([]);
 });
 

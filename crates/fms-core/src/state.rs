@@ -9,9 +9,14 @@
 //! An Ortsnetzstation measurement whose normalised innovation against everything else exceeds
 //! [`BAD_DATA_SIGMA`] is refused as bad data before it is used: one lying sensor cannot cause a
 //! reduction. Smart-meter values are checked for plausibility against the connection's fuse.
+//!
+//! The voltages that decide a limit count from a busbar at nominal ([`Snapshot::voltage`]). Where
+//! the station also reports its busbar per phase, [`Snapshot::supply_voltage`] gives what the
+//! customer gets. That one raises an alarm and never causes a limit.
 
 use crate::grid::{AssetRef, Topology};
-use crate::model::{Connection, ConnectionId};
+use crate::model::{Connection, ConnectionId, NodeId};
+use crate::phases::Phase;
 use crate::rules::RuleSet;
 use crate::units::Kw;
 use jiff::Timestamp;
@@ -20,6 +25,13 @@ use std::collections::BTreeMap;
 
 /// A transformer measurement further than this many standard deviations from the rest is refused.
 pub const BAD_DATA_SIGMA: f64 = 5.0;
+
+/// The voltage band customers are owed, as a share of nominal: ±10 % (DIN EN 50160; VDE FNN
+/// Hinweis 2e §4.1 names 230 V ±10 % at any node and on every phase).
+pub const VOLTAGE_BAND: f64 = 0.10;
+
+/// Standard deviation of a busbar voltage reading, p.u.: a class 0.5 meter.
+const BUSBAR_SIGMA: f64 = 0.005;
 
 /// What a meter reported.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -42,6 +54,13 @@ pub enum Reading {
         /// Active power through it, towards the loads.
         total: Kw,
     },
+    /// One phase of the low-voltage busbar, measured at the Ortsnetzstation.
+    Busbar {
+        /// The phase.
+        phase: Phase,
+        /// Phase to neutral, V.
+        volts: f64,
+    },
 }
 
 /// One measurement.
@@ -62,10 +81,19 @@ pub struct Profile {
     pub connection: ConnectionId,
     /// Expected net consumption.
     pub total: Kw,
-    /// Standard deviation of that expectation.
+    /// Standard deviation of that expectation: what this connection alone may be off by.
     pub sigma: Kw,
+    /// What every connection of the feeder is off by together, signed, at one standard deviation:
+    /// a quarter of the expected feed-in, for example, because clouds and a voltage dip meet every
+    /// inverter at once. Zero, the default, treats all errors as independent.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub shared: Kw,
     /// Expected SteuVE consumption, unconstrained.
     pub steuve: Kw,
+}
+
+fn is_zero(kw: &Kw) -> bool {
+    *kw == Kw::ZERO
 }
 
 /// How an estimate was determined.
@@ -117,7 +145,7 @@ impl std::fmt::Display for Rejection {
         match self {
             Self::UnknownConnection => f.write_str("Unknown electrical connection."),
             Self::UnknownAsset => f.write_str("Unknown grid asset."),
-            Self::Implausible => f.write_str("Power is outside the accepted range."),
+            Self::Implausible => f.write_str("The value is outside the accepted range."),
             Self::InconsistentShare => f.write_str("The controlled load is inconsistent with the total power."),
             Self::FromTheFuture => f.write_str("Measurement time is after receipt."),
             Self::BadData { sigma } => write!(f, "The asset reading differs from the grid estimate by {} standard deviations.", sigma.abs()),
@@ -147,6 +175,8 @@ pub struct Snapshot {
     pub loads: BTreeMap<ConnectionId, Load>,
     /// Asset measurements used: source, time, asset.
     pub assets: Vec<(String, Timestamp, String)>,
+    /// The station's busbar, p.u. of nominal per phase; `None` where no fresh reading arrived.
+    pub busbar: [Option<f64>; 3],
     ids: Vec<ConnectionId>,
     mean: Vec<f64>,
     /// Row-major covariance, `n × n`.
@@ -203,15 +233,26 @@ impl Snapshot {
         Estimate { mean: mean + losses, sd: var.sqrt(), quality: self.quality_of(&weights) }
     }
 
-    /// The voltage at a node.
+    /// The voltage at a node with the busbar at nominal: how far the feeder itself lowers it.
+    /// Decisions rest on this one.
     #[must_use]
-    pub fn voltage(&self, topo: &Topology, conns: &BTreeMap<ConnectionId, Connection>, node: &crate::model::NodeId) -> Estimate {
+    pub fn voltage(&self, topo: &Topology, conns: &BTreeMap<ConnectionId, Connection>, node: &NodeId) -> Estimate {
         let s = |id: &ConnectionId| conns.get(id).map_or(0.0, |c| topo.voltage_sensitivity(node, &c.node));
         let weights = self.weights(s);
         let (dv, var) = self.mean_var(&weights);
         // The loss flow along the path drops voltage too.
         let dv_loss = topo.loss_voltage_drop(node, &self.losses_below);
         Estimate { mean: 1.0 + dv - dv_loss, sd: var.sqrt(), quality: self.quality_of(&weights) }
+    }
+
+    /// What the customers at a node get on one phase: the measured busbar less the feeder's drop,
+    /// which the balanced model takes to be the same on every phase. `None` without a fresh
+    /// reading of that phase. For the operator; no limit rests on it.
+    #[must_use]
+    pub fn supply_voltage(&self, topo: &Topology, conns: &BTreeMap<ConnectionId, Connection>, node: &NodeId, phase: Phase) -> Option<Estimate> {
+        let bus = self.busbar.get(phase.index()).copied().flatten()?;
+        let e = self.voltage(topo, conns, node);
+        Some(Estimate { mean: bus + e.mean - 1.0, sd: e.sd.hypot(BUSBAR_SIGMA), quality: e.quality })
     }
 
     fn quality_of(&self, weights: &[f64]) -> Quality {
@@ -280,6 +321,14 @@ pub fn plausible(m: &Measurement, conns: &BTreeMap<ConnectionId, Connection>, no
                 Err(Rejection::Implausible)
             }
         }
+        // A dead phase is a fault for the protection, not a voltage to subtract a drop from.
+        Reading::Busbar { volts, .. } => {
+            if volts.is_finite() && *volts > 0.0 {
+                Ok(())
+            } else {
+                Err(Rejection::Implausible)
+            }
+        }
     }
 }
 
@@ -293,6 +342,8 @@ pub struct Inputs<'a> {
     pub meters: &'a BTreeMap<ConnectionId, Measurement>,
     /// Latest plausible measurement per asset.
     pub assets: &'a BTreeMap<String, Measurement>,
+    /// Latest plausible busbar reading per phase.
+    pub busbar: &'a BTreeMap<Phase, Measurement>,
     /// Current profiles.
     pub profiles: &'a BTreeMap<ConnectionId, Profile>,
     /// Parameters.
@@ -323,6 +374,7 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<RejectedAsset>
         at: now,
         loads: BTreeMap::new(),
         assets: Vec::new(),
+        busbar: [None; 3],
         ids: ids.clone(),
         mean: vec![0.0; n],
         cov: vec![0.0; n * n],
@@ -360,6 +412,16 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<RejectedAsset>
             *source = Some(m);
         }
     }
+    // What the unmetered connections are off by together. A metered one is known, so its reading
+    // tells nothing of its neighbours: one lying meter cannot move the rest of the feeder.
+    let shared: Vec<f64> = ids.iter().zip(&metered).map(|(id, m)| if m.is_some() { 0.0 } else { i.profiles.get(id).map_or(0.0, |p| p.shared.0) }).collect();
+    for (k, a) in shared.iter().enumerate().filter(|(_, a)| **a != 0.0) {
+        for (j, b) in shared.iter().enumerate() {
+            if let Some(c) = snap.cov.get_mut(k * n + j) {
+                *c += a * b;
+            }
+        }
+    }
     // A measurement at the sending end of an asset includes the losses beyond it; the loads are
     // what is left once those losses — predicted from the state so far — are taken off.
     let pre_losses = losses(i.topology, i.connections, &snap);
@@ -394,6 +456,11 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<RejectedAsset>
         }
     }
 
+    for m in i.busbar.values().filter(fresh) {
+        let Reading::Busbar { phase, volts } = &m.reading else { continue };
+        *phase.slot(&mut snap.busbar) = Some(volts / nominal_volts(i.topology));
+    }
+
     for (k, id) in ids.iter().enumerate() {
         let Some(c) = i.connections.get(id) else { continue };
         let profile = i.profiles.get(id);
@@ -406,6 +473,7 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<RejectedAsset>
                 let (total, steuve) = match &m.reading {
                     Reading::Connection { total, steuve, .. } => (*total, *steuve),
                     Reading::Asset { total, .. } => (*total, None),
+                    Reading::Busbar { .. } => (Kw::ZERO, None),
                 };
                 // Without a separately metered share, the SteuVE are assumed to draw what the
                 // profile expects of them (or their nominal power without a profile), capped by the total.
@@ -431,6 +499,12 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<RejectedAsset>
     }
     snap.losses_below = losses(i.topology, i.connections, &snap);
     (snap, rejected)
+}
+
+/// Nominal voltage phase to neutral, V: 230 V in a 400 V grid, as the band is defined, not 400/√3.
+#[must_use]
+pub fn nominal_volts(topo: &Topology) -> f64 {
+    topo.spec().v_nom_kv * 230.0 / 0.4
 }
 
 /// The second-order loss correction at the posterior mean flows.

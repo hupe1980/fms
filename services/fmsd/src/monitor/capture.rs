@@ -25,6 +25,11 @@ impl Capture {
         Ok(Self { path, document, rows: 0, created: false })
     }
 
+    /// A copy of a journal that stands elsewhere: rebuilt at every start, so it replaces the last.
+    pub(super) fn derived(path: PathBuf, model: &Map<String, Value>) -> Result<Self> {
+        Ok(Self { created: true, ..Self::new(path, model)? })
+    }
+
     pub(super) fn append(&mut self, row: &Row) -> Result<()> {
         let bytes = serde_json::to_vec(row)?;
         if self.rows == MAX_ROWS || self.document.len() + bytes.len() + 3 > MAX_BYTES as usize {

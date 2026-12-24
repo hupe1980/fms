@@ -147,3 +147,22 @@ fn a_dark_station_below_fnn_table_1_limits_nobody_and_says_so_once() {
         assert_eq!(r.with.congested_minutes, r.without.congested_minutes, "seed {seed}: nothing done, nothing changed");
     }
 }
+
+/// A voltage dip trips every inverter at once. A forecast that says nothing of a shared error calls
+/// the station's true reading bad data and the state not determinable. One that does follows it.
+/// Nobody is limited either way.
+#[test]
+fn a_voltage_dip_limits_nobody() {
+    let day = sim::day("voltage-dip").unwrap();
+    let alone = sim::Day { shared_pv: 0.0, ..day.clone() };
+    for seed in 1..=3 {
+        let blind = sim::run(&alone, seed).unwrap().report;
+        assert!(blind.commands.is_empty(), "seed {seed}: {:?}", blind.commands);
+        assert!(blind.rejected > 0, "seed {seed}: the dip was not seen as bad data");
+        assert_eq!(blind.alarms.get("not-determinable"), blind.alarms.get("determinable"), "seed {seed}: {:?}", blind.alarms);
+
+        let sees = sim::run(&day, seed).unwrap().report;
+        assert!(sees.commands.is_empty(), "seed {seed}: {:?}", sees.commands);
+        assert_eq!((sees.rejected, sees.alarms.get("not-determinable")), (0, None), "seed {seed}: {:?}", sees.alarms);
+    }
+}

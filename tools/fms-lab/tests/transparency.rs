@@ -6,7 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
-use factlog::transparency::{Checkpoint, Publisher};
+use factlog::transparency::{Checkpoint, Publisher, log_vkeys};
 use factlog::{Fact, Journal, SigningKey};
 use fms_core::evidence::Log;
 use fms_core::sim;
@@ -35,8 +35,8 @@ fn one_intervention_is_proven_offline_without_the_rest_of_the_log() {
     let proof = journal.tree().tlog_proof(seq, &note).unwrap();
     let line = journal.record(seq).unwrap().into_line().unwrap();
 
-    // The recipient holds only the log's origin and public key, the line and the proof.
-    let trusted = Checkpoint::verify(note.as_str(), ORIGIN, key.public_key()).unwrap();
+    // The recipient holds only the log's verifier keys, the line and the proof.
+    let trusted = Checkpoint::verify(note.as_str(), &log_vkeys(ORIGIN, &key).unwrap()).unwrap();
     trusted.verify_proof(seq, &line, &proof).unwrap();
     assert!(String::from_utf8_lossy(&line).contains("command"), "the disclosed line is the limit");
 
@@ -48,8 +48,8 @@ fn one_intervention_is_proven_offline_without_the_rest_of_the_log() {
     edited[digit] = if edited[digit] == b'9' { b'8' } else { b'9' };
     assert!(trusted.verify_proof(seq, &edited, &proof).is_err());
     // Nor under another log's key.
-    let stranger = SigningKey::generate().unwrap().public_key();
-    assert!(Checkpoint::verify(note.as_str(), ORIGIN, stranger).is_err());
+    let stranger = SigningKey::generate().unwrap();
+    assert!(Checkpoint::verify(note.as_str(), &log_vkeys(ORIGIN, &stranger).unwrap()).is_err());
 }
 
 #[test]
@@ -67,7 +67,10 @@ fn a_later_checkpoint_proves_the_log_only_grew() {
     let new = journal.checkpoint(&mut publisher).unwrap();
     let proof = journal.consistency_proof(old.size(), new.size()).unwrap();
 
-    let (old, new) = (Checkpoint::verify(old.as_str(), ORIGIN, key.public_key()).unwrap(), Checkpoint::verify(new.as_str(), ORIGIN, key.public_key()).unwrap());
+    let (old, new) = (
+        Checkpoint::verify(old.as_str(), &log_vkeys(ORIGIN, &key).unwrap()).unwrap(),
+        Checkpoint::verify(new.as_str(), &log_vkeys(ORIGIN, &key).unwrap()).unwrap(),
+    );
     assert!(new.size() > old.size());
     new.verify_extension(&old, &proof).unwrap();
     // Read backwards, the same proof shows nothing.

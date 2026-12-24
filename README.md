@@ -6,7 +6,7 @@ FMS is a Flexibilitätsmanagementsystem for distribution grid operators. It esti
 
 ![The operator desk with the incident register searched to H304c: a confirmed power limit of 7.56 kW at its protected floor, with the estimated load, the decision threshold and the rule set behind it.](site/static/images/operator-desk.png)
 
-![Live IEC 104 telemetry for the North station over IEC 62351-3: TLS 1.3 with post-quantum key exchange and the station's certificate subject, fresh 8 kW readings for T1 and H1, and the first sample in the active power trend.](site/static/images/live-telemetry-tls.png)
+![Live IEC 104 telemetry for the North station over IEC 62351-3: TLS 1.3 with post-quantum key exchange and the station's certificate subject, fresh 8 kW readings for T1 and H1, and the first sample in the measured trend.](site/static/images/live-telemetry-tls.png)
 
 ## Try it from source
 
@@ -17,7 +17,7 @@ cargo run --locked --release -p fms -- sim cold-snap
 cargo run --locked --release -p fmsd -- serve --demo feeder-trends --port 0
 ```
 
-The first command compares the same synthetic feeder day with and without control. The second prints the local operator desk URL. Open **View active power trend** to inspect the station and premises readings. [Getting started](https://hupe1980.github.io/fms/docs/getting-started/)
+The first command compares the same synthetic feeder day with and without control. The second prints the local operator desk URL. Open **View measured trend** to inspect the station and premises readings. [Getting started](https://hupe1980.github.io/fms/docs/getting-started/)
 
 With Docker instead, `just demo` serves the desk at http://127.0.0.1:8787/.
 
@@ -26,7 +26,7 @@ With Docker instead, `just demo` serves the desk at http://127.0.0.1:8787/.
 | Component | Purpose |
 |---|---|
 | [fms-core](https://github.com/hupe1980/fms/tree/main/crates/fms-core) | The decision core: estimation, Mindestleistung floors, limits and the evidence log. Pure: no socket, file or clock |
-| [fms](https://github.com/hupe1980/fms/tree/main/crates/fms) | The command line: simulate feeders; benchmark the estimate against AC power flow and the day-ahead forecast against Chronos-2; verify, time, prove and sign evidence; report and document measures; propose phase rotations |
+| [fms](https://github.com/hupe1980/fms/tree/main/crates/fms) | The command line: simulate feeders; benchmark the estimate against AC power flow and the day-ahead forecast against Chronos-3; verify, time, prove and sign evidence; report and document measures; plan and check phase rotations; compute operating envelopes |
 | [fms-adapters](https://github.com/hupe1980/fms/tree/main/crates/fms-adapters) | Feeder import, IEC 104 telemetry with IEC 62351-3, Control Measures (with a signing mTLS sender) and OpenADR |
 | [fms-events](https://github.com/hupe1980/fms/tree/main/crates/fms-events) | fms's event types, classifications and JSON Schemas; CloudEvents envelopes. `no_std` without features |
 | [fms-service](https://github.com/hupe1980/fms/tree/main/crates/fms-service) | What a daemon beside fms needs: secrets, Standard Webhooks, probes and metrics, an inbox, an access gate, a clock |

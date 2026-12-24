@@ -2,7 +2,7 @@
 use crate::Style;
 use clap::Subcommand;
 use fms_core::engine::Output;
-use fms_core::phases::Verdict;
+use fms_core::phases::{Assessment, Verdict};
 use fms_core::sim::{self, Accuracy, Day, STEPS_PER_DAY, Shape};
 use fms_core::state::MeteringSetup;
 use jiff::civil::Date;
@@ -52,9 +52,8 @@ pub enum Command {
     /// The balanced view against the four-wire truth (gridflow, TN-C-S): minutes a conductor or
     /// a phase voltage is out of limits while the mean phase is not, which observation would
     /// have seen them, and what reading the station's worst phase or rotating the phases does.
-    /// Then, asset by asset, the rotation the station's per-phase currents propose, carried out
-    /// on the truth. Exit 1 if the station sees a phase-only overload that no proposed rotation
-    /// clears.
+    /// Then the rotation planned from the station's per-phase currents and the chargers' measured
+    /// phases, carried out on the truth. Exit 1 if it leaves an overload only one conductor sees.
     Phases {
         /// The reference day.
         #[arg(long, default_value = "single-phase-evening")]
@@ -68,13 +67,58 @@ pub enum Command {
         /// Print the reports as JSON, each household's wiring included.
         #[arg(long)]
         json: bool,
-        /// Write each seed's per-phase station currents without control here, as
-        /// `station-seed<N>.csv` for `fms rotation`.
+        /// Write each seed's files for `fms rotation` here: `station-seed<N>.csv` without control,
+        /// `moved-seed<N>.csv` after the moves, and the register `chargers-seed<N>.csv`.
         #[arg(long)]
         export: Option<PathBuf>,
     },
-    /// Day-ahead feeder-head load forecasts scored with probcast: fms's calendar profile against
-    /// naive-day, naive-week and climatology, and an open model's forecasts when given (AI20).
+    /// The estimator on households somebody measured, per phase, that no profile has seen: errors
+    /// in volts against the mean phase, each phase and the customer's meter; and what the
+    /// station's phases say.
+    Households {
+        /// CSV `timestamp_utc,station_l1,station_l2,station_l3,<house>_l1,…`: volts at the station,
+        /// watts at the houses (`scripts/wpuq-excerpt.py`).
+        file: PathBuf,
+        /// Where the measurements come from, printed with every result.
+        #[arg(long)]
+        source: String,
+        /// The seed of the synthetic feeder.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Print the reports as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The weakest fault at each branch's end, on the grid and on inverters: does the fuse melt,
+    /// and would fms take the current for load? Exit 1 if it would.
+    Faults {
+        /// The feeder seed.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Print the faults as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Operating envelopes for an aggregator on an unbalanced feeder: one number per connection
+    /// (box) against the limits themselves (polytope), each checked by an exact power flow, and an
+    /// evening with a station request, judged by delivery and rebound. Exit 1 if an envelope lets
+    /// an unsafe point through.
+    Envelope {
+        /// Seeds (feeders).
+        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u64).range(1..=20))]
+        seeds: u64,
+        /// What the station asks for from 18:00 to 20:00: the share of the transformer's rating.
+        #[arg(long, default_value_t = 0.5, value_parser = share)]
+        cap: f64,
+        /// Print the comparisons as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Write each feeder's 19:00 envelope here as JSON, for an aggregator.
+        #[arg(long, value_name = "DIR")]
+        export: Option<PathBuf>,
+    },
+    /// Day-ahead feeder-head load forecasts scored with probcast: fms's forecast against
+    /// probcast's baselines, and an open model's recorded forecasts when given.
     /// Ranks by weighted interval score; prints peak error and 80 % coverage. Exit 1 if an open
     /// model was given and fms does not beat it.
     Forecast {
@@ -85,11 +129,11 @@ pub enum Command {
         /// (`scripts/chronos-baseline.py`); one per `--load`, in order.
         #[arg(long = "open-model")]
         open_model: Vec<PathBuf>,
-        /// The feeder's hourly weather, `timestamp_utc,temperature_c,radiation_w_m2`
-        /// (`scripts/feederbw-excerpt.py --weather`); one per `--load`, in order. fms corrects its
-        /// profile for it; give the open model the same weather for a fair comparison.
-        #[arg(long = "weather")]
-        weather: Vec<PathBuf>,
+        /// The region's hourly weather as forecast, `timestamp_utc,available_at,temperature_c,radiation_w_m2`
+        /// (`scripts/day-ahead-weather.py`). No model reads a value before it was available; give
+        /// the open model the same file.
+        #[arg(long)]
+        weather: Option<PathBuf>,
         /// Print the ranking as JSON.
         #[arg(long)]
         json: bool,
@@ -162,7 +206,10 @@ pub fn run(cmd: Command, st: &Style) -> Result<ExitCode, String> {
         Command::Accuracy { day, seeds, power_factor, json } => accuracy(&day, seeds, power_factor, json, st),
         Command::Baseline { day, seed, json } => baseline(&day, seed, json, st),
         Command::Phases { day, seeds, symmetric, json, export } => phases(&day, seeds, symmetric, json, export.as_deref(), st),
-        Command::Forecast { loads, open_model, weather, json } => crate::forecast::run(&loads, &open_model, &weather, json, st),
+        Command::Households { file, source, seed, json } => crate::four_wire::households(&file, &source, seed, json, st),
+        Command::Faults { seed, json } => crate::four_wire::faults(seed, json, st),
+        Command::Envelope { seeds, cap, json, export } => crate::four_wire::envelope(seeds, cap, json, export.as_deref(), st),
+        Command::Forecast { loads, open_model, weather, json } => crate::forecast::run(&loads, &open_model, weather.as_deref(), json, st),
         Command::Feeder { load, meta, feeder, transformer_kva, seed, out } => feeder_run(&load, &meta, feeder, transformer_kva, seed, &out, st),
     }
 }
@@ -302,6 +349,11 @@ type Head = Box<[f64; STEPS_PER_DAY]>;
 /// Five-minute means per local day; a day joins the run when at least 90 % of its intervals hold
 /// a measurement, and an empty interval repeats the one before. Returns the days and the
 /// intervals filled that way.
+/// A share above 0 and up to 1.
+fn share(s: &str) -> Result<f64, String> {
+    s.parse::<f64>().ok().filter(|v| *v > 0.0 && *v <= 1.0).ok_or_else(|| "expected a share above 0 and up to 1".into())
+}
+
 fn days_of(rows: &[(Timestamp, f64)]) -> (Vec<(Date, Head)>, Vec<Date>, usize) {
     let tz = fms_core::time::berlin();
     let (Some(first), Some(last)) = (rows.first(), rows.last()) else { return (Vec::new(), Vec::new(), 0) };
@@ -311,6 +363,14 @@ fn days_of(rows: &[(Timestamp, f64)]) -> (Vec<(Date, Head)>, Vec<Date>, usize) {
     let mut i = 0;
     while day <= end {
         let Ok(start) = day.to_zoned_datetime(tz.clone()).map(|z| z.timestamp()) else { break };
+        let Ok(next) = day.tomorrow() else { break };
+        // A simulated day has 24 hours: the two of a clock change are left out, not bent.
+        let hours = next.to_zoned_datetime(tz.clone()).map(|z| z.timestamp().duration_since(start).as_hours());
+        if hours.ok() != Some(24) {
+            skipped.push(day);
+            day = next;
+            continue;
+        }
         let mut head = Box::new([0.0; STEPS_PER_DAY]);
         let (mut have, mut gaps, mut prev) = (0, 0, None);
         for (s, slot) in head.iter_mut().enumerate() {
@@ -344,7 +404,6 @@ fn days_of(rows: &[(Timestamp, f64)]) -> (Vec<(Date, Head)>, Vec<Date>, usize) {
         } else {
             skipped.push(day);
         }
-        let Some(next) = day.tomorrow().ok() else { break };
         day = next;
     }
     (out, skipped, filled)
@@ -396,6 +455,8 @@ fn feeder_run(load: &Path, meta: &Path, feeder: Option<u32>, transformer_kva: f6
             lying: false,
             loss: 0.0,
             phases: None,
+            dip: None,
+            shared_pv: sim::SHARED_PV,
         };
         let run = sim::run_measured(&day, seed, head).map_err(|e| e.to_string())?;
         let r = &run.report;
@@ -528,15 +589,16 @@ fn phases(day: &str, seeds: u64, symmetric: bool, json: bool, export: Option<&Pa
     if let Some(dir) = export {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         for r in &reports {
-            let path = dir.join(format!("station-seed{}.csv", r.seed));
-            std::fs::write(&path, fms_core::phases::to_csv(&r.readings)).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut files = vec![("station", fms_core::phases::to_csv(&r.readings)), ("chargers", fms_core::rotation::chargers_to_csv(&r.chargers))];
+            files.extend(r.rotation.as_ref().map(|c| ("moved", fms_core::phases::to_csv(&c.readings))));
+            for (name, text) in files {
+                let path = dir.join(format!("{name}-seed{}.csv", r.seed));
+                std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
         }
     }
-    let proposals: Vec<(u64, &sim::StationProposal)> = reports.iter().flat_map(|r| r.station.iter().map(move |p| (r.seed, p))).collect();
-    let open = |p: &sim::StationProposal| {
-        matches!(p.assessment.verdict, Verdict::Rotate | Verdict::Reinforce) && !p.check.as_ref().is_some_and(sim::RotationCheck::clears)
-    };
-    let unresolved = proposals.iter().filter(|(_, p)| open(p)).count();
+    let needs = |a: &Assessment| matches!(a.verdict, Verdict::Rotate | Verdict::Reinforce);
+    let unresolved = reports.iter().filter(|r| r.station.iter().any(needs) && !r.rotation.as_ref().is_some_and(sim::RotationCheck::clears)).count();
     let code = if unresolved == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     if json {
         println!("{}", serde_json::to_string_pretty(&reports).map_err(|e| e.to_string())?);
@@ -609,33 +671,26 @@ fn phases(day: &str, seeds: u64, symmetric: bool, json: bool, export: Option<&Pa
     }
 
     println!();
-    println!("{}", st.bold("Rotation · proposed from the station's per-phase currents, carried out on the truth without control"));
-    let needing: Vec<&(u64, &sim::StationProposal)> =
-        proposals.iter().filter(|(_, p)| matches!(p.assessment.verdict, Verdict::Rotate | Verdict::Reinforce)).collect();
-    if needing.is_empty() {
+    println!("{}", st.bold("Rotation · planned from the station's per-phase currents and each charger's phase, carried out on the truth without control"));
+    if !reports.iter().flat_map(|r| &r.station).any(needs) {
         println!("{}", st.good("No station asset has a conductor above its rating that the balanced view does not see."));
     }
-    for (seed, p) in needing {
-        let a = &p.assessment;
-        let head = format!(
-            "{seed:<4} {:<6} L1/L2/L3 {:.0}/{:.0}/{:.0} %, {:.0} min phase-only",
-            a.asset, a.peak_percent[0], a.peak_percent[1], a.peak_percent[2], a.phase_only_minutes
-        );
-        let tail = match (&a.rotation, &p.check) {
-            (Some(r), Some(c)) if c.clears() => {
-                st.good(&format!("{r} → worst conductor {:.0} % in the truth ✓", c.after.peak_percent.iter().copied().fold(0.0, f64::max)))
-            }
-            (Some(r), Some(c)) => st.bad(&format!(
-                "{r} → {:.0} min left at {:.0} % ✗: the {} chargers moved (of {} on {} behind the asset) did not all charge in those minutes",
-                c.after.phase_only_minutes + c.after.balanced_minutes,
-                c.after.peak_percent.iter().copied().fold(0.0, f64::max),
-                c.moved.len(),
-                c.available,
-                r.from
-            )),
-            _ => st.bad("reinforce: no rotation of at most 12 chargers clears it"),
-        };
-        println!("{head}  {tail}");
+    let peaks = |a: &Assessment| a.peak_percent.map(|p| format!("{p:.0}")).join("/");
+    for r in &reports {
+        for a in r.station.iter().filter(|a| needs(a)) {
+            let step = r.rotation.iter().flat_map(|c| &c.plan).find(|p| p.asset == a.asset);
+            let what =
+                step.map_or_else(|| format!("reinforce: no rotation of at most {} chargers clears it", fms_core::phases::MAX_MOVES), |p| p.step.to_string());
+            let after = r.rotation.iter().flat_map(|c| &c.after).find(|x| x.asset == a.asset).unwrap_or(a);
+            let outcome = format!("{} %, {:.0} min phase-only", peaks(after), after.phase_only_minutes);
+            println!("{:<4} {:<6} L1/L2/L3 {} %, {:.0} min phase-only  {what}", r.seed, a.asset, peaks(a), a.phase_only_minutes);
+            println!(
+                "{:<4} {:<6} → {}",
+                "",
+                "",
+                if after.phase_only_minutes > 0.0 { st.bad(&format!("{outcome} ✗")) } else { st.good(&format!("{outcome} ✓")) }
+            );
+        }
     }
     println!();
     for line in fms_core::phases::ASSUMPTIONS {
@@ -646,7 +701,7 @@ fn phases(day: &str, seeds: u64, symmetric: bool, json: bool, export: Option<&Pa
         st.dim(&format!("⚠ engineering judgement: the truth earths the neutral at each customer through {} Ω.", first.phases.customer_earthing_ohm))
     );
     if let Some(dir) = export {
-        println!("{}", st.dim(&format!("Station currents written to {}; read them with `fms rotation`.", dir.display())));
+        println!("{}", st.dim(&format!("Station currents and charger registers written to {}; `fms rotation` reads them.", dir.display())));
     }
     Ok(code)
 }

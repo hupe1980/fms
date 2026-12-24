@@ -3,8 +3,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 use fms_core::model::{Connection, ControlMode, Device, DeviceKind, SrId};
-use fms_core::rules::RuleSet;
-use fms_core::units::Kw;
+use fms_core::rules::{RuleSet, V_EARLIEST};
+use fms_core::units::{Kw, PerUnit};
 use jiff::SignedDuration;
 use jiff::civil::{Date, date};
 
@@ -40,7 +40,7 @@ fn conn(mode: ControlMode, devices: Vec<Device>) -> Connection {
 }
 
 fn floor(c: &Connection) -> f64 {
-    RuleSet::bk6_22_300().floor(c, ON).map(|f| f.total.round_w().0).unwrap_or(-1.0)
+    RuleSet::current().floor(c, ON).map(|f| f.total.round_w().0).unwrap_or(-1.0)
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn ems_floor_with_a_large_heat_pump() {
 
 #[test]
 fn no_limit_below_the_floor_for_any_request() {
-    let rules = RuleSet::bk6_22_300();
+    let rules = RuleSet::current();
     let mut x: u64 = 7;
     for _ in 0..2000 {
         x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
@@ -125,17 +125,17 @@ fn no_limit_below_the_floor_for_any_request() {
 fn a_relay_has_one_reduced_state_its_floor() {
     let mut c = conn(ControlMode::Ems, vec![dev("hp", DeviceKind::HeatPump, 9.0), dev("wb", DeviceKind::ChargingPoint, 11.0)]);
     c.relay_only = true;
-    let l = RuleSet::bk6_22_300().limit(&c, Kw(15.0), ON).unwrap();
+    let l = RuleSet::current().limit(&c, Kw(15.0), ON).unwrap();
     assert_eq!(l.value(), Kw(7.56));
 }
 
 #[test]
 fn praeventiv_lasts_24_months_and_never_past_2028() {
     // Ziff. 10.5 a: at most 24 months from first use, and not after 31.12.2028.
-    let r = RuleSet::bk6_22_300_praeventiv(date(2026, 3, 1));
+    let r = RuleSet::current_praeventiv(date(2026, 3, 1));
     assert!(r.valid_on(date(2028, 2, 29)));
     assert!(!r.valid_on(date(2028, 3, 1)));
-    let late = RuleSet::bk6_22_300_praeventiv(date(2028, 1, 1));
+    let late = RuleSet::current_praeventiv(date(2028, 1, 1));
     assert!(late.valid_on(date(2028, 12, 31)));
     assert!(!late.valid_on(date(2029, 1, 1)));
     assert_eq!(r.daily_budget, Some(SignedDuration::from_hours(2)));
@@ -153,21 +153,56 @@ fn sr_id_check_digit_matches_the_bdew_example() {
     assert!("A1137355925".parse::<SrId>().is_err(), "an SR-ID starts with C");
 }
 
+/// FNN Hinweis 2c v1.0, Bild 1: the permitted drop is 10 % of nominal (DIN EN 50160), and control
+/// may act from 80 % of it, −8 %.
+#[test]
+fn voltage_control_never_acts_before_minus_8_percent() {
+    let now = RuleSet::current();
+    assert!((now.v_trigger() - 0.91).abs() < 1e-12, "90 % of the permitted 10 %");
+    let earliest = RuleSet { trigger: 0.8, ..RuleSet::current() };
+    assert!((earliest.v_trigger() - V_EARLIEST.0).abs() < 1e-12 && earliest.validate().is_ok());
+    let early = RuleSet { v_min: PerUnit(0.93), ..RuleSet::current() };
+    assert!(early.validate().unwrap_err().iter().any(|e| e.contains("−8 %")));
+    let outside = RuleSet { v_min: PerUnit(0.88), ..RuleSet::current() };
+    assert!(outside.validate().unwrap_err().iter().any(|e| e.contains("EN 50160")));
+}
+
+/// Constitution IV: a published edition is never edited, and a log finds the edition it names.
+#[test]
+fn the_first_edition_stays_as_published_beside_the_corrected_one() {
+    let first = RuleSet::bk6_22_300();
+    assert_eq!((first.name.as_str(), first.valid_from, first.v_min), ("bk6-22-300/netzorientiert", date(2024, 1, 1), PerUnit(0.92)));
+    assert!((first.v_trigger() - 0.928).abs() < 1e-12 && first.validate().is_ok());
+    let now = RuleSet::current();
+    assert_eq!(now.valid_from, date(2025, 3, 1), "Hinweis 2c v1.0 is of March 2025");
+    assert_eq!(
+        RuleSet { name: first.name.clone(), source: first.source.clone(), valid_from: first.valid_from, v_min: first.v_min, ..now.clone() },
+        first,
+        "only the voltage band differs"
+    );
+    assert_eq!(RuleSet::named(&first.name), Some(first));
+    assert_eq!(RuleSet::named(&now.name), Some(now.clone()));
+    assert_eq!(RuleSet::named("unknown"), None);
+    let praeventiv = RuleSet::current_praeventiv(date(2026, 1, 1));
+    assert!(praeventiv.validate().is_ok() && praeventiv.v_min == now.v_min);
+    assert_eq!(RuleSet::bk6_22_300_praeventiv(date(2026, 1, 1)).v_min, PerUnit(0.92));
+}
+
 #[test]
 fn an_unlawful_rule_set_is_refused() {
-    assert!(RuleSet::bk6_22_300().validate().is_ok());
-    assert!(RuleSet::bk6_22_300_praeventiv(date(2026, 1, 1)).validate().is_ok());
-    let low = RuleSet { min_per_device: Kw(0.0), ..RuleSet::bk6_22_300() };
+    assert!(RuleSet::current().validate().is_ok());
+    assert!(RuleSet::current_praeventiv(date(2026, 1, 1)).validate().is_ok());
+    let low = RuleSet { min_per_device: Kw(0.0), ..RuleSet::current() };
     assert!(low.validate().unwrap_err().iter().any(|e| e.contains("4.5.1")));
-    let gzf = RuleSet { gzf: vec![(1, 1.0), (2, 0.1)], ..RuleSet::bk6_22_300() };
+    let gzf = RuleSet { gzf: vec![(1, 1.0), (2, 0.1)], ..RuleSet::current() };
     assert!(gzf.validate().is_err());
-    let early = RuleSet { trigger: 0.5, ..RuleSet::bk6_22_300() };
+    let early = RuleSet { trigger: 0.5, ..RuleSet::current() };
     assert!(early.validate().is_err());
-    let long = RuleSet { daily_budget: Some(SignedDuration::from_hours(3)), ..RuleSet::bk6_22_300_praeventiv(date(2026, 1, 1)) };
+    let long = RuleSet { daily_budget: Some(SignedDuration::from_hours(3)), ..RuleSet::current_praeventiv(date(2026, 1, 1)) };
     assert!(long.validate().unwrap_err().iter().any(|e| e.contains("10.5 c")));
-    let late = RuleSet { valid_until: Some(date(2029, 6, 30)), ..RuleSet::bk6_22_300_praeventiv(date(2028, 1, 1)) };
+    let late = RuleSet { valid_until: Some(date(2029, 6, 30)), ..RuleSet::current_praeventiv(date(2028, 1, 1)) };
     assert!(late.validate().is_err());
-    let blind = RuleSet { require_determined: false, ..RuleSet::bk6_22_300() };
+    let blind = RuleSet { require_determined: false, ..RuleSet::current() };
     assert!(blind.validate().is_err(), "netzorientiert without a determined state");
 }
 
@@ -175,11 +210,11 @@ fn an_unlawful_rule_set_is_refused() {
 /// than silently reduced to 4,2 kW.
 #[test]
 fn an_edition_metering_cannot_compute_is_refused() {
-    let generous = RuleSet { min_per_device: Kw(5.0), ..RuleSet::bk6_22_300() };
+    let generous = RuleSet { min_per_device: Kw(5.0), ..RuleSet::current() };
     assert!(generous.validate().unwrap_err().iter().any(|e| e.contains("metering") && e.contains("4.5.1")));
-    let threshold = RuleSet { large_thermal: Kw(10.0), ..RuleSet::bk6_22_300() };
+    let threshold = RuleSet { large_thermal: Kw(10.0), ..RuleSet::current() };
     assert!(threshold.validate().unwrap_err().iter().any(|e| e.contains("metering")));
-    let share = RuleSet { large_thermal_share: 0.5, ..RuleSet::bk6_22_300() };
+    let share = RuleSet { large_thermal_share: 0.5, ..RuleSet::current() };
     assert!(share.validate().is_ok(), "a higher scaling factor is metering configuration");
 }
 

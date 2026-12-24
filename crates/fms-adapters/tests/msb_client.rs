@@ -215,7 +215,7 @@ fn order() -> Order {
             fuse: Kw(44.0),
         })
         .collect();
-    let rules = RuleSet { max_switch_share: 1.0, ..RuleSet::bk6_22_300() };
+    let rules = RuleSet { max_switch_share: 1.0, ..RuleSet::current() };
     let mut engine = Engine::new(Topology::new(grid).unwrap(), conns.clone(), rules).unwrap();
     let mut ms: Vec<Measurement> = conns
         .iter()
@@ -227,7 +227,7 @@ fn order() -> Order {
         .collect();
     ms.push(Measurement { source: "rtu:T1".into(), at: t0(), reading: Reading::Asset { asset: "T1".into(), total: Kw(132.0) } });
     engine.step(Input::Measurements(ms), t0());
-    let ps = conns.iter().map(|c| Profile { connection: c.id.clone(), total: Kw(11.0), sigma: Kw(1.0), steuve: Kw(11.0) }).collect();
+    let ps = conns.iter().map(|c| Profile { connection: c.id.clone(), total: Kw(11.0), sigma: Kw(1.0), shared: Kw::ZERO, steuve: Kw(11.0) }).collect();
     engine.step(Input::Profiles(ps), t0());
     let command = engine.step(Input::Tick, t0()).into_iter().find(|o| matches!(o, Output::Command(_))).expect("a limit");
     let Output::Command(c) = &command else { unreachable!() };
@@ -238,7 +238,7 @@ fn order() -> Order {
 async fn run(sender: &Sender, order: &Order, offset_s: i64) -> (Stage, Vec<Receipt>) {
     let clock = move || t0().checked_add(SignedDuration::from_secs(offset_s)).unwrap();
     let mut receipts = Vec::new();
-    let stage = sender.send(order, &clock, &mut |r| receipts.push(r)).await;
+    let stage = sender.send(order, 1, &clock, &mut |r| receipts.push(r)).await;
     (stage, receipts)
 }
 
@@ -252,8 +252,8 @@ async fn a_retry_is_signed_and_names_the_first_transaction() {
     let (stage, receipts) = run(&sender, &order, 30).await;
     assert_eq!(stage, Stage::Accepted, "{receipts:?}");
     let stages: Vec<_> = receipts.iter().map(|r| (r.stage, r.attempt)).collect();
-    assert_eq!(stages, [(Stage::Submission, 1), (Stage::Accepted, 2)]);
-    assert_eq!(receipts[1].issue_seconds(), Some(30.0), "the first attempt's clock, not the second's");
+    assert_eq!(stages, [(Stage::Accepted, 2)]);
+    assert_eq!(receipts[0].issue_seconds(), Some(30.0), "the first attempt's clock, not the second's");
     let seen = msb.seen.lock().unwrap();
     assert_eq!(seen.len(), 2);
     let first = seen[0].get("transactionId").unwrap();
@@ -271,6 +271,23 @@ async fn a_retry_is_signed_and_names_the_first_transaction() {
         assert!(order.clone().receive(reference, &location, Reply::Succeeded, at).is_ok(), "{reference} belongs to the order");
     }
     assert!(order.clone().receive(uuid::Uuid::new_v4(), &location, Reply::Succeeded, at).is_err(), "another reference does not");
+}
+
+/// The node that sent an order is lost: whoever takes over repeats it under its transaction.
+#[tokio::test]
+async fn a_taken_over_order_names_the_transaction_recorded_for_it() {
+    let pki = pki();
+    let msb = Msb::default();
+    let base = serve(&pki, msb.clone()).await;
+    let sender = Sender::new(&config(&pki, &base)).unwrap();
+    let first = order();
+    let again = order().with_transaction(first.transaction());
+    let mut receipts = Vec::new();
+    let stage = sender.send(&again, 2, &|| t0().checked_add(SignedDuration::from_secs(20)).unwrap(), &mut |r| receipts.push(r)).await;
+    assert_eq!((stage, receipts[0].attempt), (Stage::Accepted, 2));
+    let seen = msb.seen.lock().unwrap();
+    assert_eq!(seen[0].get("initialTransactionId").unwrap().to_str().unwrap(), first.transaction().to_string());
+    assert_eq!(seen[0].get("transactionId").unwrap().to_str().unwrap(), first.attempt_transaction(2).to_string());
 }
 
 #[tokio::test]
@@ -447,8 +464,9 @@ async fn the_callback_listener_takes_only_signed_answers_without_a_body() {
 
     let client = callback_client(&pki, true);
     // The listener answers 413 before reading the body; a client still writing it may see the
-    // connection close instead. Either way the body is refused, never accepted.
-    match signed(&client, &url, &pki.msb_signer).body(vec![b'x'; 1 << 20]).send().await {
+    // connection close instead. Either way the body is refused, never accepted. It gets a client of
+    // its own: the next request must not reuse the connection the listener is closing.
+    match signed(&callback_client(&pki, true), &url, &pki.msb_signer).body(vec![b'x'; 1 << 20]).send().await {
         Ok(large) => assert_eq!(large.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE),
         Err(e) => assert!(e.is_request(), "{e:?}"),
     }
@@ -464,9 +482,18 @@ async fn the_callback_listener_takes_only_signed_answers_without_a_body() {
     assert_eq!(client.execute(tampered).await.unwrap().status(), reqwest::StatusCode::UNAUTHORIZED, "another reference");
     assert!(answers.try_recv().is_err(), "nothing reached the session");
 
-    let ok = signed(&client, &url, &pki.msb_signer).send().await.unwrap();
-    assert_eq!(ok.status(), reqwest::StatusCode::ACCEPTED);
-    let answer = answers.try_recv().unwrap();
-    assert_eq!(answer.reference, reference);
-    assert!(matches!(answer.reply, Reply::Succeeded), "{:?}", answer.reply);
+    // The MSB hears success only once the answer is kept; otherwise it retries.
+    for keep in [false, true] {
+        let sent = tokio::spawn(signed(&client, &url, &pki.msb_signer).send());
+        let received = answers.recv().await.unwrap();
+        assert_eq!(received.answer.reference, reference);
+        assert!(matches!(received.answer.reply, Reply::Succeeded), "{:?}", received.answer.reply);
+        if keep {
+            received.kept.send(()).unwrap();
+        } else {
+            drop(received);
+        }
+        let status = sent.await.unwrap().unwrap().status();
+        assert_eq!(status, if keep { reqwest::StatusCode::ACCEPTED } else { reqwest::StatusCode::SERVICE_UNAVAILABLE });
+    }
 }

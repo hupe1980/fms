@@ -1,9 +1,10 @@
 +++
 title = "Simulator"
-description = "Nine reference days on a generated LV feeder with AC power-flow truth, late meter data and lossy commands, plus mock EEBUS and CLS.EEDI receivers."
+description = "Ten reference days on a generated LV feeder with AC power-flow truth, late meter data and lossy commands, plus mock EEBUS and CLS.EEDI receivers."
 weight = 20
 
 [extra]
+seo_title = "Low-voltage feeder simulator with AC power flow"
 group = "rehearse"
 +++
 
@@ -49,6 +50,7 @@ applies the limit locally and counts every limit below the floor it computes its
 | `wallbox-evening` | a cable and the voltage at the end of one branch, measured per feeder |
 | `single-phase-evening` | the same estate with its cars on one phase: an overload the balanced view cannot see |
 | `pv-noon` | no intervention on a quiet feeder |
+| `voltage-dip` | every inverter tripping at once: a true reading that contradicts every profile, followed, and nobody limited |
 | `channel-outage` | planning with the failsafe |
 | `lying-sensor` | rejection of implausible station and meter readings |
 | `beyond-14a` | a shortfall, and Netzausbau proposed |

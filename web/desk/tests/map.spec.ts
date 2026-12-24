@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { audit, reflows } from "./setup";
 
 for (const width of [1280, 320]) {
   test(`draw the demo feeder where it lies at ${width} px, without leaving the desk`, async ({ page }) => {
@@ -11,10 +11,11 @@ for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(base);
     const panel = page.getByRole("complementary", { name: "Selected node" });
-    const map = panel.getByRole("img", { name: /Map of the whole feeder, north up/ });
+    const figure = page.locator(".feeder-map");
+    const map = figure.getByRole("img", { name: /Map of the whole feeder, north up/ });
     await expect(map).toBeVisible();
-    await expect(panel.getByRole("button", { name: "Map" })).toHaveAttribute("aria-pressed", "true");
-    await expect(map.locator(".map-scale text").first()).toHaveText(/^\d+ (m|km)$/);
+    await expect(figure.getByRole("button", { name: "Map" })).toHaveAttribute("aria-pressed", "true");
+    await expect(figure.locator(".map-scale span").last()).toHaveText(/^\d+\s(m|km)$/);
 
     // The supply path follows the selected node on the map.
     const branch = page.getByRole("link", { name: /L1-01.*B1N01/ });
@@ -22,17 +23,14 @@ for (const width of [1280, 320]) {
     await expect(panel).toContainText("B1N01");
     await expect(map.locator(".map-route")).toHaveAttribute("d", /^M[\d.]+ [\d.]+L/);
 
-    await panel.getByRole("button", { name: "Schematic" }).click();
-    await expect(panel.getByRole("img", { name: /^Whole feeder\./ })).toBeVisible();
-    await expect(panel.getByRole("button", { name: "Schematic" })).toHaveAttribute("aria-pressed", "true");
-    await panel.getByRole("button", { name: "Map" }).click();
+    await figure.getByRole("button", { name: "Schematic" }).click();
+    await expect(figure.getByRole("img", { name: /^Whole feeder\./ })).toBeVisible();
+    await expect(figure.getByRole("button", { name: "Schematic" })).toHaveAttribute("aria-pressed", "true");
+    await figure.getByRole("button", { name: "Map" }).click();
 
-    const check = await new AxeBuilder({ page })
-      .include(".node-panel")
-      .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-      .analyze();
-    expect(check.violations.map((v) => v.id)).toEqual([]);
-    expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+    await audit(page, ".feeder-map");
+    await audit(page, ".node-panel");
+    await reflows(page);
     expect(foreign).toEqual([]);
   });
 }

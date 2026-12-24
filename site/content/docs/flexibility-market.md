@@ -1,9 +1,10 @@
 +++
 title = "Ask the flexibility market"
 description = "Turn a day-ahead congestion forecast into a UFTP flexibility request, order the cheapest aggregator offers and settle what was delivered."
-weight = 16
+weight = 17
 
 [extra]
+seo_title = "Congestion requests to aggregators over UFTP"
 group = "operate"
 +++
 

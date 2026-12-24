@@ -98,6 +98,7 @@ struct Action {
 impl Side {
     fn new(p: Prepared, binary: &str) -> Result<Self> {
         let b = p.bundle;
+        let rules = b.rules()?;
         Ok(Self {
             premises: b.connections.into_iter().map(|p| p.id).collect(),
             identity: Identity {
@@ -113,7 +114,7 @@ impl Side {
             rows: p.ordered.into_iter(),
             sources: p.sources,
             head: EvidenceHead::default(),
-            engine: Engine::commissioned(Topology::new(b.grid)?, p.layout, RuleSet::bk6_22_300())?,
+            engine: Engine::commissioned(Topology::new(b.grid)?, p.layout, rules)?,
         })
     }
 

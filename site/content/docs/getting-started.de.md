@@ -34,7 +34,7 @@ fms days
 fms sim cold-snap
 ```
 
-Der Bericht vergleicht Auslastung des Transformators, Engpassminuten und Spannung mit und ohne FMS und zählt jede Begrenzung unterhalb der geschützten Mindestleistung. `fms sim all` spielt alle neun Referenztage durch; `--seed` erzeugt einen anderen simulierten Strang. [Eingaben und Szenarien des Simulators](@/docs/simulator.de.md)
+Der Bericht vergleicht Auslastung des Transformators, Engpassminuten und Spannung mit und ohne FMS und zählt jede Begrenzung unterhalb der geschützten Mindestleistung. `fms sim all` spielt alle zehn Referenztage durch; `--seed` erzeugt einen anderen simulierten Strang. [Eingaben und Szenarien des Simulators](@/docs/simulator.de.md)
 
 ## Nachweis aufbewahren {#keep-the-evidence}
 

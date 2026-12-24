@@ -1,35 +1,33 @@
 import { defineConfig } from "@playwright/test";
+import { fmsd } from "./tests/setup";
+
+/** One built desk, its address handed to the tests as an environment variable. */
+const desk = (variable: string, args: string, token = "") => ({
+  command: `"${fmsd}" serve ${args} --port 0`,
+  timeout: 60_000,
+  wait: { stderr: new RegExp(`workspace at (?<${variable}>http:\\/\\/127\\.0\\.0\\.1:\\d+)\\/`) },
+  env: { FMS_REVIEW_TOKEN: token },
+});
 
 export default defineConfig({
   testDir: "./tests",
-  use: { permissions: ["clipboard-read", "clipboard-write"] },
+  workers: process.env.CI ? undefined : 4,
+  use: { locale: "en-US", permissions: ["clipboard-read", "clipboard-write"] },
   webServer: [
+    desk("fms_partial_url", "--demo partial-delivery"),
+    desk("fms_demo_url", '--demo --feeder "A & B <Nord>"'),
+    desk("fms_trend_url", "--demo feeder-trends"),
+    desk(
+      "fms_export_url",
+      "--bundle ../../crates/fms-adapters/fixtures/mixed-feeder.json",
+      "local-browser-test",
+    ),
+    desk("fms_named_url", "--demo --identity-header X-Forwarded-User", "named-browser-test"),
     {
-      command: "cargo run --release --quiet --locked -p fmsd -- serve --demo partial-delivery --port 0",
-      timeout: 180000,
-      wait: { stderr: /workspace at (?<fms_partial_url>http:\/\/127\.0\.0\.1:\d+)\// },
-      env: { FMS_REVIEW_TOKEN: "" },
-    },
-    {
-      command:
-        'cargo run --release --quiet --locked -p fmsd -- serve --demo --feeder "A & B <Nord>" --port 0',
-      timeout: 180000,
-      wait: { stderr: /workspace at (?<fms_demo_url>http:\/\/127\.0\.0\.1:\d+)\// },
-      env: { FMS_REVIEW_TOKEN: "" },
-    },
-    {
-      command:
-        "cargo run --release --quiet --locked -p fmsd -- serve --bundle ../../crates/fms-adapters/fixtures/mixed-feeder.json --port 0",
-      timeout: 180000,
-      wait: { stderr: /workspace at (?<fms_export_url>http:\/\/127\.0\.0\.1:\d+)\// },
-      env: { FMS_REVIEW_TOKEN: "local-browser-test" },
-    },
-    {
-      command:
-        "cargo run --release --quiet --locked -p fmsd -- serve --demo --identity-header X-Forwarded-User --port 0",
-      timeout: 180000,
-      wait: { stderr: /workspace at (?<fms_named_url>http:\/\/127\.0\.0\.1:\d+)\// },
-      env: { FMS_REVIEW_TOKEN: "named-browser-test" },
+      command: "npx vite --port 5199",
+      timeout: 60_000,
+      wait: { stdout: /(?<fms_gallery_url>http:\/\/127\.0\.0\.1:\d+)\// },
+      env: { NO_COLOR: "1", FORCE_COLOR: "0" },
     },
   ],
 });

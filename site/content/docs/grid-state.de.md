@@ -4,6 +4,7 @@ description = "Wie FMS Auslastung und Spannung mit Unsicherheit schätzt, unplau
 weight = 30
 
 [extra]
+seo_title = "Netzzustandsermittlung in der Niederspannung (VDE FNN)"
 group = "engine"
 +++
 
@@ -84,13 +85,36 @@ Ende; keine wird verlängert, solange der Strang nicht ermittelbar ist. Am Refer
 `dark-station` ist die Hälfte der Anschlüsse gemessen und die Station misst nichts: keine
 Begrenzung, ein Alarm.
 
+## Das Spannungsband {#voltage-band}
+
+Misst eine Station die Spannung ihrer Niederspannungs-Sammelschiene, erfährt das FMS, was das
+Mittelspannungsnetz tut. Damit schätzt es jeden Knoten und jede Phase in Volt und vergleicht sie mit
+den ±10 % um 230 V, die EN 50160 zulässt. Liegt ein Knoten mit 95 % Sicherheit außerhalb, zeigt der
+Desk eine offene Meldung. Sie schließt, sobald alle Knoten wieder 1 % innerhalb liegen. Ein Wert unter
+115 V oder über 345 V wird zurückgewiesen.
+
+**Keine Begrenzung stützt sich darauf.** Spannungsbedingte Begrenzungen folgen dem Abfall entlang des
+Strangs ab einer Sammelschiene mit Nennspannung, wie das Regelwerk ihn festlegt, ob die Station ihre
+Spannung misst oder nicht. Eine niedrige Sammelschiene kann vom Mittelspannungsnetz oder vom
+Stufensteller kommen; Kunden zu begrenzen wäre darauf die falsche Antwort.
+[Einen Sammelschienenpunkt anbinden](@/docs/telemetry.de.md#commission-a-source)
+
+## Wenn alle Profile zugleich irren {#shared-error}
+
+Das σ eines Profils sagt, wie weit ein Haushalt danebenliegen kann, unabhängig von seinen Nachbarn.
+Eine Wolke oder ein Spannungseinbruch ist nicht unabhängig: Sie bewegen alle Dächer gemeinsam.
+`Profile.shared` nennt diesen gemeinsamen Teil, etwa ein Viertel der erwarteten Einspeisung. Dann
+glaubt das FMS einem Stationswert, dem alle Profile in dieselbe Richtung widersprechen, und ein
+gemessenes Dach korrigiert nie ein anderes. Ohne die Angabe gelten die Fehler als unabhängig.
+
 ## Fehlerhafte Messwerte {#bad-data}
 
 Ein Smart Meter ist die einzige direkte Beobachtung seines Anschlusses; es gibt nichts
 Redundantes, gegen das er sich prüfen ließe. Er wird stattdessen auf Plausibilität geprüft:
 endlich, höchstens 1,1 × seiner Absicherung, und sein SteuVE-Anteil schlüssig. Ein Messwert der
 Ortsnetzstation *ist* redundant: Überschreitet seine normierte Innovation gegenüber allem anderen
-5 σ, wird er vor der Verwendung zurückgewiesen. Wird er in zwei aufeinanderfolgenden Zyklen
-zurückgewiesen, fordert ein Alarm `inconsistent` dazu auf, nachzusehen. An `lying-sensor` ist der
+5 σ, wird er vor der Verwendung zurückgewiesen. Wird er in zwei Zyklen zurückgewiesen, ohne dass
+dazwischen ein Wert angenommen wurde, fordert ein Alarm `inconsistent` dazu auf, nachzusehen; der
+nächste angenommene Wert schließt ihn. An `lying-sensor` ist der
 Transformatorwert um 80 % zu hoch gefälscht und ein Zähler meldet 120 kW: Beide werden
 zurückgewiesen, und es wird nichts gesendet.

@@ -18,7 +18,7 @@ sort_by = "weight"
 
 ## Run a rehearsal
 
-- [Simulator](@/docs/simulator.md) — run the nine reference days and a mock household.
+- [Simulator](@/docs/simulator.md) — run the ten reference days and a mock household.
 - [Protocol lab](@/docs/protocol-lab.md) — exercise Control Measures and OpenADR with local peers.
 - [Chronix](@/docs/chronix.md) — query the exported time series.
 - [Shift handover](@/docs/desk-pilot.md) — rehearse evidence handoff and measure fleet lookup times.

@@ -4,10 +4,27 @@ description = "Use the fmsd operator desk: feeder topology, measurement trends, 
 weight = 10
 
 [extra]
+seo_title = "Operator desk for low-voltage congestion"
 group = "operate"
 +++
 
 The operator desk (`fmsd serve`) is a read-only workspace on loopback. It shows a feeder's topology and equipment, its measurements and every incident with the evidence record behind it. Start with a bundled recording or open your own feeder. [Import a feeder](@/docs/feeder-import.md) · [Commission and replay](@/docs/feeder-replay.md) · [Observe a live station](@/docs/telemetry.md) · [Rehearse a protocol exchange](@/docs/protocol-lab.md)
+
+## Find your way
+
+| Key | What it does |
+|---|---|
+| <kbd>⌘ K</kbd> or <kbd>Ctrl K</kbd> | Search incidents, premises, stations and plants, or jump to any area |
+| <kbd>g</kbd>, then a letter | Go to an area; <kbd>?</kbd> lists the letters |
+| <kbd>/</kbd> | Search in this view |
+| <kbd>?</kbd> | List the keys of this view |
+| <kbd>Esc</kbd> | Close, or one step back |
+
+The desk is in German, and in English when the browser asks for it. `?lang=de` or `?lang=en` in the
+address decides otherwise. It follows the system’s light, dark and high-contrast settings. What the
+service recorded, such as reasons and diagnostics, is shown as it was written.
+
+![The Riverside network overview in dark mode: grid state determinable, the feeder schematic and the transformer’s measured trend.](../../images/operator-desk-dark.png)
 
 ## Inspect a measurement trend
 
@@ -15,9 +32,9 @@ The operator desk (`fmsd serve`) is a read-only workspace on loopback. It shows 
 fmsd serve --demo feeder-trends --port 0
 ```
 
-Open **View active power trend** on the network overview. In **Measurement channel**, choose **H1 · Premises · premises-meter**. At 11:06 UTC the meter recorded zero. At 11:14 it exported 11 kW, shown as **−11 kW**. The observation was withdrawn at 11:18 and the next reading from H1 arrived at 11:26. Select **T1 · Grid asset · station-meter** to see what the transformer reported over the same interval.
+Open **View measured trend** on the network overview. In **Measurement channel**, choose **H1 · Premises · premises-meter**. The desk shows Berlin time. At 13:06 the meter recorded zero. At 13:14 it exported 11 kW, shown as **−11 kW**. The observation was withdrawn at 13:18 and the next reading from H1 arrived at 13:26. Select **T1 · Grid asset · station-meter** to see what the transformer reported over the same interval.
 
-![Riverside H1 at 11:14 UTC. The selected observation is −11 kW. A dashed withdrawal marker and a gap appear before the meter resumes reporting positive power.](../../images/measurement-trend.png)
+![Riverside H1 at 13:14. The selected observation is −11 kW. A dashed withdrawal marker and a gap appear before the meter resumes reporting positive power.](../../images/measurement-trend.png)
 
 Select a point on the plot or use the arrow keys on **Inspect event**. **Exact readings** gives the signed kW, event time, admission time and source record. The desk keeps the latest 120 events per channel and shows the retained count. A quality gap has no numeric value. Power limits and acknowledgements appear in the incident evidence.
 
@@ -187,7 +204,7 @@ Behind an authenticating proxy (oauth2-proxy, Keycloak Gatekeeper or your SSO ga
 fmsd serve --bundle feeder.json --public-origin https://desk.dso.example --identity-header X-Forwarded-User
 ```
 
-Every request must then carry the header besides the token: without it the answer is 401; a blank value, a control character or more than 128 bytes gives 400. The desk header shows who is signed in, and each API or MCP request writes one access line to stderr:
+Every request must then carry the header besides the token: without it the answer is 401; a blank value, a control character or more than 128 bytes gives 400. The top bar shows who is signed in, and each API or MCP request writes one access line to stderr:
 
 ```text
 access operator="Jana Schulz" method=GET route=/api/v1/incidents/{id} status=200
@@ -197,7 +214,7 @@ The route is the template, so the line says what kind of record was opened, not 
 
 ### Probes and metrics
 
-`--ops-listen ADDR` on `serve`, `monitor` and `market` opens a second, plain-HTTP listener with three routes and no token: `/livez`, `/readyz` and `/metrics` (OpenMetrics text). It carries counts only, never a premises, reading or certificate subject. A station outage leaves the monitor ready, because the desk is where it shows; a failed capture makes it not ready. `fmsd probe [ADDR]` (default `127.0.0.1:9464`) exits 0 when `/readyz` answers 200, for a healthcheck in an image without a shell.
+`--ops-listen ADDR` on `serve`, `monitor` and `market` opens a second, plain-HTTP listener with three routes and no token: `/livez`, `/readyz` and `/metrics` (OpenMetrics text). It carries counts only, never a premises, reading or certificate subject. A station outage leaves the monitor ready, because the desk is where it shows; a failed capture, or a group without a majority, makes it not ready. `fmsd probe [ADDR]` (default `127.0.0.1:9464`) exits 0 when `/readyz` answers 200, for a healthcheck in an image without a shell.
 
 ```yaml
 ports: [{name: ops, containerPort: 9464}]
@@ -210,8 +227,9 @@ readinessProbe: {httpGet: {path: /readyz, port: ops}}
 |---|---|
 | `fms_build_info{version,command}`, `fms_http_requests_total{route,status}`, `fms_http_request_duration_seconds{route}` | all; `route` is the route template |
 | `fms_incidents`, `fms_evidence_records`, `fms_webhook_backlog`, `fms_webhook_attempts_total{outcome}` | `serve` |
-| `fms_telemetry_link_up`, `fms_telemetry_points{freshness}`, `fms_decision_ticks_total`, `fms_proposals_total`, `fms_capture_failed` | `monitor` |
+| `fms_telemetry_link_up`, `fms_telemetry_points{freshness}`, `fms_decision_ticks_total`, `fms_proposals_total`, `fms_open_alarms`, `fms_capture_failed` | `monitor` |
 | `fms_dispatch_issue_seconds`, `fms_dispatch_answer_seconds`, `fms_dispatch_unresolved_total` | `monitor --msb` |
+| `fms_cluster_leading`, `fms_cluster_spare_nodes` | `monitor --cluster` ([Failover](@/docs/failover.md#watch-it)) |
 | `fms_market_connections_total{outcome}`, `fms_market_deliveries_total{outcome}`, `fms_market_inbox_events` | `market` |
 
 On SIGTERM, `serve` and `market` stop accepting and finish open requests; `monitor` records a final tick and its capture.

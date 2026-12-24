@@ -216,7 +216,7 @@ impl Feeder {
             }
         }
         // The Steuerbox hands the EMS the Mindestleistung as its failsafe value.
-        let rules = crate::rules::RuleSet::bk6_22_300();
+        let rules = crate::rules::RuleSet::current();
         for c in &mut connections {
             c.failsafe = rules.floor(c, commissioned).map(|f| f.total.round_w());
         }

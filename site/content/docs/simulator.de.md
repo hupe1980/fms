@@ -1,9 +1,10 @@
 +++
 title = "Simulator"
-description = "Neun Referenztage auf einem generierten NS-Strang mit AC-Lastfluss als Wahrheit, verspäteten Messwerten, verlorenen Befehlen und EEBUS-/CLS.EEDI-Empfängern."
+description = "Zehn Referenztage auf einem generierten NS-Strang mit AC-Lastfluss als Wahrheit, verspäteten Messwerten, verlorenen Befehlen und EEBUS-/CLS.EEDI-Empfängern."
 weight = 20
 
 [extra]
+seo_title = "Simulator für Niederspannungsstränge mit AC-Lastfluss"
 group = "rehearse"
 +++
 
@@ -51,6 +52,7 @@ er selbst berechnet.
 | `wallbox-evening` | ein Kabel und die Spannung am Ende eines Abgangs, je Abgang gemessen |
 | `single-phase-evening` | dieselbe Siedlung, die Autos laden einphasig: eine Überlast, die die symmetrische Sicht nicht erkennt |
 | `pv-noon` | kein Eingriff auf einem ruhigen Strang |
+| `voltage-dip` | alle Wechselrichter fallen zugleich aus: ein wahrer Messwert, der allen Profilen widerspricht; das FMS folgt ihm und begrenzt niemanden |
 | `channel-outage` | Planung mit dem Failsafe-Wert |
 | `lying-sensor` | Zurückweisung unplausibler Stations- und Zählerwerte |
 | `beyond-14a` | eine Unterdeckung, und Netzausbau wird vorgeschlagen |

@@ -34,7 +34,7 @@ fms days
 fms sim cold-snap
 ```
 
-The report compares transformer loading, congested minutes and voltage with and without FMS, and counts any limit below the protected minimum power. `fms sim all` runs all nine reference days; `--seed` draws another simulated feeder. [Simulator inputs and scenarios](@/docs/simulator.md)
+The report compares transformer loading, congested minutes and voltage with and without FMS, and counts any limit below the protected minimum power. `fms sim all` runs all ten reference days; `--seed` draws another simulated feeder. [Simulator inputs and scenarios](@/docs/simulator.md)
 
 ## Keep the evidence
 

@@ -844,6 +844,31 @@
                     "type": "number"
                   }
                 }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "phase",
+                  "volts"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "busbar"
+                  },
+                  "phase": {
+                    "type": "string",
+                    "enum": [
+                      "L1",
+                      "L2",
+                      "L3"
+                    ]
+                  },
+                  "volts": {
+                    "type": "number"
+                  }
+                }
               }
             ]
           }
@@ -1521,13 +1546,15 @@
         "type": "object",
         "properties": {
           "target": {
-            "type": "string"
+            "type": "string",
+            "description": "Identifier in the feeder model; for `busbar` the phase, `L1`, `L2` or `L3`."
           },
           "kind": {
             "type": "string",
             "enum": [
               "asset",
-              "connection"
+              "connection",
+              "busbar"
             ]
           },
           "ca": {
@@ -1554,11 +1581,20 @@
             ],
             "format": "date-time"
           },
-          "kw": {
+          "value": {
             "type": [
               "number",
               "null"
-            ]
+            ],
+            "description": "Net active power (import positive), or the phase-to-neutral voltage of a busbar phase."
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "kW",
+              "V"
+            ],
+            "description": "kW for `asset` and `connection`, V for `busbar`."
           },
           "quality": {
             "type": "string"
@@ -1580,7 +1616,8 @@
           "ioa",
           "measured_at",
           "arrived_at",
-          "kw",
+          "value",
+          "unit",
           "quality",
           "freshness"
         ]
@@ -1647,7 +1684,8 @@
             "type": "string",
             "enum": [
               "asset",
-              "connection"
+              "connection",
+              "busbar"
             ]
           },
           "target": {
@@ -1657,11 +1695,19 @@
             "type": "string",
             "format": "date-time"
           },
-          "kw": {
+          "value": {
             "type": [
               "number",
               "null"
             ]
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "kW",
+              "V"
+            ],
+            "description": "kW for `asset` and `connection`, V for `busbar`."
           },
           "arrived_at": {
             "type": [
@@ -1692,7 +1738,8 @@
           "kind",
           "target",
           "measured_at",
-          "kw",
+          "value",
+          "unit",
           "arrived_at",
           "ca",
           "ioa"
@@ -1792,8 +1839,10 @@
             "enum": [
               "connecting",
               "connected",
-              "disconnected"
-            ]
+              "disconnected",
+              "standby"
+            ],
+            "description": "How this node stands to the station. `standby`: another node of the group reads it, or none may."
           },
           "transport": {
             "type": "string",
@@ -1843,6 +1892,13 @@
             },
             "maxItems": 20,
             "description": "First-delivery limit proposals in chronological order, oldest first."
+          },
+          "alarms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TelemetryAlarm"
+            },
+            "description": "Open alarms, oldest first."
           },
           "head": {
             "type": "string"
@@ -1904,6 +1960,51 @@
                 "type": "null"
               }
             ]
+          },
+          "cluster": {
+            "description": "The group of `fmsd monitor --cluster FILE`; null for a single node.",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "node": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "This node's number."
+                  },
+                  "members": {
+                    "type": "integer",
+                    "minimum": 3,
+                    "description": "How many nodes the group has."
+                  },
+                  "leader": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "description": "The node that reads, decides and sends; null while there is none."
+                  },
+                  "spare": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "description": "How many more nodes may fail before nothing is decided. Known to the leader only."
+                  }
+                },
+                "required": [
+                  "node",
+                  "members",
+                  "leader",
+                  "spare"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1920,8 +2021,10 @@
           "points",
           "proposal_count",
           "proposals",
+          "alarms",
           "head",
-          "msb"
+          "msb",
+          "cluster"
         ]
       },
       "TrendChannel": {
@@ -1934,7 +2037,8 @@
             "type": "string",
             "enum": [
               "asset",
-              "connection"
+              "connection",
+              "busbar"
             ]
           },
           "target": {
@@ -1960,12 +2064,12 @@
             "format": "date-time",
             "description": "Capture admission or evidence record instant."
           },
-          "kw": {
+          "value": {
             "type": [
               "number",
               "null"
             ],
-            "description": "Signed net active power. Import is positive; export is negative. Only observed readings have a value."
+            "description": "Signed net active power, import positive and export negative, or a busbar voltage; the series names the unit. Only observed readings have a value."
           },
           "status": {
             "type": "string",
@@ -1983,7 +2087,7 @@
         "required": [
           "at",
           "arrived_at",
-          "kw",
+          "value",
           "status",
           "row_id"
         ]
@@ -2035,6 +2139,14 @@
           "channel": {
             "$ref": "#/components/schemas/TrendChannel"
           },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "kW",
+              "V"
+            ],
+            "description": "kW for `asset` and `connection`, V for `busbar`."
+          },
           "total": {
             "type": "integer",
             "minimum": 0
@@ -2056,6 +2168,7 @@
           "evidence_head",
           "input_sha256",
           "channel",
+          "unit",
           "total",
           "max_age_seconds",
           "samples"
@@ -2870,6 +2983,37 @@
           "de",
           "en"
         ]
+      },
+      "TelemetryAlarm": {
+        "type": "object",
+        "description": "An alarm of the decision core that is still open, in the words of the incident with the same record.",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "evidence_seq": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The latest record of this alarm in the replayed capture."
+          }
+        },
+        "required": [
+          "title",
+          "subject",
+          "outcome",
+          "since",
+          "evidence_seq"
+        ]
       }
     }
   },
@@ -3387,7 +3531,8 @@
               "type": "string",
               "enum": [
                 "asset",
-                "connection"
+                "connection",
+                "busbar"
               ]
             }
           },

@@ -1,21 +1,20 @@
+// The plants this desk can review, a page at a time. It only names them: opening a case reads
+// its evidence, and nothing here says whether a plant responded.
 import { useEffect, useRef, useState } from "react";
-import { DeskHeader } from "./DeskHeader";
+import { number } from "./format";
+import { Link, path, setParams, whole } from "./navigation";
 import { type Schema, useRead } from "./read";
-import { useDeskTitle } from "./replay-navigation";
+import { Button, Disclosure, Empty, Failure, ROW, SearchField, walk } from "./ui";
+import { kindTerm, t } from "./words";
 
-function listParams(context?: URL) {
-  const params = new URLSearchParams();
-  for (const key of ["q", "offset"]) {
-    const value = context?.searchParams.get(key);
-    if (value) params.set(key, value);
-  }
-  return params;
-}
+const PAGE = 25;
+type Page = Schema["PlantDirectory"];
 
-export function fleetAddress(context: URL) {
-  const params = listParams(context);
-  return params.size ? `/plants?${params}` : "/plants";
-}
+const listFields = (context?: URL) => ({
+  q: context?.searchParams.get("q") ?? undefined,
+  offset: context?.searchParams.get("offset") ?? undefined,
+});
+export const fleetAddress = (context: URL) => path("/plants", listFields(context));
 
 export function caseAddress(
   plant: string,
@@ -27,92 +26,86 @@ export function caseAddress(
     context,
   }: { demo?: string; attempt?: string; digest?: string; history?: boolean; context?: URL } = {},
 ) {
-  const params = new URLSearchParams({ plant });
-  if (demo) params.set("demo", demo);
-  if (attempt) params.set("attempt", attempt);
-  if (history) params.set("history", "1");
-  if (digest) params.set("sha256", digest);
-  for (const [key, value] of listParams(context)) params.set(key, value);
-  if (context?.pathname === "/plants" || context?.searchParams.get("from") === "plants")
-    params.set("from", "plants");
-  return `/plant-check?${params}`;
+  const listed = context?.pathname === "/plants" || context?.searchParams.get("from") === "plants";
+  return path("/plant-check", {
+    plant,
+    demo,
+    attempt,
+    history: history ? "1" : undefined,
+    sha256: digest,
+    ...listFields(context),
+    from: listed ? "plants" : undefined,
+  });
 }
 
-function updateList(q: string, offset: number, open: boolean, addPage = false) {
-  const url = new URL(window.location.href);
-  for (const [key, value] of [
-    ["q", q],
-    ["offset", offset ? String(offset) : ""],
-    ["choose", open && url.pathname !== "/plants" ? "1" : ""],
-  ]) {
-    if (value) url.searchParams.set(key, value);
-    else url.searchParams.delete(key);
-  }
-  if (addPage) window.history.pushState(null, "", url);
-  else window.history.replaceState(null, "", url);
-  window.dispatchEvent(new PopStateEvent("popstate"));
-}
-
-const pageSize = 25;
-const number = new Intl.NumberFormat("en-GB");
-
-function rangeLabel(page: Schema["PlantDirectory"], query: string, fleet: boolean) {
-  if (!page.matched) return query ? "No matching plants" : "No plants loaded";
-  if (!page.plants.length) return "This page has no results.";
-  if (page.matched === page.plants.length && !query)
-    return fleet ? `${number.format(page.total)} ${page.total === 1 ? "plant" : "plants"}` : "";
-  if (page.matched === 1) return "1 matching plant";
-  const first = number.format(page.offset + 1);
-  const last = number.format(page.offset + page.plants.length);
-  return `${first === last ? first : `${first}–${last}`} of ${number.format(page.matched)} plants`;
-}
-
-export function PlantDirectory({ url, current, demo }: { url: URL; current?: string; demo?: string }) {
+/** One page of the directory for the query in the address, read once typing pauses. */
+export function usePlants(url: URL, wanted: boolean) {
   const query = url.searchParams.get("q") ?? "";
-  const requested = Number(url.searchParams.get("offset"));
-  const offset = Number.isSafeInteger(requested) && requested > 0 ? requested : 0;
-  const fleet = url.pathname === "/plants";
-  useDeskTitle(fleet ? "Plant reviews" : null);
-  const open = url.searchParams.has("choose") || !current;
+  const offset = whole(url.searchParams.get("offset"));
   const [settled, setSettled] = useState(query);
-  const trigger = useRef<HTMLElement>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const [feeder, setFeeder] = useState<string>();
-  useEffect(() => {
-    if (fleet && window.history.state?.focusPlantSearch) {
-      input.current?.focus();
-      const { focusPlantSearch: _, ...state } = window.history.state;
-      window.history.replaceState(state, "");
-    }
-  }, [fleet]);
-  const focusRange = useRef(false);
-  const range = useRef<HTMLElement>(null);
-  const links = useRef<HTMLUListElement>(null);
-
   useEffect(() => {
     if (settled === query) return;
     const timer = window.setTimeout(() => setSettled(query), 180);
     return () => window.clearTimeout(timer);
   }, [query, settled]);
-
-  const params = new URLSearchParams();
-  if (query.trim()) params.set("q", query.trim());
-  if (offset) params.set("offset", String(offset));
-  const result = useRead<Schema["PlantDirectory"]>(
-    settled === query ? `/api/v1/plants${params.size ? `?${params}` : ""}` : null,
+  const read = useRead<Page>(
+    wanted && settled === query
+      ? path("/api/v1/plants", { q: kindTerm(query, t.plants.kind), offset: offset ? String(offset) : "" })
+      : null,
   );
-  const page = result.data;
+  return { query, offset, read };
+}
+
+function rangeLabel(page: Page, query: string) {
+  const words = t.plants;
+  if (!page.matched) return query ? words.noMatch : words.noneLoaded;
+  if (!page.plants.length) return words.emptyPage;
+  if (page.matched === page.plants.length && !query) return words.count(number(page.total), page.total === 1);
+  if (page.matched === 1) return words.oneMatch;
+  const first = number(page.offset + 1);
+  const last = number(page.offset + page.plants.length);
+  return words.range(first === last ? first : `${first}–${last}`, number(page.matched));
+}
+
+function Results({
+  url,
+  directory: { query, offset, read },
+  current,
+  demo,
+}: {
+  url: URL;
+  directory: ReturnType<typeof usePlants>;
+  current?: string;
+  demo?: string;
+}) {
+  const page = read.data;
+  const range = useRef<HTMLParagraphElement>(null);
+  const links = useRef<HTMLUListElement>(null);
+  const focusRange = useRef(false);
+  const show = (q: string, start = 0, push = false) =>
+    setParams(
+      {
+        q,
+        offset: start ? String(start) : undefined,
+        choose: url.pathname === "/plants" ? undefined : "1",
+      },
+      push,
+    );
   useEffect(() => {
-    if (page) setFeeder(page.feeder);
-  }, [page]);
-  useEffect(() => {
-    const id = window.history.state?.plantReturn;
-    if (!open || !page) return;
-    if (id) {
-      const row = Array.from(links.current?.querySelectorAll("a") ?? []).find((a) => a.dataset.plant === id);
+    if (!page) return;
+    const { plantReturn, focusSearch, ...state } = window.history.state ?? {};
+    if (focusSearch) {
+      document.getElementById("find-plant")?.focus();
+      window.history.replaceState(state, "");
+      return;
+    }
+    if (plantReturn) {
+      const row = Array.from(links.current?.querySelectorAll("a") ?? []).find(
+        (a) => a.dataset.plant === plantReturn,
+      );
       if (row) {
         row.focus();
-        window.history.replaceState(null, "");
+        window.history.replaceState(state, "");
         return;
       }
     }
@@ -120,176 +113,166 @@ export function PlantDirectory({ url, current, demo }: { url: URL; current?: str
       focusRange.current = false;
       range.current?.focus();
     }
-  }, [page, open]);
-
+  }, [page]);
   function goToPage(start: number) {
     focusRange.current = true;
-    updateList(query, start, true, true);
+    show(query, start, true);
   }
-  const results = (
-    <nav aria-label="Available plants">
-      <label htmlFor="find-plant">Find a plant</label>
-      <input
-        id="find-plant"
-        type="search"
-        placeholder="Name, ID, type or work order"
-        value={query}
-        ref={input}
-        onChange={(event) => updateList(event.target.value, 0, true)}
-      />
-      <small ref={range} tabIndex={-1} role="status">
-        {page ? rangeLabel(page, query, fleet) : !result.error && "Finding plants…"}
-      </small>
-      {result.error ? (
-        <p role="alert">
-          {result.status === 400 ? (
-            "Shorten your search and try again."
-          ) : (
-            <>
-              Plant list unavailable.{" "}
-              <button type="button" onClick={result.retry}>
-                Retry plant list
-              </button>
-            </>
-          )}
-        </p>
-      ) : (
-        page && (
-          <>
-            {page.plants.length > 0 && (
-              <ul ref={links} key={`${query}:${page.offset}`}>
-                {page.plants.map((plant) => (
-                  <li key={plant.id}>
-                    <a
-                      href={caseAddress(plant.id, {
-                        demo: plant.demos.find((slug) => slug === demo),
-                        history: (plant.attempt_count ?? 0) > 1,
-                        context: url,
-                      })}
-                      data-plant={plant.id}
-                      onClick={(e) => {
-                        if (!e.button && !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey)
-                          window.history.replaceState({ plantReturn: plant.id }, "");
-                      }}
-                      aria-current={plant.id === current ? "page" : undefined}
-                    >
-                      <span>
-                        <strong>{plant.name}</strong>
-                        <small>
-                          {plant.kind === "storage" ? "Storage" : "Generation"} · {plant.id}
-                          {plant.attempt_count && plant.attempt_count > 1
-                            ? ` · ${plant.attempt_count} attempts`
-                            : ""}
-                        </small>
-                      </span>
-                      <span className="plant-link-end" aria-hidden="true">
-                        {plant.id === current ? "Selected" : "→"}
-                      </span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {page.matched === 0 && query && (
-              <button
-                type="button"
-                onClick={() => {
-                  updateList("", 0, true);
-                  input.current?.focus();
-                }}
-              >
-                Clear search
-              </button>
-            )}
-            {page.matched > 0 && !page.plants.length && (
-              <button type="button" onClick={() => goToPage(0)}>
-                First page
-              </button>
-            )}
-            {page.plants.length > 0 && (offset > 0 || page.next_offset !== null) && (
-              <fieldset className="plant-pages" aria-label="Plant directory pages">
-                {page.matched > pageSize * 2 && (
-                  <button
-                    type="button"
-                    aria-label="First page"
-                    disabled={offset === 0}
-                    onClick={() => goToPage(0)}
-                  >
-                    First
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label="Previous page"
-                  disabled={offset === 0}
-                  onClick={() => goToPage(Math.max(0, offset - pageSize))}
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  aria-label="Next page"
-                  disabled={page.next_offset === null}
-                  onClick={() => goToPage(page.next_offset ?? offset)}
-                >
-                  Next
-                </button>
-                {page.matched > pageSize * 2 && (
-                  <button
-                    type="button"
-                    aria-label="Last page"
-                    disabled={page.next_offset === null}
-                    onClick={() => goToPage(Math.floor((page.matched - 1) / pageSize) * pageSize)}
-                  >
-                    Last
-                  </button>
-                )}
-              </fieldset>
-            )}
-          </>
-        )
-      )}
-    </nav>
-  );
-  if (fleet)
-    return (
-      <>
-        <a className="skip" href="#workspace">
-          Skip to plant directory
-        </a>
-        <DeskHeader home="root" />
-        <main id="workspace" tabIndex={-1} className="plant-directory plant-fleet">
-          {feeder && (
-            <a className="plant-return" href={`/?${new URLSearchParams({ feeder })}`}>
-              ← Network overview · {feeder}
-            </a>
-          )}
-          <h1>Plant reviews</h1>
-          <p>Choose a plant to review its controllability check.</p>
-          {results}
-        </main>
-      </>
-    );
+  const last = page ? Math.floor((page.matched - 1) / PAGE) * PAGE : 0;
+  const many = page !== undefined && page.matched > PAGE * 2;
   return (
-    <details
-      className="plant-directory"
+    <section aria-label={t.plants.list}>
+      <div className="grid gap-2 px-4 pt-4 pb-3">
+        <SearchField
+          id="find-plant"
+          label={t.plants.find}
+          placeholder={t.plants.hint}
+          value={query}
+          onChange={(e) => show(e.target.value)}
+        />
+        <p ref={range} tabIndex={-1} role="status" className="text-callout text-text-2">
+          {page ? rangeLabel(page, query) : !read.problem && t.plants.finding}
+        </p>
+        {read.problem &&
+          (read.problem.status === 400 ? (
+            <Failure what={t.plants.tooLong} />
+          ) : (
+            <Failure
+              what={t.plants.listFailed}
+              problem={read.problem}
+              onRetry={read.retry}
+              retry={t.plants.retryList}
+            />
+          ))}
+        {page?.matched === 0 && query && (
+          <Button
+            className="justify-self-start"
+            onClick={() => {
+              show("");
+              document.getElementById("find-plant")?.focus();
+            }}
+          >
+            {t.plants.clear}
+          </Button>
+        )}
+        {page && page.matched > 0 && !page.plants.length && (
+          <Button className="justify-self-start" onClick={() => goToPage(0)}>
+            {t.plants.firstPage}
+          </Button>
+        )}
+      </div>
+      {page && page.plants.length > 0 && (
+        <ul ref={links} onKeyDown={walk} className="border-t border-separator">
+          {page.plants.map((plant) => (
+            <li key={plant.id}>
+              <Link
+                href={caseAddress(plant.id, {
+                  demo: plant.demos.find((slug) => slug === demo),
+                  history: (plant.attempt_count ?? 0) > 1,
+                  context: url,
+                })}
+                leave={{ plantReturn: plant.id }}
+                data-plant={plant.id}
+                aria-current={plant.id === current ? "page" : undefined}
+                className={ROW}
+              >
+                <strong className="block font-semibold">{plant.name}</strong>
+                <span className="block text-callout text-text-2">
+                  {t.plants.kind[plant.kind]} · {plant.id}
+                  {plant.attempt_count && plant.attempt_count > 1
+                    ? ` · ${t.plants.attempts(number(plant.attempt_count))}`
+                    : ""}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      {page && page.plants.length > 0 && (offset > 0 || page.next_offset !== null) && (
+        <fieldset className="flex flex-wrap gap-1.5 px-4 py-3">
+          <legend className="sr-only">{t.plants.pages}</legend>
+          {many && (
+            <Button aria-label={t.plants.firstPage} disabled={offset === 0} onClick={() => goToPage(0)}>
+              {t.plants.first}
+            </Button>
+          )}
+          <Button
+            aria-label={t.plants.previousPage}
+            disabled={offset === 0}
+            onClick={() => goToPage(Math.max(0, offset - PAGE))}
+          >
+            {t.states.previous}
+          </Button>
+          <Button
+            aria-label={t.plants.nextPage}
+            disabled={page.next_offset === null}
+            onClick={() => goToPage(page.next_offset ?? offset)}
+          >
+            {t.states.next}
+          </Button>
+          {many && (
+            <Button
+              aria-label={t.plants.lastPage}
+              disabled={page.next_offset === null}
+              onClick={() => goToPage(last)}
+            >
+              {t.plants.last}
+            </Button>
+          )}
+        </fieldset>
+      )}
+    </section>
+  );
+}
+
+type Props = React.ComponentProps<typeof Results>;
+
+/** The directory as a pane of its own. */
+export const PlantList = (props: Props) => (
+  <div className="no-print border-separator lg:sticky lg:top-(--topbar) lg:h-[calc(100dvh-var(--topbar))] lg:overflow-y-auto lg:border-r">
+    <Results {...props} />
+  </div>
+);
+
+/** The directory folded above a case, where there is one pane. */
+export function PlantChooser(props: Props) {
+  const { url, current, directory } = props;
+  const open = url.searchParams.has("choose") || !current;
+  const toggle = (next: boolean) => setParams({ choose: next ? "1" : undefined });
+  return (
+    <Disclosure
+      className="plant-directory no-print border-b border-separator py-2 [&>div]:pl-0 [&>summary]:mx-4"
       open={open}
-      onToggle={(event) => {
-        if (event.currentTarget.open !== open) updateList(query, offset, event.currentTarget.open);
+      summary={
+        <>
+          {t.plants.choose}{" "}
+          {directory.read.data && (
+            <span className="font-normal text-text-2">
+              {t.plants.available(number(directory.read.data.total))}
+            </span>
+          )}
+        </>
+      }
+      onToggle={(e) => {
+        if (e.currentTarget.open !== open) toggle(e.currentTarget.open);
       }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && event.currentTarget.open && current) {
-          event.preventDefault();
-          trigger.current?.focus();
-          event.currentTarget.open = false;
-          updateList(query, offset, false);
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && e.currentTarget.open && current) {
+          e.preventDefault();
+          e.currentTarget.querySelector("summary")?.focus();
+          toggle(false);
         }
       }}
     >
-      <summary ref={trigger}>
-        Choose plant {page && <span>{number.format(page.total)} available</span>}
-      </summary>
-      {results}
-    </details>
+      <Results {...props} />
+    </Disclosure>
   );
 }
+
+export const NothingChosen = () => (
+  <div className="px-4 md:px-(--page-gutter)">
+    <Empty title={t.plants.choose}>
+      <p>{t.plants.select}</p>
+    </Empty>
+  </div>
+);

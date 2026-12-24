@@ -1,5 +1,97 @@
 # Changelog
 
+## [0.13.0] — 2026-12-24
+
+> ⚠ **Limits for voltage start later.** New decisions use the rule-set edition of March 2025 and limit
+> for voltage below 0.91 p.u. instead of 0.928. Limits for current are unchanged.
+
+### Added
+
+- **Failover.** `fmsd monitor --cluster FILE` shares one journal among three or more nodes over mutual
+  TLS. When the leader fails, another node decides again after about five seconds, repeats an open
+  order under its first transaction, and derives the same evidence log. A node without a majority
+  decides and sends nothing. The desk names the leading node; `fms_cluster_leading` and
+  `fms_cluster_spare_nodes` go to Prometheus. `fms-lab cluster-identities` makes three nodes for a
+  rehearsal.
+- **Rule set `bk6-22-300/netzorientiert/fnn-2025-03`** and its präventiv twin. FNN Hinweis 2c names
+  −8 % as the earliest action, 80 % of the 10 % that DIN EN 50160 permits. The first edition took it
+  for the whole permitted drop. It stays as published, and its recordings replay as before; a live
+  monitor refuses it. `RuleSet::current()` and `RuleSet::named()` choose an edition.
+- **Phase rotation, from the count to the check.** With `--chargers`, a register of measured phases,
+  `fms rotation` names the chargers to move or the ones to measure first; `--format sheet` prints the
+  crew's work sheet (German). `--moved-at` compares the station before and after.
+  `fms bench phases` carries the whole plan out on the four-wire truth. Library: `fms_core::rotation`.
+- **Operating envelopes.** `fms bench envelope` compares one number per connection (a box) with the
+  feeder's limits themselves (a polytope) for an aggregator, checks every point by a four-wire power
+  flow, and judges an evening by delivery and rebound. `--export` writes the envelope as JSON.
+  Library: `fms_core::delivery`, `sim::envelope`. `fmsd` does not send envelopes.
+- **Measured households.** `fms bench households` estimates 33 WPuQ houses no profile has seen:
+  0.29 V RMS against the mean phase, 0.48 V against each phase, and at the customer's meter 0.82 V
+  with the busbar voltage read, 2.12 V without.
+- **Busbar voltage.** `Reading::Busbar` and an IEC 104 point (`{"busbar": "L1"}`, unit `V`) tell FMS
+  what the medium-voltage grid does. A node outside 230 V ± 10 % raises `voltage-band`. The reading
+  is for the operator: no limit rests on it.
+- **Shared forecast error.** `Profile::shared` names what every household's forecast may miss at
+  once. FMS then follows a true station reading that contradicts all profiles instead of refusing it.
+- **Open alarms in the live view** of `fmsd monitor`, with `fms_open_alarms` for Prometheus. Before,
+  the live desk showed no alarm of the decision core.
+- **Faults and a voltage dip.** `fms bench faults` shows which weak faults leave the fuse whole and
+  that FMS does not take them for load. On the new reference day `voltage-dip` every inverter trips at
+  noon; FMS follows the station and limits nobody.
+- **Forecast against Chronos-3**, with weather as it was forecast the day before
+  (`scripts/day-ahead-weather.py`) and a window after the model's training data. On 37 held-out
+  feeders fms's 80 % interval covers 80.0 %; Chronos-3 wins on WIS (1.129, 95 % interval
+  1.101–1.155) and is level at the daily peak (1.008). fms's correction now also reads how the last
+  day and the last week went.
+- **The desk in German and English**, light, dark and high contrast, with a command palette
+  (<kbd>⌘ K</kbd>) and keyboard shortcuts (<kbd>?</kbd>), on the stack's design.
+- A contributor licence agreement (`CLA.md`), named in the pull request template.
+
+### Changed
+
+- **Breaking:** checkpoints are signed with ML-DSA-44 and Ed25519 (factlog 0.8), and keys are C2SP
+  verifier keys. `fms keygen` needs `--origin` and writes `KEY.vkey`; `fms prove` and
+  `fms check-proof` take `--log-key FILE` and `--witnesses FILE`. `--public-key` and
+  `--witness NAME=KEY` are gone. Checkpoints and signed proofs of 0.12 must be issued again. The
+  evidence log and its records are unchanged.
+- **Breaking:** `fms bench forecast --weather` takes one file for all loads with the columns
+  `timestamp_utc,available_at,temperature_c,radiation_w_m2`.
+- **Breaking:** `sim::PhaseFlows` gains `phase_voltage`, `sim::Day` gains `dip`, `sim::PhaseError`
+  gains `Input`.
+- **Breaking:** in the desk's API, telemetry points, proposal inputs and trend samples carry `value`
+  and a `unit` (`kW` or `V`) instead of `kw`. `kind` gains `busbar`, `connection` gains
+  `standby`, and an incident's source reading may be a busbar voltage.
+- **Breaking:** a point map's `direction` is required for a power and refused for a voltage.
+- **Breaking:** `sim::PhaseReport` holds the assessments in `station` and the plan with its check in
+  `rotation`; `sim::StationProposal` is gone. `Phase::slot` replaces `of_mut`; `Alarm` gains `VoltageBand`, `FeedInCleared` and
+  `InconsistentCleared` with their counterparts; `Profile`, `Inputs` and `Snapshot` gain fields.
+- **Breaking:** `msb::client::Sender::send` takes whether it is the first attempt and leaves recording
+  the submission to the caller, before it sends. `Callbacks` hands over `Received`, and the MSB gets
+  its 202 only once the caller has kept the answer. `RuleSet::validate` refuses a voltage limit
+  below 0.90 p.u. and an action before 0.92.
+- `fmsd monitor` stops at the start when the MSB's callback address is taken.
+- `fms checkpoint` refuses an empty state directory by name: signing on would hide a rollback.
+- flexibility 0.9, rubo4e 0.16, energy-api 0.58, gridflow 0.20, metering 0.39, probcast 0.11,
+  cloudevents-kit 0.3.
+
+### Fixed
+
+- `fms rotation` counted a gap in the station's data as overload when it followed an overloaded
+  reading.
+- **`fmsd monitor --msb` never sent an order.** It refused its own clock, which is finer than the whole
+  seconds of the Control Measures API, and looked for the target among the premises instead of the
+  control targets. A test now runs the command against the lab MSB.
+- The `inconsistent` alarm never fired when readings came more slowly than the decision ticks. It now
+  counts readings, not ticks, and `inconsistent-cleared` ends it.
+- `feed-in` was recorded on every tick. It is recorded once, and `feed-in-cleared` ends it.
+- The forecast bench compares days by local clock time, so the days around a clock change keep their
+  peaks, and knows all public holidays of Baden-Württemberg.
+- `fms check-proof` refuses a trust option its kind of proof does not use, instead of ignoring it.
+- `fms bench households` reports a step the power flow cannot solve instead of skipping it.
+- The desk: the focus stays where it was when a record closes, a search runs or another area loads;
+  paused or without a feed, no reading claims to be current; "5 min ago" keeps counting; German
+  words find incidents, devices and plants; the focus ring and the feeder drawing reach 3:1.
+
 ## [0.12.0] — 2026-12-15
 
 ### Added

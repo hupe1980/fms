@@ -4,6 +4,7 @@ description = "FMS security controls: safeguards against false mass reductions, 
 weight = 33
 
 [extra]
+seo_title = "Security of a § 14a control system"
 group = "engine"
 +++
 

@@ -4,6 +4,7 @@ description = "How FMS estimates load and voltage with stated uncertainty, refus
 weight = 30
 
 [extra]
+seo_title = "Low-voltage grid state estimation (VDE FNN)"
 group = "engine"
 +++
 
@@ -80,12 +81,32 @@ Limits already sent run to their end; none is renewed while the feeder is not de
 the reference day `dark-station`, half the connections are metered and the station measures
 nothing: no limit, one alarm.
 
+## The voltage band {#voltage-band}
+
+A station that measures its low-voltage busbar tells the FMS what the medium-voltage grid does. With
+that reading the FMS estimates each node and phase in volts and compares it with the ±10 % of
+230 V that EN 50160 allows. The desk shows an open alarm when a node is out with 95 % confidence,
+and closes it once every node is 1 % inside again. A reading below 115 V or above 345 V is refused.
+
+**No limit rests on it.** Limits for voltage are decided on the drop along the feeder from a nominal
+busbar, as the rule set defines it, whether the station measures its voltage or not. A low busbar can
+come from the medium-voltage grid or the transformer tap, and limiting customers would answer the
+wrong question. [Connect a busbar point](@/docs/telemetry.md#commission-a-source)
+
+## When every profile is wrong at once {#shared-error}
+
+The σ of a profile says how far one household may be off, independently of its neighbours. A cloud or
+a voltage dip is not independent: it moves every roof together. `Profile.shared` carries that common
+part, for example a quarter of the expected feed-in. The FMS then believes a station reading that
+all profiles contradict in the same direction, and one metered roof never corrects another. Left
+out, the errors count as independent.
+
 ## Bad data
 
 A smart meter is the only direct observation of its connection, so there is nothing redundant to
 test it against. It is checked for plausibility instead: finite, within 1.1 × its fuse, and its
 SteuVE share consistent. An Ortsnetzstation measurement *is* redundant: if its normalised
 innovation against everything else exceeds 5 σ, it is refused before use. Refused in two
-consecutive cycles, it raises an `inconsistent` alarm for someone to look at. On `lying-sensor`
-the transformer reading is spoofed 80 % high and one meter claims 120 kW: both are refused, and
+cycles, with no accepted reading in between, it raises an `inconsistent` alarm for someone to look
+at; the next accepted reading clears it. On `lying-sensor` the transformer reading is spoofed 80 % high and one meter claims 120 kW: both are refused, and
 nothing is sent.

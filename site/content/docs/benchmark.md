@@ -1,13 +1,14 @@
 +++
 title = "Benchmarks"
-description = "The FMS estimate against an AC power flow, the FNN bounds and a sparse field study; limits on measured FeederBW load; a voltage-feedback baseline; hidden phase overloads and the rotation that clears them; day-ahead feeder forecasts against Chronos-2."
+description = "FMS measured against AC power flow, FNN accuracy bounds, real FeederBW and WPuQ data, a voltage controller and the Chronos-3 load forecast, with commands to repeat it."
 weight = 21
 
 [extra]
+seo_title = "Benchmarks: grid-state accuracy, load forecast and phase overloads"
 group = "rehearse"
 +++
 
-Five `fms bench` commands and two tests measure the decision core against something it does not
+Eight `fms bench` commands and two tests measure the decision core against something it does not
 compute itself.
 
 ## Grid-state accuracy against the FNN bounds
@@ -44,7 +45,7 @@ station and 12 % of the households, the same sparsity, and reports the voltage e
 phase to neutral as the study does. Read the comparison with its caveats, which the command
 prints. The synthetic truth flatters fms: its loads follow the profiles the estimator assumes,
 the feeder is balanced, fms's meters report power rather than voltage, and every node is scored.
-The field figure (RMSE 0.84–1.14 V) is the one to meet on an operator's feeder. 12 % is below
+[Measured households](#measured-households) take the first of these away. 12 % is below
 FNN's 30 %, so fms estimates there but would not limit.
 
 ## Limits on measured feeder load
@@ -107,7 +108,7 @@ beyond-14a           none      215 min   0.0 %   0.9 %     0.0 kWh
                      vfbr      225 min   0.0 %   0.7 %   340.0 kWh            –
                      fms       190 min   0.0 %   0.1 %   888.1 kWh         35.5   ✓ fms
 …
-FMS better on 4 of 8 days · baseline better on 0
+FMS better on 4 of 9 days · baseline better on 0
 ```
 
 The grid comes first: fewer congested minutes win, and curtailed energy only breaks a tie, so a
@@ -122,14 +123,14 @@ the baseline wins a day.
 ## A phase the balanced view cannot see
 
 The FMS models a feeder as balanced, and so does every number above. A car that charges on one
-phase draws 3.7 kW (16 A); VDE-AR-N 4100 allows at most 4.6 kVA of unbalance per customer (⚠ from memory). When
+phase draws 3.7 kW (16 A); VDE-AR-N 4100 allows at most 4.6 kVA of unbalance per customer. When
 installers put these cars on L1 without rotating, L1 and the neutral carry the evening while the
 mean phase looks healthy. `fms bench phases` builds the feeder four-wire with gridflow (TN-C-S: a
 neutral in every four-core cable, solid at the station, 10 Ω at each house) and counts the
 *hidden* minutes: a conductor over its rating, or a phase-to-neutral voltage below the band, while
-the mean phase is within. Then, asset by asset, it proposes the rotation the station's per-phase
-currents call for and carries it out on the truth. It exits 1 when the station sees a phase-only
-overload that no proposed rotation clears.
+the mean phase is within. Then it plans a [phase rotation](@/docs/phase-rotation.md) from the
+station's per-phase currents and each charger's phase, and carries it out on the truth. It exits 1
+when that leaves an overload only one conductor sees.
 
 ```console
 $ fms bench phases --seeds 2
@@ -138,184 +139,252 @@ Phases · single-phase-evening · four-wire truth (gridflow, TN-C-S)
 Hidden: out of limits on a conductor or phase voltage while the mean phase is within. Seen by the station's per-phase current, a gateway's phase voltage, or neither.
 
 seed run                congested   hidden  station  gateway  unseen  conductor  neutral  phase V  unbal.
-1    none                  60 min   60 min   55 min    5 min   0 min    109.2 %   42.8 %    0.908   1.2 %
-     fms                   60 min   60 min   55 min    5 min   0 min    109.2 %   42.8 %    0.908   1.2 %
-     fms, per-phase RTU    20 min   20 min   10 min   10 min   0 min    101.7 %   42.1 %    0.919   1.1 %
+1    none                  55 min   55 min   55 min    0 min   0 min    109.2 %   42.8 %    0.908   1.2 %
+     fms                   55 min   55 min   55 min    0 min   0 min    109.2 %   42.8 %    0.908   1.2 %
+     fms, per-phase RTU    10 min   10 min   10 min    0 min   0 min    101.7 %   42.1 %    0.919   1.1 %
      rotated, none          0 min    0 min    0 min    0 min   0 min     90.3 %   21.1 %    0.935   0.8 %
-2    none                 130 min  130 min  110 min   20 min   0 min    114.7 %   61.1 %    0.887   2.1 %
-     fms                  130 min  130 min  110 min   20 min   0 min    114.7 %   61.1 %    0.887   2.1 %
-     fms, per-phase RTU   135 min  135 min   60 min   70 min   5 min    110.3 %   60.2 %    0.895   2.0 %
+2    none                 110 min  110 min  110 min    0 min   0 min    114.7 %   61.1 %    0.887   2.1 %
+     fms                  110 min  110 min  110 min    0 min   0 min    114.7 %   61.1 %    0.887   2.1 %
+     fms, per-phase RTU    70 min   70 min   60 min    0 min  10 min    110.3 %   60.2 %    0.895   2.0 %
      rotated, none          0 min    0 min    0 min    0 min   0 min     85.6 %   30.4 %    0.936   0.9 %
 
 The FMS left hidden minutes on 2 of 2 seed(s): § 14a's 4.2 kW minimum is above a single-phase car's 3.7 kW.
 
-Rotation · proposed from the station's per-phase currents, carried out on the truth without control
-1    L4-01  L1/L2/L3 109/78/75 %, 55 min phase-only  move 3 single-phase chargers off L1: 1 to L2, 2 to L3 → worst conductor 91 % in the truth ✓
-2    L4-01  L1/L2/L3 115/51/78 %, 110 min phase-only  move 4 single-phase chargers off L1: 2 to L2, 2 to L3 → worst conductor 91 % in the truth ✓
+Rotation · planned from the station's per-phase currents and each charger's phase, carried out on the truth without control
+1    L4-01  L1/L2/L3 109/78/75 %, 55 min phase-only  move H401b L1→L2, H401c L1→L3, H402a L1→L3
+            → 91/84/87 %, 0 min phase-only ✓
+2    L4-01  L1/L2/L3 115/51/78 %, 110 min phase-only  move H401b L1→L2, H403a L1→L2, H403b L1→L3, H404b L1→L3
+            → 88/58/91 %, 0 min phase-only ✓
 
 ⚠ engineering judgement: a single-phase charger draws 16 A (3.7 kW at 230 V); a moved charger is assumed to draw it whenever that hurts its new phase, and only in the overloaded minutes on its old one
-⚠ from memory, not checked against the text: VDE-AR-N 4100 (2019) bounds single-phase connection at 4.6 kVA; the 2026 edition is unchecked
+⚠ from grid operators' summaries, not the text itself: VDE-AR-N 4100 bounds single-phase connection at 4.6 kVA and since 2026 asks for alternating phases from a site's second charger on
 ⚠ engineering judgement: the truth earths the neutral at each customer through 10 Ω.
 ```
 
 What it shows, on eight seeds:
 
 - **The balanced FMS does not act.** The mean phase peaks between 78 and 91 %, so no limit is
-  issued, while a conductor reaches 109 to 128 % on seven of eight seeds: 1,060 hidden minutes.
-- **The station sees most of it.** 66 % of the hidden minutes show on the station's per-phase
-  current (transformer or a feeder head), 31 % only on a metered household's phase voltage,
-  3 % on neither.
+  issued, while a conductor reaches 109 to 128 % on seven of eight seeds: 825 hidden minutes.
+- **The station sees most of it.** 84 % of the hidden minutes show on the station's per-phase
+  current (transformer or a feeder head), 16 % only on a metered household's phase voltage.
 - **Reading the worst phase is not enough.** If the station reports each asset at its worst
-  conductor (`fms, per-phase RTU`), the FMS acts and the peak falls, but the minutes do not go
-  away. § 14a guarantees every device 4.2 kW, more than the 3.7 kW a single-phase car draws, so
-  the limit cannot reach the cars that cause the overload; only three-phase heat pumps give, and
-  their deferred heat returns.
-- **Rotating the phases does.** The same cars placed on L1, L2, L3 in turn at installation clear
-  the overload on six of the seven seeds without any control (the seventh keeps a phase voltage
-  below the band). That is a measure to avoid reductions (Anlage 1 Ziff. 7.1 c), not a case for a
-  per-phase controller.
-- **The station names the rotation.** From its per-phase currents alone, fms proposes the
-  fewest chargers to move off the overloaded phase and where to put them, aiming 5 % below the
-  rating as a § 14a reduction would (11 assets on eight seeds, 2 to 10 chargers each). Carried
-  out on the truth, all 11 clear. Without the margin one of them did not, because the chargers
-  moved were not all charging in the overloaded minutes. That is the assumption the result
-  prints.
+  conductor (`fms, per-phase RTU`), the FMS acts and the peak falls, but most of the minutes stay.
+  § 14a guarantees every device 4.2 kW, more than the 3.7 kW a single-phase car draws, so the limit
+  cannot reach the cars that cause the overload; only three-phase heat pumps give, and their
+  deferred heat returns.
+- **Placing the cars in turn does.** The same cars on L1, L2, L3 in turn at installation leave no
+  hidden minute on any seed, without any control. That is a measure to avoid reductions
+  (Anlage 1 Ziff. 7.1 c), not a case for a per-phase controller.
+- **Moving a few afterwards does too.** The plan moves 3 to 10 chargers per station and clears all 11
+  overloaded assets on the truth. It aims at 95 % of the rating; one asset ends at 99.5 %, because
+  the chargers moved were not all charging in the overloaded minutes. That is the assumption the
+  result prints.
 
 `--symmetric` is the negative control: the same day with every load on three phases. There the
-FMS leaves nothing hidden and the station proposes nothing; without control, one five-minute step
+FMS leaves nothing hidden and no rotation is planned; without control, one five-minute step
 can still tip over through the cable's own asymmetry (a four-core cable is not transposed, about
-1 % between phases). `--json` adds each household's wiring and each station proposal with its
-check, so a result names its fixture. `--export DIR` writes each seed's station currents as the
-CSV `fms rotation` reads.
+1 % between phases). `--json` adds each household's wiring and the plan with its check, so a result
+names its fixture. `--export DIR` writes the station's currents before and after the moves and the
+charger register, the files `fms rotation` reads.
 
-### On an operator's station data {#on-an-operators-station-data}
+## Households somebody measured {#measured-households}
 
-`fms rotation FILE` reads what a station reports per phase, as CSV
-`timestamp_utc,station,asset,rated_a,i_l1_a,i_l2_a,i_l3_a`, and assesses each asset. An asset is
-within its rating, or seen by § 14a (the mean phase reaches the rule set's trigger, 90 %, and fms
-acts), or phase-only: a conductor above its rating while the mean phase stays below the trigger.
-For a phase-only asset it proposes the fewest single-phase chargers to move off the phase with the
-most excess, split over the other two so the worst conductor stays lowest. Overloaded readings
-must end at or below 95 % of the rating, the rule set's margin, and a receiving phase must stay
-there at every reading. It proposes reinforcement when twelve chargers do not get there.
+The reference days draw their loads from the profiles the estimator assumes. `fms bench households`
+takes loads no profile has seen: 33 single-family houses with heat pumps, measured per phase in one
+village in Lower Saxony, and the voltage at their transformer
+([WPuQ](https://zenodo.org/records/5642902)). They sit on the synthetic four-wire feeder, because
+the dataset does not describe its cables.
 
 ```console
-$ fms rotation station-seed6.csv
-station      asset         rated  phase-only      peak L1 / L2 / L3    mean  measure
-ONS          T1            577 A     150 min        121 / 72 / 68 %    85 %  rotate: move 10 single-phase chargers off L1: 1 to L2, 9 to L3 → 93.2 %
-ONS          L1-01         274 A       0 min         48 / 37 / 36 %    40 %  none needed
+$ fms bench households households.csv --source "WPuQ, Zenodo 5642902, CC BY 4.0"
+Measured households · 33 houses behind 96 connections · 1344 steps of 15 min
+Loads and busbar voltage: WPuQ, Zenodo 5642902, CC BY 4.0. The feeder's topology is synthetic (seed 1); the truth is four-wire (gridflow).
+The profiles have never seen these houses. Errors in volts, phase to neutral: mean absolute / RMS / P99 / largest.
+
+  metering             against the mean phase     against each phase         at the customer's meter    … with the busbar read     P99 current
+  transformer, 30 %    0.20 / 0.29 / 0.97 / 2.23  0.33 / 0.48 / 1.65 / 4.28  1.78 / 2.12 / 4.60 / 6.57  0.67 / 0.82 / 2.11 / 4.44        7.8 %
+  feeder heads, 15 %   0.11 / 0.22 / 1.08 / 2.39  0.30 / 0.44 / 1.59 / 4.51  1.80 / 2.13 / 4.59 / 6.54  0.65 / 0.79 / 2.03 / 4.66        8.6 %
+
+At the customer's meter the busbar moves as the station measured it. Told nothing, the estimator holds it at 230 V; told the three phase voltages (class 0.5), it follows.
+  phase voltages 0.972 to 1.011 p.u. below a nominal busbar · unbalance up to 0.4 % (EN 50160: 2 %)
+
 …
-ONS          L4-01         274 A     150 min        127 / 75 / 53 %    81 %  rotate: move 6 single-phase chargers off L1: 6 to L3 → 91.8 %
 ```
 
-`--format markdown` writes the German Ziff. 7.1 c entry (Netzoptimierung: Phasentausch) for the
-measure documentation; `--format json` the assessments with the assumptions. The command exits 1
-when an asset needs a grid measure. It proposes; it never sends anything.
+Four errors, because one figure would hide the others:
+
+- **Against the mean phase**, 0.29 V RMS: what the balanced model claims to estimate.
+- **Against each phase**, 0.48 V: a house hangs on one phase, not on the mean.
+- **At the customer's meter**, 2.12 V: the medium-voltage grid moves the busbar, and an estimator
+  told nothing holds it at 230 V.
+- **With the busbar read**, 0.82 V: the station's three phase voltages, with a class 0.5 meter's
+  error. This is the figure to compare with a field study (RMSE 0.84–1.14 V).
+
+The busbar reading serves the operator. When a node leaves 230 V ± 10 % the FMS raises a
+`voltage-band` alarm; no limit rests on the reading, because the cause may lie in the medium-voltage
+grid or the transformer tap. [The voltage band](@/docs/grid-state.md#voltage-band)
+
+The current error stays within FNN's 10 % at the 99th percentile. The excerpt covers 10–23 February
+2020 and lies in `crates/fms/tests/data/wpuq/`.
+
+WPuQ: Schlemminger et al., *Scientific Data* 9, 56 (2022),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+## Faults the fuse does not see {#faults}
+
+An overload estimate must not be mistaken for protection. `fms bench faults` puts the weakest
+single-phase fault at each branch's end (IEC 60909), fed by the grid or by inverters alone, and asks
+two things: does the fuse melt, and would the FMS take the fault for load?
+
+```console
+$ fms bench faults
+Faults · one phase to neutral at each branch's end · seed 1
+Smallest current by IEC 60909-0 (gridflow; c = 0.90, 80 °C). Seen: the mean phase, which is all a balanced instrument reports.
+⚠ from memory, not checked against the text: a gG fuse needs about 1.6 times its rating to melt at all; whether it clears in time is another question.
+
+  source             end      fuse       rated    fault     seen
+  grid, bolted       B1N08    L1-01      274 A    874 A    106 %  the fuse melts
+  …
+  grid, 0.5 Ω        B1N08    L1-01      274 A    285 A     35 %  the fuse holds; fms sees no congestion
+  grid, 0.5 Ω        B2N08    L2-01      274 A    295 A     36 %  the fuse holds; fms sees no congestion
+  …
+  inverters, 0.5 Ω   B4N09    L4-01      274 A    243 A     30 %  the fuse holds; fms sees no congestion
+
+8 of 16 faults leave the fuse whole. fms is no protection: it neither detects a fault nor clears one.
+```
+
+Half of the sixteen faults, those through 0.5 Ω, leave the 274 A fuse whole, and in a balanced
+reading they look like an ordinary evening. The FMS stays silent, as it should: it neither detects
+nor clears a fault. The command exits 1 if such a fault would ever trigger a limit. The day
+`voltage-dip` tests the neighbouring case, every inverter tripping at once: the station's true reading
+contradicts all profiles. Told how far the forecast of the sun may be off for all roofs at once, the
+FMS follows the reading; not told, it refuses it as bad data. Either way it limits nobody.
+
+## An envelope for the aggregator {#operating-envelopes}
+
+A flexibility request says what the grid needs. It does not say what the cars may do afterwards, and
+the energy they catch up can overload the feeder the request protected. An operating envelope does.
+As a **box** it is one number per connection, valid whatever the neighbours do. As a **polytope** it
+is the feeder's limits themselves, one coefficient per connection and limit, so an aggregator may
+use the room other phases leave free.
+
+```console
+$ fms bench envelope
+Operating envelopes · an estate charging on single phases · box against polytope
+At 19:00, an aggregator's requests at random: the share of the power each envelope lets through, and points an exact four-wire power flow finds over a limit.
+
+  seed   cars  limits       box   polytope  requests   unsafe
+  1        38      14    85.5 %     99.3 %       198        0
+  2        35      12    71.1 %     96.5 %       195        0
+  3        32       4    97.8 %    100.0 %       197        0
+
+The evening · the station asks for at most 50 % of the transformer, 18:00 to 20:00
+Delivered against requested energy, intervals below 0.9 of the request, and what came back above the baseline by midnight (arXiv 2612.21909, Eqs. 65–69).
+
+  seed  envelope    congested    peak requested delivered  short tracking   rebound   unserved
+  …
+  2     no request    135 min   141 %         –         –      –        –         –    103 kWh
+        none          135 min   160 %   118 kWh      96 %      0   2.5 kW    74 kWh    141 kWh
+        box             0 min    78 %   118 kWh      96 %      0   2.3 kW    38 kWh    262 kWh
+        polytope        0 min    97 %   118 kWh      96 %      0   2.5 kW    70 kWh    185 kWh
+  …
+```
+
+On 20 feeders the polytope lets 91 to 100 % of a random request through, the box 60 to 98 %. Both
+keep every evening free of congestion; without an envelope, up to 270 minutes are congested.
+**Delivered**, **short** and **rebound** follow arXiv 2612.21909: the energy delivered against the
+baseline, the intervals with less than 0.9 of the request (none to two per evening), and what comes
+back above the baseline afterwards.
+
+The limits come from gridflow's sensitivities and are pulled in until an exact four-wire power flow
+of each limit's worst point stays 1 % inside. That is a check, not a proof: fresh requests are
+tried afterwards and counted, 0 of about 3,900 were unsafe. The command exits 1 on one.
+`--export DIR` writes the 19:00 envelope as JSON. `fmsd` does not send envelopes, and no
+§ 14a limit is derived from one. Voltage and conductor limits cover drawing cars, not feed-in.
 
 ## Day-ahead feeder load against an open foundation model
 
-A congestion request (spec 040) and präventive Steuerung both rest on a day-ahead forecast of the
-feeder head. `fms bench forecast` backtests one with [probcast](https://crates.io/crates/probcast):
-issued at 10:00 the day before from what is metered by then, scored on deciles by weighted
-interval score and, because a congestion request is about the peak, by the median's error at the
-observed daily maximum. Both are paired against the open model, with a 95 % interval from day
-resamples, and each model's 80 % coverage stands beside them.
+A congestion request and präventive Steuerung both rest on a day-ahead forecast of the feeder head.
+`fms bench forecast` backtests one with [probcast](https://crates.io/crates/probcast): issued at
+10:00 the day before from what is metered by then, scored on deciles by weighted interval score
+(WIS) and by the median's error at the daily peak. Both are paired against the open model, with a
+95 % interval from day resamples.
 
-The state of the art on these feeders is Chronos-2 with weather covariates: on all 200 FeederBW
-feeders it beats every trained baseline (Kaas et al., [arXiv 2607.01966](https://arxiv.org/abs/2607.01966)).
-fms cannot put it on the control path (requests and limits are computed deterministically, without AI), so
-fms's own forecast, `fms`, stays a model a planner can read, built in three layers:
+The model to beat is Chronos-3 (Amazon, Apache-2.0). It may not enter the control path, because
+requests and limits are computed deterministically, without AI. fms's own forecast stays a model a
+planner can read:
 
-1. **Calendar profile** (`fms-profile`): per quarter hour, the median of the same local time on
-   the last four weeks' days of the same kind (working day; Saturday; Sunday or holiday).
-2. **Weather and persistence** (`--weather`): least squares over the profile's own errors on up
-   to the last eight weeks give an offset, how the issue day's morning error persists, and per six-hour
-   block kW per K and per 100 W/m² of departure from the weather its days had. The quantiles come
-   from what the corrected median still missed.
-3. **Conformal recalibration** (probcast's `Conformal`, with adaptive tracking) on its own
-   forecasts of the last 14 fully metered days, each replayed at its own issue, so the 80 %
-   interval covers about 80 % and follows a drifting season.
+1. **Calendar profile** (`fms-profile`): per quarter hour, the median of the same local time on the
+   last four weeks' days of the same kind (working day; Saturday; Sunday or holiday).
+2. **Correction**: least squares over the profile's own errors on up to eight weeks. It reads this
+   morning's error, the error of the last complete day and of the last week and, with `--weather`,
+   kW per K and per 100 W/m² for each six-hour block.
+3. **Conformal recalibration** (probcast's `Conformal`): on its own forecasts of the last 14
+   metered days, so the 80 % interval covers about 80 %.
 
-With `--weather`, every model reads the weather through probcast's covariates, so it sees only
-what was available at its issue, and Hong's vanilla regression (probcast's `vanilla`, or `pooled-vanilla` on less than a year)
-joins the board as the classic weather baseline.
+**The result: Chronos-3 forecasts better, and fms's interval is honest.** On 37 feeders that were
+never used to choose a constant, 24 February to 23 March 2025, same weather for both:
 
-Chronos-2 runs under the same cutoff from `scripts/chronos-baseline.py`, with `--weather` given
-the same temperature and radiation as past and future covariates.
+| 37 held-out feeders, with weather | WIS relative to it | Peak error relative to it |
+|---|---|---|
+| fms against Chronos-3 base | 1.129 (1.101–1.155): Chronos-3 wins | 1.008 (0.967–1.046): no significant difference |
+| fms against Chronos-3 tiny | 1.053 (1.017–1.092): Chronos-3 wins | 0.965 (0.924–1.000) |
+| fms against last week's same day | 0.597 | |
+
+fms's 80 % interval covers 80.0 % of the quarter hours with weather and 79.7 % without. The 13 % on
+WIS are the measured price of a forecast that can be read and recomputed.
 
 ```console
 $ fms bench forecast --load F168-15min.csv --load F184-15min.csv --load F190-15min.csv \
-    --weather F168-weather.csv --weather F184-weather.csv --weather F190-weather.csv \
-    --open-model F168-chronos2-weather.csv --open-model F184-chronos2-weather.csv --open-model F190-chronos2-weather.csv
-Feeder load forecast · day-ahead, issued 10:00 · 2024-12-23 to 2025-01-19 · 3 feeders · probcast
+    --weather weather-day-ahead.csv \
+    --open-model F168-chronos3-weather.csv --open-model F184-chronos3-weather.csv --open-model F190-chronos3-weather.csv
+Feeder load forecast · day-ahead, issued 10:00 · 2025-02-24 to 2025-03-23 · 3 feeders · probcast
 Loss relative to open-model (lower is better; 95 % interval from 200 paired day resamples). WIS over deciles; peak: the median's error at the observed daily maximum. Alarm F1: hours above 40 % of the feeder's maximum, alarmed by the median / the 90 % quantile (higher is better).
 
   model                   days  WIS                    peak error                alarm F1  80 % cover
-  open-model                84  1.000 (1.000–1.000)    1.000 (1.000–1.000)    0.87 / 0.84       78 %
-  fms                       84  1.114 (1.068–1.168)    0.945 (0.877–1.022)    0.85 / 0.83       78 %
-  climatology               84  1.294 (1.201–1.385)    1.121 (1.040–1.194)    0.77 / 0.80       72 %
-  fms-profile               84  1.332 (1.240–1.422)    1.053 (0.975–1.138)    0.77 / 0.80       70 %
-  calendar-climatology      84  1.342 (1.247–1.448)    1.083 (0.997–1.153)    0.77 / 0.80       64 %
-  pooled-vanilla            84  1.411 (1.264–1.556)    0.910 (0.817–1.021)    0.82 / 0.81       67 %
-  naive-week                77  1.671 (1.520–1.865)    1.207 (1.045–1.389)              –       77 %
-  naive-two-day             77  1.747 (1.622–1.902)    1.231 (1.041–1.367)              –       74 %
-  Feeder-days not forecast: naive-two-day 7, naive-week 7. --json gives each reason.
-  Alarm F1 leaves out 33 hour windows with a missing quarter hour.
-  Peak scores leave out 7 feeder-days with a missing quarter hour.
+  open-model                84  1.000 (1.000–1.000)    1.000 (1.000–1.000)    0.73 / 0.59       86 %
+  fms                       84  1.243 (1.153–1.337)    1.092 (0.953–1.218)    0.67 / 0.57       81 %
+  naive-two-day             82  1.681 (1.481–1.915)    1.182 (0.976–1.495)              –       80 %
+  climatology               84  1.873 (1.594–2.299)    0.923 (0.768–1.106)    0.61 / 0.46       65 %
+  fms-profile               84  1.956 (1.642–2.411)    0.877 (0.702–1.082)    0.59 / 0.45       65 %
+  pooled-vanilla            84  2.000 (1.620–2.371)    1.348 (1.174–1.530)    0.64 / 0.55       68 %
+  calendar-climatology      84  2.042 (1.699–2.507)    0.775 (0.636–0.917)    0.58 / 0.46       58 %
+  naive-week                79  2.624 (2.243–3.090)    1.512 (1.237–1.837)              –       72 %
+  Feeder-days not forecast: naive-two-day 2, naive-week 5. --json gives each reason.
+  Alarm F1 leaves out 10 hour windows with a missing quarter hour.
+  Peak scores leave out 2 feeder-days with a missing quarter hour.
 
-fms does not beat the open model: it loses (WIS relative to it 1.114 (1.068–1.168)).
-At the daily peak: fms does not beat the open model: no significant difference (peak error relative to it 0.945 (0.877–1.022)).
-Weather: FeederBW's DWD ICON at 1–3 h lead, better than a day-ahead forecast would be; an upper bound for every model that reads it. vanilla: Hong's weather regression (pooled-vanilla, without month terms, on less than a year). Holidays: Baden-Württemberg's.
+fms does not beat the open model: it loses (WIS relative to it 1.243 (1.153–1.337)).
+At the daily peak: fms does not beat the open model: no significant difference (peak error relative to it 1.092 (0.953–1.218)).
+Weather: as forecast, each value hidden until it was available; every model reads the same. vanilla: Hong's weather regression (pooled-vanilla, without month terms, on less than a year). Holidays: Baden-Württemberg's.
 fms is not first on this board.
 ```
 
-On nine winter weeks of FeederBW (28 days scored, Christmas included), with the same weather for
-both:
+These three feeders ship with the repository, so the board reproduces without torch. They are harder
+for fms than the 37: it loses by 24 % with weather and by 40 % without (peak error 1.155, also a
+loss). The plain profile has the smaller peak error here, but covers only 65 %.
 
-| | WIS against Chronos-2 | Peak error against Chronos-2 | 80 % coverage |
-|---|---|---|---|
-| Without weather | fms 1.009 (0.959–1.061): no significant difference | 0.933 (0.871–1.011) | fms 77 %, Chronos-2 74 % |
-| With weather | fms 1.114 (1.068–1.168): Chronos-2 wins | 0.945 (0.877–1.022) | fms 78 %, Chronos-2 78 % |
+**What makes the comparison fair**
 
-Weather is what decides, as AI20 says: it moves Chronos-2 about a quarter ahead of every model
-that reads only the calendar and the past, and fms's own correction closes about two thirds of that
-(1.332 → 1.114). At the daily peak, which a congestion request turns on, fms is not worse with
-or without weather. The remaining tenth on WIS is the price of staying explainable on the control
-path, measured.
+- **Weather as it was known.** `scripts/day-ahead-weather.py` fetches DWD's ICON-EU forecast from
+  the run of about a day before (Open-Meteo's archive of previous runs, CC BY 4.0). Every row
+  carries `available_at`, and no model sees a value before then. A file without that column is
+  refused. FeederBW hides its feeders' places, so one mean over five places in Baden-Württemberg
+  serves all of them; weather at the feeder would help every model.
+- **A window after the training data.** Chronos-3 was trained on data up to 15 January 2025;
+  scoring starts on 24 February.
+- **Pinned models.** `scripts/chronos-baseline.py` records Chronos-3's forecasts at a fixed
+  revision, under the same cutoff and with the same covariates.
+- **Gaps are normal.** Recalibration counts a day with at least 95 % of its quarter hours. With too
+  few such days fms forecasts without it, and the bench counts those feeder-days.
 
-The windows (a four-week profile, up to eight weeks of fit) were chosen on these three feeders.
-On ten feeders they never saw, FeederBW's test split F161–F171 without F168, with the same
-weather for both (`scripts/feederbw-excerpt.py --feeders=…`):
+**Alarm F1** follows Kaas et al. ([arXiv 2607.01966](https://arxiv.org/abs/2607.01966)): an hour
+whose rolling mean exceeds 40 % of the feeder's maximum, alarmed by the median or by the 90 %
+quantile. **Hong's vanilla regression** (GEFCom 2012) is the classic weather baseline; on less than
+a year of history the bench uses its pooled form.
 
-| Ten held-out feeders, with weather | WIS against Chronos-2 | Peak error against Chronos-2 |
-|---|---|---|
-| fms | 1.010 (0.959–1.061): no significant difference | 0.846 (0.778–0.923): fms wins |
-
-Meter gaps are routine: F170 misses a quarter hour on half its days. Recalibration counts a day
-with at least 95 % of its quarter hours metered. Where that still leaves fewer than 14 days in the
-last 21, fms forecasts without recalibration and the bench counts those feeder-days.
-
-FeederBW's weather is a 1–3 h forecast (Kaas et al., Sec. 4.1), so both weather rows are upper
-bounds; a real day-ahead forecast is noisier, and noisy covariates hurt Chronos-2 more than
-simpler models ([arXiv 2610.07232](https://arxiv.org/abs/2610.07232)). The command exits 1 unless
-fms's WIS interval lies wholly below the open model's.
-
-Two more columns and rows round off the board:
-
-- **Alarm F1** follows Kaas et al.: an alarm is an hour whose rolling mean exceeds 40 % of the
-  feeder's maximum, raised by the median or by the 90 % quantile. With weather, Chronos-2 scores
-  0.87 / 0.84 and fms 0.85 / 0.83. Without weather all models sit at 0.77–0.79. Hour windows with
-  a missing quarter hour are left out and counted.
-- **Hong's vanilla regression** (GEFCom 2012's reference) is the weather baseline. On less than a
-  year of history the bench uses its pooled form without month terms, because a month it has
-  barely seen makes the cubic extrapolate. It is last on WIS (1.411) but has the best peak error
-  (0.910, not significant).
-
-The repository carries the 15-minute excerpt, FeederBW's weather and both sets of Chronos-2's
-recorded forecasts in `crates/fms/tests/data/feederbw/` (`F<n>-15min.csv`, `F<n>-weather.csv`,
-`F<n>-chronos2.csv`, `F<n>-chronos2-weather.csv`), so both boards reproduce without torch.
-`--json` carries both rankings, each model's coverage and every feeder-day a model could not
-forecast, with the reason.
+The command exits 1 unless fms's WIS interval lies wholly below the open model's. `--json` carries
+both rankings, each model's coverage and every feeder-day a model could not forecast, with the reason.
 
 ## The decision reads per-unit values only
 

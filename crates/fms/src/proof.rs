@@ -1,17 +1,18 @@
 //! Signed checkpoints and proofs over the evidence log, checked without the log.
 //!
-//! `fms keygen` makes a signing key; `fms checkpoint` signs the log's RFC 9162 tree head as a
-//! C2SP checkpoint through factlog's `Publisher`, which refuses a shorter or rewritten log;
+//! `fms keygen` makes a signing key and the C2SP verifier key to publish; `fms checkpoint` signs
+//! the log's RFC 9162 tree head as a C2SP checkpoint (ML-DSA-44 beside Ed25519) through
+//! factlog's `Publisher`, which refuses a shorter or rewritten log;
 //! `fms prove` writes a proof of one record (C2SP detached proof when signed) or of growth;
-//! `fms check-proof` checks one offline against the log's origin and public key, or a tree head.
+//! `fms check-proof` checks one offline against the log's verifier key, or a tree head.
 
 use crate::{Style, read};
 use factlog::SigningKey;
-use factlog::transparency::{Checkpoint, Publisher, Tree, proof_note};
+use factlog::transparency::{Checkpoint, Publisher, Tree, Vkey, log_vkeys, proof_note};
 use fms_core::evidence::{Log, Record};
 use fms_core::transparency::{self, Consistency, Inclusion, TreeHead};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 /// A proof is one record and at most 64 hashes; anything larger is refused unread.
@@ -35,12 +36,10 @@ pub(crate) struct Trust {
     pub head: Option<TreeHead>,
     /// The earlier tree head, for a consistency proof.
     pub old: Option<TreeHead>,
-    /// The log's checkpoint origin.
-    pub origin: Option<String>,
-    /// The log's public key, hex.
-    pub public_key: Option<String>,
-    /// Witnesses as `NAME=PUBLIC_KEY`.
-    pub witnesses: Vec<String>,
+    /// The log's verifier keys, one C2SP vkey a line; each must have signed.
+    pub log_key: Option<PathBuf>,
+    /// The witnesses' verifier keys, one C2SP vkey a line.
+    pub witnesses: Option<PathBuf>,
     /// How many witnesses must have cosigned (default: all).
     pub quorum: Option<usize>,
 }
@@ -58,21 +57,46 @@ fn tree(log: &Log) -> Tree {
     tree
 }
 
-fn public_key(hex: &str) -> Result<factlog::PublicKey, String> {
-    hex.trim().parse().map_err(|e| format!("--public-key: {e}"))
+/// A file of C2SP verifier keys, one a line; `#` starts a comment line.
+fn vkeys(path: &Path) -> Result<Vec<Vkey>, String> {
+    let keys = read(path)?
+        .lines()
+        .enumerate()
+        .map(|(i, l)| (i + 1, l.trim()))
+        .filter(|(_, l)| !l.is_empty() && !l.starts_with('#'))
+        .map(|(i, l)| l.parse().map_err(|e| format!("{}:{i}: {e}; expected a C2SP verifier key NAME+ID+KEY", path.display())))
+        .collect::<Result<Vec<Vkey>, String>>()?;
+    if keys.is_empty() { Err(format!("{}: no verifier key", path.display())) } else { Ok(keys) }
 }
 
-/// Write a new signing key to `out` (never overwriting) and print its public key.
-pub(crate) fn keygen(out: &Path, st: &Style) -> Result<ExitCode, String> {
-    let key = SigningKey::generate().map_err(|e| e.to_string())?;
+fn write_new(path: &Path, text: &str, secret: bool) -> Result<(), String> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    std::io::Write::write_all(&mut file, format!("{}\n", key.to_hex()).as_bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
-    println!("{} wrote the signing key to {}; keep it off the log's backups", st.good("✓"), out.display());
-    println!("  public key  {}", key.public_key());
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, if secret { 0o600 } else { 0o644 });
+    #[cfg(not(unix))]
+    let _ = secret;
+    let at = |e: std::io::Error| format!("{}: {e}", path.display());
+    std::io::Write::write_all(&mut options.open(path).map_err(at)?, text.as_bytes()).map_err(at)
+}
+
+/// Write a new signing key to `out` and, beside it as `OUT.vkey`, the verifier key to publish:
+/// the post-quantum one alone, as factlog advises. Neither file is ever overwritten.
+pub(crate) fn keygen(out: &Path, origin: &str, st: &Style) -> Result<ExitCode, String> {
+    let key = SigningKey::generate().map_err(|e| e.to_string())?;
+    let [post_quantum, classical] = log_vkeys(origin, &key).map_err(|e| format!("--origin {origin:?}: {e}"))?;
+    let mut public = out.as_os_str().to_owned();
+    public.push(".vkey");
+    let public = PathBuf::from(public);
+    if public.exists() {
+        return Err(format!("{}: exists; a published verifier key is never overwritten", public.display()));
+    }
+    write_new(out, &format!("{}\n", key.to_hex()), true)?;
+    write_new(&public, &format!("{post_quantum}\n"), false)?;
+    println!("{} signing key   {}  {}", st.good("✓"), out.display(), st.dim("secret; keep it off the log's backups"));
+    println!("{} verifier key  {}  {}", st.good("✓"), public.display(), st.dim("ML-DSA-44; publish it"));
+    println!("  {}", st.dim("For a verifier that cannot check ML-DSA-44 yet, the Ed25519 key of the same log:"));
+    println!("  {classical}");
     Ok(ExitCode::SUCCESS)
 }
 
@@ -82,6 +106,10 @@ pub(crate) fn checkpoint(log: &Path, origin: &str, key: &Path, state: &Path, st:
     let l = log_at(log)?;
     let key: SigningKey = read(key)?.trim().parse().map_err(|e| format!("{}: {e}", key.display()))?;
     let fresh = !state.exists();
+    // An emptied directory has forgotten the last checkpoint; signing on would hide a rollback.
+    if std::fs::read_dir(state).is_ok_and(|mut d| d.next().is_none()) {
+        return Err(format!("{}: is empty; restore the publisher's state, or name a directory that does not exist to start anew", state.display()));
+    }
     let mut publisher =
         if fresh { Publisher::create(state, origin, key) } else { Publisher::open(state, origin, key) }.map_err(|e| format!("{}: {e}", state.display()))?;
     let (signed, size) = (publisher.latest().size(), l.records().len() as u64);
@@ -97,15 +125,15 @@ pub(crate) fn checkpoint(log: &Path, origin: &str, key: &Path, state: &Path, st:
     Ok(ExitCode::SUCCESS)
 }
 
-/// Write a proof of record `seq` (against `signed`: a checkpoint, its origin and public key),
+/// Write a proof of record `seq` (against `signed`: a checkpoint and the log's verifier keys),
 /// or of the log extending its first `extends` records.
-pub(crate) fn prove(log: &Path, record: Option<u64>, extends: Option<u64>, signed: Option<(&Path, &str, &str)>) -> Result<ExitCode, String> {
+pub(crate) fn prove(log: &Path, record: Option<u64>, extends: Option<u64>, signed: Option<(&Path, &Path)>) -> Result<ExitCode, String> {
     let l = log_at(log)?;
     let size = l.records().len();
     let missing = |seq: u64| format!("record {seq} is not in this log of {size} records");
     let proof = match (record, extends, signed) {
-        (Some(seq), None, Some((note, origin, key))) => {
-            let checkpoint = Checkpoint::verify(&read(note)?, origin, public_key(key)?).map_err(|e| format!("{}: {e}", note.display()))?;
+        (Some(seq), None, Some((note, key))) => {
+            let checkpoint = Checkpoint::verify(&read(note)?, &vkeys(key)?).map_err(|e| format!("{}: {e}", note.display()))?;
             let line = Inclusion::of(&l, seq).map_err(|_| missing(seq))?.line;
             let tlog_proof =
                 tree(&l).tlog_proof(seq, &checkpoint).map_err(|e| format!("record {seq} in the checkpoint of {} records: {e}", checkpoint.size()))?;
@@ -141,22 +169,13 @@ fn show(record: &Record, st: &Style) -> Result<(), String> {
     Ok(())
 }
 
-/// Authenticate a checkpoint against the trusted origin, key and witnesses.
-fn authenticate(note: &str, origin: &str, key: &str, trust: &Trust) -> Result<Checkpoint, String> {
-    let key = public_key(key)?;
-    if trust.witnesses.is_empty() {
-        return Checkpoint::verify(note, origin, key).map_err(|e| e.to_string());
+/// Authenticate a checkpoint against the log's and the witnesses' verifier keys.
+fn authenticate(note: &str, log: &[Vkey], witnesses: Option<(&[Vkey], usize)>) -> Result<Checkpoint, String> {
+    match witnesses {
+        None => Checkpoint::verify(note, log),
+        Some((w, quorum)) => Checkpoint::verify_witnessed(note, log, w, quorum),
     }
-    let witnesses = trust
-        .witnesses
-        .iter()
-        .map(|w| {
-            let (name, hex) = w.split_once('=').ok_or_else(|| format!("--witness {w:?}: NAME=PUBLIC_KEY"))?;
-            Ok((name, hex.trim().parse().map_err(|e| format!("--witness {name}: {e}"))?))
-        })
-        .collect::<Result<Vec<(&str, factlog::PublicKey)>, String>>()?;
-    let quorum = trust.quorum.unwrap_or(witnesses.len());
-    Checkpoint::verify_witnessed(note, origin, key, &witnesses, quorum).map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())
 }
 
 /// Check a proof against what the recipient trusts; exit 1 if it fails.
@@ -170,20 +189,38 @@ pub(crate) fn check(file: &Path, trust: &Trust, st: &Style) -> Result<ExitCode, 
         println!("{} {why}", st.bad("✗"));
         Ok(ExitCode::FAILURE)
     };
+    // Whoever wrote the proof chose its kind. Trust the caller asked for and this kind cannot give
+    // must not pass in silence.
+    let kind = match &proof {
+        Proof::Signed { .. } => "signed",
+        Proof::Inclusion(_) => "unsigned",
+        Proof::Consistency(_) => "consistency",
+    };
+    let unused = [
+        ("--head", trust.head.is_some() && kind == "signed"),
+        ("--old", trust.old.is_some() && kind != "consistency"),
+        ("--log-key", trust.log_key.is_some() && kind != "signed"),
+    ];
+    if let Some((flag, _)) = unused.iter().find(|(_, given)| *given) {
+        return Err(format!("{}: this is {} {kind} proof, and {flag} says nothing about one", file.display(), if kind == "unsigned" { "an" } else { "a" }));
+    }
     match proof {
         Proof::Signed { seq, line, tlog_proof } => {
-            let (Some(origin), Some(key)) = (&trust.origin, &trust.public_key) else {
-                return Err("a signed proof is checked against the log's --origin and --public-key".into());
+            let Some(key) = &trust.log_key else {
+                return Err("a signed proof is checked against the log's verifier key: --log-key FILE".into());
             };
+            let log = vkeys(key)?;
+            let witnesses = trust.witnesses.as_deref().map(vkeys).transpose()?;
+            let witnesses = witnesses.as_deref().map(|w| (w, trust.quorum.unwrap_or(w.len())));
             let note = proof_note(&tlog_proof).map_err(|e| format!("{}: {e}", file.display()))?;
-            let checkpoint = match authenticate(note, origin, key, trust) {
+            let checkpoint = match authenticate(note, &log, witnesses) {
                 Ok(c) => c,
                 Err(e) => return fail(format!("the checkpoint is not signed as trusted: {e}")),
             };
             match (checkpoint.verify_leaf_proof(seq, format!("{line}\n").as_bytes(), &tlog_proof), record_of(&line, seq)) {
                 (Ok(()), Some(record)) => {
-                    let witnessed = if trust.witnesses.is_empty() { "" } else { " and cosigned" };
-                    println!("{} record {seq} is in {origin}'s log of {} records, as signed{witnessed}", st.good("✓"), checkpoint.size());
+                    let witnessed = witnesses.map_or_else(String::new, |(w, quorum)| format!(" and cosigned by at least {quorum} of {} witnesses", w.len()));
+                    println!("{} record {seq} is in {}'s log of {} records, as signed{witnessed}", st.good("✓"), checkpoint.origin(), checkpoint.size());
                     show(&record, st)?;
                     Ok(ExitCode::SUCCESS)
                 }

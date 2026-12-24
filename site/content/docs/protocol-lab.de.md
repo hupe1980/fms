@@ -55,9 +55,9 @@ export FMS_REVIEW_TOKEN="$(openssl rand -hex 32)"
 fmsd serve --log exchange.jsonl --expect-head "$HEAD_FROM_CONTROLLER"
 ```
 
-Fügen Sie den SHA-256 der Steuerung an der Eingabeaufforderung ein. Öffnen Sie die ausgegebene Adresse des Leitstand-Desks, wählen Sie **Power limit** für **ems-1** und folgen Sie den Verweisen **Limit** und **Release** zu den ursprünglichen Belegen. HTTP 202 bedeutet, dass der Empfänger die Anfrage angenommen hat; der abschließende Rückruf trägt das fachliche Ergebnis der Gegenstelle. Die Leistung der Anlage braucht eine eigene Messung. Ein Protokoll mit Entwicklungsbelegen ist für die Berichterstattung im Feld nicht verwendbar.
+Fügen Sie den SHA-256 der Steuerung an der Eingabeaufforderung ein. Öffnen Sie die ausgegebene Adresse des Leitstand-Desks, wählen Sie **Power limit** für **ems-1** und folgen Sie den Verweisen **Begrenzung** und **Freigabe** zu den ursprünglichen Belegen. HTTP 202 bedeutet, dass der Empfänger die Anfrage angenommen hat; der abschließende Rückruf trägt das fachliche Ergebnis der Gegenstelle. Die Leistung der Anlage braucht eine eigene Messung. Ein Protokoll mit Entwicklungsbelegen ist für die Berichterstattung im Feld nicht verwendbar.
 
-In einer TLS-Untersuchung vergleicht **Mutual TLS · configured MSB certificate** den erwarteten SHA-256 mit dem Endzertifikat des MSB, auch bei einer zurückgehaltenen Begrenzung oder einer gescheiterten Verbindung. Bei einer ungeklärten Begrenzung oder Freigabe zeigt der Desk, ob der Empfänger HTTP 202 zurückgegeben hat. Ohne Annahme prüfen Sie Empfänger, Rollenzertifikate, Pins und Ablaufdaten; nach der Annahme den Rückrufweg und die Auftragsreferenz.
+In einer TLS-Untersuchung vergleicht **Mutual TLS · konfiguriertes MSB-Zertifikat** den erwarteten SHA-256 mit dem Endzertifikat des MSB, auch bei einer zurückgehaltenen Begrenzung oder einer gescheiterten Verbindung. Bei einer ungeklärten Begrenzung oder Freigabe zeigt der Desk, ob der Empfänger HTTP 202 zurückgegeben hat. Ohne Annahme prüfen Sie Empfänger, Rollenzertifikate, Pins und Ablaufdaten; nach der Annahme den Rückrufweg und die Auftragsreferenz.
 
 ### Ein verspätetes Netzergebnis proben {#rehearse-a-delayed-grid-result}
 
@@ -68,7 +68,7 @@ fms-lab dispatch-demo --tls-dir .fms-msb-lab/controller --grid-result-age 30 --e
 fms-lab dispatch-demo --tls-dir .fms-msb-lab/controller --grid-result-age 301 --evidence withheld.jsonl
 ```
 
-Der erste Lauf gibt die netzbedingte Begrenzung und die Freigabe aus. Der zweite endet mit Status 1, hält **Limit withheld** fest und sendet keinen Auftrag. Öffnen Sie sein Protokoll mit dem ausgegebenen Kopf im Desk: **Grid result available**, **First-issue check** und **Decision age at check** erklären das Ergebnis, der ursprüngliche Beleg enthält den genauen Prüfzeitpunkt. Eine weitere Reduzierung braucht eine neue Netzzustandsermittlung.
+Der erste Lauf gibt die netzbedingte Begrenzung und die Freigabe aus. Der zweite endet mit Status 1, hält **Limit withheld** fest und sendet keinen Auftrag. Öffnen Sie sein Protokoll mit dem ausgegebenen Kopf im Desk: **Netzergebnis lag vor**, **Prüfung vor dem ersten Versand** und **Alter der Entscheidung bei der Prüfung** erklären das Ergebnis, der ursprüngliche Beleg enthält den genauen Prüfzeitpunkt. Eine weitere Reduzierung braucht eine neue Netzzustandsermittlung.
 
 Die fünf Minuten laufen vom Netzergebnis bis zur Ausgabe der Reduzierung durch den Netzbetreiber an den MSB. Die Steuerung prüft die ungerundete Uhr unmittelbar vor dem Senden, einschließlich der Zeit für das Schreiben des Nachweises; genau 300 Sekunden sind noch zulässig. Aktualität der Messung, Ablauf des Befehls und asynchrone Antwort der Gegenstelle laufen auf getrennten Uhren. Für Begrenzungen durch das Betriebspersonal gilt dieselbe Altersgrenze. Eine Freigabe kann den Normalbetrieb immer wiederherstellen. [VDE FNN Hinweis, Empfehlung 2g](https://www.vde.com/resource/blob/2384604/7bdc1bf1263e07c040d53aa0d01381b4/vde-fnn-hinweis-gueltigkeitsdauer-netzzustandsermittlung-data.pdf)
 
@@ -81,13 +81,13 @@ fms-lab dispatch-demo --tls-dir .fms-msb-lab/controller --closed-loop restored -
 fms-lab dispatch-demo --tls-dir .fms-msb-lab/controller --closed-loop missing --evidence missing.jsonl
 ```
 
-Setzen Sie ein privates `FMS_REVIEW_TOKEN` und öffnen Sie die Datei mit `fmsd serve --log restored.jsonl --expect-head HASH`, mit dem Kopf dieses Laufs. Suchen Sie unter **Incidents** nach **ems-1**, öffnen Sie eine Leistungsbegrenzung und lesen Sie **Feeder response**. Wählen Sie einen Zeitstempel, um den Zählertakt zu prüfen, oder ein Ergebnis der Gegenstelle, um ihren Leitungsbeleg zu öffnen. REST `GET /api/v1/incidents/{id}` und MCP `get_incident` liefern dieselbe Abfolge in `feeder_response`.
+Setzen Sie ein privates `FMS_REVIEW_TOKEN` und öffnen Sie die Datei mit `fmsd serve --log restored.jsonl --expect-head HASH`, mit dem Kopf dieses Laufs. Suchen Sie unter **Vorfälle** nach **ems-1**, öffnen Sie eine Leistungsbegrenzung und lesen Sie **Reaktion des Strangs**. Wählen Sie einen Zeitstempel, um den Zählertakt zu prüfen, oder ein Ergebnis der Gegenstelle, um ihren Leitungsbeleg zu öffnen. REST `GET /api/v1/incidents/{id}` und MCP `get_incident` liefern dieselbe Abfolge in `feeder_response`.
 
 | Was das Betriebspersonal sieht | Was geschehen ist |
 |---|---|
-| **25 kW**, **Above rating** | Transformator T1 hat einen Bemessungswert von 18 kW. Die Entscheidungslogik sendet eine Obergrenze von 7,56 kW an das in Betrieb genommene EMS, die Gegenstelle bestätigt sie, doch der nächste Transformatorwert zeigt weiter 25 kW. |
-| **4 kW**, **Within rating** | Frische Messwerte lassen Raum zur Wiederherstellung. Die Entscheidungslogik hebt die Obergrenze auf 10,78, 12,39 und 13,195 kW an und gibt dann eine eigene Freigabe aus. Jeder Auftrag hat eine eigene Transaktion und ein eigenes Ergebnis der Gegenstelle. |
-| **Effect unknown** im Szenario `missing` | Der Folgemesswert fehlt. Die Entscheidungslogik hält veraltete Daten fest, behält die bestehende Begrenzung innerhalb ihrer ursprünglichen Gültigkeit und sendet keine Freigabe. |
+| **25 kW**, **Über der Bemessung** | Transformator T1 hat einen Bemessungswert von 18 kW. Die Entscheidungslogik sendet eine Obergrenze von 7,56 kW an das in Betrieb genommene EMS, die Gegenstelle bestätigt sie, doch der nächste Transformatorwert zeigt weiter 25 kW. |
+| **4 kW**, **Innerhalb der Bemessung** | Frische Messwerte lassen Raum zur Wiederherstellung. Die Entscheidungslogik hebt die Obergrenze auf 10,78, 12,39 und 13,195 kW an und gibt dann eine eigene Freigabe aus. Jeder Auftrag hat eine eigene Transaktion und ein eigenes Ergebnis der Gegenstelle. |
+| **Wirkung unbekannt** im Szenario `missing` | Der Folgemesswert fehlt. Die Entscheidungslogik hält veraltete Daten fest, behält die bestehende Begrenzung innerhalb ihrer ursprünglichen Gültigkeit und sendet keine Freigabe. |
 
 ![Strangreaktion mit anhaltender Transformatorüberlastung von 25 kW, gefolgt von Messwerten von 4 kW, schrittweise höheren EMS-Obergrenzen und einer automatischen Freigabe.](../../../images/feeder-response.png)
 
@@ -117,7 +117,7 @@ fmsd reconcile-ingress controller.jsonl ingress.jsonl
 fmsd reconcile-ingress controller.jsonl ingress.jsonl --expect-head "$CONTROLLER_HEAD" --expect-sha256 "$TRANSCRIPT_SHA256" --json
 ```
 
-Die **Order ID** unter der Begrenzung oder Freigabe eines Vorfalls im Desk ist dieselbe UUID wie im Bericht. Prüfen Sie die in Betrieb genommene SR-ID und die Begrenzung in Watt gegen die Beobachtung des Empfängers. Eine zurückgehaltene Begrenzung darf im Mitschnitt nicht vorkommen. Eine fachliche Ablehnung kann auf eine erfolgreiche Übereinstimmung beim Eingang folgen. Eine unerwartete UUID bedeutet meist, dass der Mitschnitt einen weiteren Lauf der Steuerung umfasst; eine fehlende Zeile weist auf das Aufzeichnungsintervall des Empfängers oder die Übermittlungsstufe der Steuerung hin.
+Die **Auftrags-ID** unter der Begrenzung oder Freigabe eines Vorfalls im Desk ist dieselbe UUID wie im Bericht. Prüfen Sie die in Betrieb genommene SR-ID und die Begrenzung in Watt gegen die Beobachtung des Empfängers. Eine zurückgehaltene Begrenzung darf im Mitschnitt nicht vorkommen. Eine fachliche Ablehnung kann auf eine erfolgreiche Übereinstimmung beim Eingang folgen. Eine unerwartete UUID bedeutet meist, dass der Mitschnitt einen weiteren Lauf der Steuerung umfasst; eine fehlende Zeile weist auf das Aufzeichnungsintervall des Empfängers oder die Übermittlungsstufe der Steuerung hin.
 
 Ein unabhängiger Empfänger kann dasselbe JSON-Lines-Format der Version 1 exportieren: eine mit Zeilenumbruch abgeschlossene Zeile je angenommenem Auftrag, ganze Watt für eine Begrenzung, `{"kind":"release"}` für eine Freigabe. Der Leser akzeptiert bis zu 32.768 Zeilen, 4.096 Byte je Zeile und 8 MiB insgesamt; das Protokoll der Steuerung darf bis zu 128 MiB groß sein.
 
@@ -153,7 +153,7 @@ fms-lab dispatch-demo --closed-loop two-target --tls-dir roles/controller --evid
 
 Die simulierte Last übernimmt eine Obergrenze erst nach einer positiven abschließenden Antwort. Im zweiten Takt zeigt T1 **30,2 kW**; die Entscheidungslogik gibt eine neue Begrenzung für ems-1 aus und behält ems-2 bei. Die Steuerung endet mit Status 1, weil ein fachlicher Auftrag abgelehnt wurde; ein Transport- oder Schreibfehler beim Nachweis bricht die Übermittlung stattdessen ab. Zum Vergleich starten Sie eine neue Gegenstelle mit `--outcome success` und neuen Dateinamen: Beide Begrenzungen gelingen, T1 zeigt **23,76 kW**, und die Steuerung endet mit 0.
 
-Beenden Sie den MSB und führen Sie `fmsd reconcile-ingress feeder.jsonl ingress.jsonl` aus. Alle drei Annahmen des gemischten Laufs stimmen überein, auch die beiden später abgelehnten. Öffnen Sie `feeder.jsonl` im authentisierten Desk: In beiden Vorfällen zur Leistungsbegrenzung zeigt **Feeder response** einen Transformatorwert je Takt. Folgen Sie einem Zielnamen zu seinem Eingriff oder einer Antwort der Gegenstelle zu ihrem ursprünglichen Nachweis.
+Beenden Sie den MSB und führen Sie `fmsd reconcile-ingress feeder.jsonl ingress.jsonl` aus. Alle drei Annahmen des gemischten Laufs stimmen überein, auch die beiden später abgelehnten. Öffnen Sie `feeder.jsonl` im authentisierten Desk: In beiden Vorfällen zur Leistungsbegrenzung zeigt **Reaktion des Strangs** einen Transformatorwert je Takt. Folgen Sie einem Zielnamen zu seinem Eingriff oder einer Antwort der Gegenstelle zu ihrem ursprünglichen Nachweis.
 
 ## Eine OpenADR-Standortgrenze prüfen {#review-an-openadr-site-cap}
 
@@ -163,7 +163,7 @@ cargo run --locked -p fms-lab -- openadr-site-cap --missed > missed.json
 cargo run --locked -p fmsd -- serve --demo --port 0
 ```
 
-Öffnen Sie die ausgegebene Desk-URL, wählen Sie **OpenADR rehearsal** und dann `applied.json`. Suchen Sie die Kennungen von Ereignis und Empfangsbestätigung und lesen Sie die beiden Standortzähler vor der Grenze, zu ihrem Beginn und bei ihrem Ablauf. Während des einstündigen Fensters bezieht der eigene Ladestandort 7,56 kW und kehrt bei Ablauf auf 14 kW zurück; der Vergleichsstandort bezieht durchgehend 9 kW. In `missed.json` bestätigt der adressierte Standort den Empfang, sein Zähler bleibt unter der Grenze jedoch bei 14 kW. Der Desk liest die Datei in Ihrem Browser; Zeitstempel und Zähler sind synthetisch.
+Öffnen Sie die ausgegebene Desk-URL, wählen Sie **OpenADR-Probe** und dann `applied.json`. Suchen Sie die Kennungen von Ereignis und Empfangsbestätigung und lesen Sie die beiden Standortzähler vor der Grenze, zu ihrem Beginn und bei ihrem Ablauf. Während des einstündigen Fensters bezieht der eigene Ladestandort 7,56 kW und kehrt bei Ablauf auf 14 kW zurück; der Vergleichsstandort bezieht durchgehend 9 kW. In `missed.json` bestätigt der adressierte Standort den Empfang, sein Zähler bleibt unter der Grenze jedoch bei 14 kW. Der Desk liest die Datei in Ihrem Browser; Zeitstempel und Zähler sind synthetisch.
 
 Das optionale Feature `openadr` von `fms-adapters` bildet eine aktuell gültige EMS-Begrenzung bei erster Zustellung auf genau ein adressiertes Intervall `IMPORT_CAPACITY_LIMIT` in `KW` nach OpenADR 3 (1.1.0) ab. Dieses Profil setzt voraus, dass die flexible Last des Standorts den gesamten Bezug hinter seinem Zähler ausmacht; nehmen Sie diese Zuordnung ausdrücklich in Betrieb. Ein Haushaltszähler, der auch andere Verbraucher versorgt, braucht ein anderes Profil. Das VTN prüft die Zielfreigaben jedes VEN. Das VEN bestätigt mit einem Bericht `EVENT_STATUS`, der `EVENT_RECEIVED` trägt. Die Grenze wird auf ganze Watt festgelegt und von `openadr::event` aus [`flexibility`](https://github.com/hupe1980/flexibility) exakt in kW geschrieben, sodass `openadr::limits` bei der Gegenstelle dieselben Watt zurückliest. [OpenADR-Implementierung und Testsuite](https://github.com/hupe1980/openadr)
 

@@ -39,6 +39,12 @@ def render() -> str:
     out += [
         f"- [{floor['title']}]({base}/floor/): {floor.get('description', '')}",
         "",
+        "## Questions",
+        "",
+    ]
+    out += [f"- **{q['q']}** {q['a']}" for q in front(SITE / "content/_index.md")["extra"]["faq"]]
+    out += [
+        "",
         "## Optional",
         "",
         f"- [Deutsche Dokumentation]({base}/de/): the same pages in German",

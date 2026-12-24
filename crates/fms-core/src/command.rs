@@ -20,6 +20,8 @@ pub enum ReadingTarget {
     Connection(ConnectionId),
     /// Power flow through this transformer or line.
     Asset(String),
+    /// Voltage of this phase at the station's low-voltage busbar.
+    Busbar(crate::phases::Phase),
 }
 
 /// A measurement a decision was computed from.
@@ -39,6 +41,7 @@ impl InputRef {
         let target = match reading {
             Reading::Connection { connection, .. } => ReadingTarget::Connection(connection.clone()),
             Reading::Asset { asset, .. } => ReadingTarget::Asset(asset.clone()),
+            Reading::Busbar { phase, .. } => ReadingTarget::Busbar(*phase),
         };
         Self { source: source.to_owned(), at, target }
     }

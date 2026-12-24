@@ -1,9 +1,10 @@
 +++
 title = "Evidence"
 description = "Verify the hash-chained evidence log, explain one connection's limits, document each measure for BK6-22-300 and review a reporting month."
-weight = 15
+weight = 16
 
 [extra]
+seo_title = "Evidence log and measure documentation for § 14a EnWG"
 group = "operate"
 +++
 
@@ -42,6 +43,10 @@ its inputs with a newer engine can produce enriched records and a different head
 Read `reason.needed` in the constraint's unit: kW for thermal relief, the required change in
 per-unit voltage for voltage relief. If all eligible reductions still leave a node below its
 hard voltage floor, a `voltage-shortfall` alarm records the remaining gap as `missing_pu`.
+
+An alarm about the grid or a measurement has a second one that ends it, such as `feed-in` and
+`feed-in-cleared`, so the log also tells how long it lasted. `voltage-band` carries the estimate, node
+and phase behind it; it comes from the busbar reading and no limit refers to it.
 
 ## Prove one record
 
@@ -82,20 +87,23 @@ on a limit's proof as you would pass on the record itself.
 A tree head alone is anchored however you choose: a dated letter, a ticket, a registered email.
 A signed checkpoint carries its own proof of origin. It is a
 [C2SP checkpoint](https://c2sp.org/tlog-checkpoint), the format of Go's checksum database and
-Sigstore, signed with Ed25519 through [factlog](https://crates.io/crates/factlog):
+Sigstore, signed through [factlog](https://crates.io/crates/factlog) with ML-DSA-44, which stands
+against quantum computers, and with Ed25519:
 
 ```console
-$ fms keygen --out evidence.key
-✓ wrote the signing key to evidence.key; keep it off the log's backups
-  public key  60dacde5…
+$ fms keygen --out evidence.key --origin fms.example-dso.de/evidence
+✓ signing key   evidence.key  secret; keep it off the log's backups
+✓ verifier key  evidence.key.vkey  ML-DSA-44; publish it
+  For a verifier that cannot check ML-DSA-44 yet, the Ed25519 key of the same log:
+  fms.example-dso.de/evidence+9ac752d9+AbVclUtc…
 $ fms checkpoint evidence.jsonl --origin fms.example-dso.de/evidence --key evidence.key --state checkpoints/ > checkpoint.note
 ✓ signed 1351 records as fms.example-dso.de/evidence (new publisher state)
-$ fms prove evidence.jsonl --record 1 --checkpoint checkpoint.note --origin fms.example-dso.de/evidence --public-key 60dacde5… > limit.json
-$ fms check-proof limit.json --origin fms.example-dso.de/evidence --public-key 60dacde5…
+$ fms prove evidence.jsonl --record 1 --checkpoint checkpoint.note --log-key evidence.key.vkey > limit.proof
+$ fms check-proof limit.proof --log-key evidence.key.vkey
 ✓ record 1 is in fms.example-dso.de/evidence's log of 1351 records, as signed
 ```
 
-Publish the origin and the public key once, on your website or in the customer contract. The
+Publish the verifier key once, on your website or in the customer contract. The
 recipient needs nothing else. The proof is a standard
 [C2SP detached proof](https://c2sp.org/tlog-proof) with the checkpoint inside it.
 
@@ -104,7 +112,7 @@ recipient needs nothing else. The proof is a standard
   log's backups, so restoring an old log does not restore the memory of it.
 - **Witnesses.** Independent [witnesses](https://c2sp.org/tlog-cosignature) cosign a checkpoint
   only if it extends the last one they saw, so two different logs under one key are caught.
-  `--witness NAME=PUBLIC_KEY` (repeatable, with `--quorum N`) makes `check-proof` require their
+  `--witnesses FILE` (one verifier key a line, with `--quorum N`) makes `check-proof` require their
   cosignatures.
 
 ## Documentation for one connection
@@ -154,7 +162,7 @@ fms publish document --manifest day/reporting-month.json --out day/measures.md
 ### M001 · 14.10.2026 18:10 – 14.10.2026 22:45 · netzorientiert · Auslastung von L4-01
 
 Anlass: Schätzwert 177,8 kW (σ 1,8) gegen Grenze 171,0 kW; benötigte Entlastung 15,4 kW.
-Regelwerk bk6-22-300/netzorientiert; 9 Messwerte; Nachweis #1.
+Regelwerk bk6-22-300/netzorientiert/fnn-2025-03; 9 Messwerte; Nachweis #1.
 
 | Steuerbare Ressource | SR-ID | tiefste Grenze | Mindestleistung | installiert | Intensität | von | bis | Dauer |
 | H401a | – | 7,6 kW | 7,6 kW | 19,0 kW | 60,2 % | 14.10.2026 18:10 | 14.10.2026 22:45 | 4,58 h |

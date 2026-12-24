@@ -4,6 +4,7 @@ description = "Die Entscheidungslogik fms-core in Rust einbetten: Topologie, Mes
 weight = 41
 
 [extra]
+seo_title = "fms-core, die § 14a-Entscheidungslogik in Rust"
 group = "reference"
 +++
 
@@ -49,6 +50,8 @@ Deserialisieren Sie den Bestand eines Strangs in `Vec<fms_core::commission::Prem
 
 `Engine::tick_with_snapshot(now, observe)` liefert dieselben Ausgaben wie ein Tick und übergibt dem Beobachter eine geliehene Momentaufnahme des Schätzers, oder `None`, wenn das Regelwerk nicht gilt. Jede physische Last hat eine `Quality`: `Measured`, `Reconciled` oder `Pseudo`. Der Schätzer meldet ausgeschlossene Betriebsmittelbeobachtungen als `RejectedAsset` mit Betriebsmittel, Quelle, Messzeitpunkt und Grund. Ein zurückgewiesenes Ereignis der Entscheidungslogik trägt die ursprüngliche `InputRef` und den Zurückweisungsgrund. [Beobachtungsabdeckung](@/docs/feeder-replay.de.md#review-observation-coverage)
 
+Die Sammelschienenspannung einer Station kommt als `Reading::Busbar { phase, volts }` herein. `Snapshot::supply_voltage` schätzt damit die Spannung, die ein Kunde an einem Knoten und einer Phase sieht; `Snapshot::voltage` bleibt der Abfall ab einer Sammelschiene mit Nennspannung, und nur dieser Wert entscheidet. `Profile::shared` nennt den Teil des Prognosefehlers, den alle Anschlüsse gemeinsam haben. [Netzzustand](@/docs/grid-state.de.md#voltage-band)
+
 Eine `Release` für ein in Betrieb genommenes Ziel trägt die `assignment` des ursprünglichen Befehls; ihr übergeordneter Anschluss ist `assignment.premises`. Der Control-Measures-Adapter prüft die aufgezeichnete SR-ID und Steuerungsart gegen die übergebene Registrierung, bevor er eine Begrenzung oder Freigabe kodiert.
 
 `EvidenceHead` hasht die Ausgaben der Entscheidungslogik fortlaufend, mit derselben Reihenfolge und Kodierung wie `Log`. `fmsd compare` vergleicht damit zwei Nachweisköpfe und behält nur die erste Abweichung im Detail. `publication` über ein statisches Register ist eine Vorschau für die Simulation; für die Berichterstattung im Feld gelten das datierte Register und die Freigabe durch einen Prüfer. [Monatsprüfung](@/docs/evidence.de.md#review-a-reporting-month)
@@ -57,4 +60,8 @@ Eine `Release` für ein in Betrieb genommenes Ziel trägt die `assignment` des u
 
 ## Bezogene Größen und Phasenbewertung
 
-`Topology::new` nimmt den Strang in Volt, Ohm und Kilowatt und hält ihn bezogen auf die Basis des Transformators (`s_base`, `z_pu`). Die Entscheidung liest nichts anderes, also passt ein Regelwerk für jede Spannungsebene. `fms_core::phases::assess(&series, trigger, margin)` liest die phasenweisen Ströme einer Ortsnetzstation für ein Betriebsmittel und gibt ein `Verdict` (`within-rating`, `controlled`, `rotate`, `reinforce`) mit den wenigsten einphasigen Ladeeinrichtungen zurück, die zu verlegen sind, und wohin. `phases::from_csv` liest das Format von `fms rotation`; `phases::ASSUMPTIONS` nennt die ingenieurmäßige Einschätzung hinter einem Vorschlag. [Phasentausch](@/docs/benchmark.de.md#on-an-operators-station-data)
+`Topology::new` nimmt den Strang in Volt, Ohm und Kilowatt und hält ihn bezogen auf die Basis des Transformators (`s_base`, `z_pu`). Die Entscheidung liest nichts anderes, also passt ein Regelwerk für jede Spannungsebene. `fms_core::phases::assess(&series, trigger, margin)` liest die phasenweisen Ströme einer Ortsnetzstation für ein Betriebsmittel und gibt ein `Verdict` (`within-rating`, `controlled`, `rotate`, `reinforce`) mit den wenigsten einphasigen Ladeeinrichtungen zurück, die zu verlegen sind, und wohin. `phases::from_csv` liest das Format von `fms rotation`; `phases::ASSUMPTIONS` nennt die ingenieurmäßige Einschätzung hinter einem Vorschlag.
+
+`fms_core::rotation::plan(&series, &chargers, trigger, margin)` nennt aus einem Register gemessener Phasen (`rotation::chargers_from_csv`) die Ladeeinrichtungen, die zu verlegen oder zuerst zu messen sind. `rotation::effect(&series, moved_at, trigger, margin)` vergleicht die Station vor und nach dem Tausch. [Phasentausch](@/docs/phase-rotation.de.md)
+
+`fms_core::delivery::judge(&baseline, &metered, &requested, window, step_h)` liefert die gelieferte Energie, die zu knappen Intervalle und den Rebound nach dem Fenster; für eine Zeitreihe mit Lücke liefert es `None`. [Betriebshüllen](@/docs/benchmark.de.md#operating-envelopes)

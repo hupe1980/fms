@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { areas } from "./setup";
 
 test("open the incident's exact commissioned premises and hand off the assigned feeder", async ({ page }) => {
   const base = process.env.FMS_PARTIAL_URL ?? "";
@@ -6,6 +7,7 @@ test("open the incident's exact commissioned premises and hand off the assigned 
   await page.setViewportSize({ width: 320, height: 820 });
   await page.goto(`${base}/?${new URLSearchParams({ feeder: source.feeder })}`);
   await page.getByRole("link", { name: "Investigate partial delivery" }).press("Enter");
+  await expect(page).toHaveURL(/\/incidents\//);
   const incidentUrl = page.url();
   const inspect = page.getByRole("link", { name: /^Inspect premises H[12]$/ });
   const premises = (await inspect.textContent())?.trim().split(" ").at(-1) ?? "";
@@ -53,7 +55,7 @@ test("follow an assigned and pinned feeder to topology, premises, configuration 
   const feeder = (await (await page.request.get(`${base}/api/v1/feeder`)).json()).source;
   const scope = { feeder: feeder.feeder, head: feeder.head, input: feeder.input_sha256 ?? "log" };
   await page.goto(`${base}/?${new URLSearchParams(scope)}`);
-  const nav = page.getByRole("navigation", { name: "Operator workspace" });
+  const nav = await areas(page);
   const branch = page.getByRole("link", { name: /L1-01.*B1N01/ });
   function assertScope(href: string) {
     const actual = new URL(href, base).searchParams;
@@ -63,7 +65,7 @@ test("follow an assigned and pinned feeder to topology, premises, configuration 
   await nav.getByRole("link", { name: "OpenADR rehearsal" }).press("Enter");
   assertScope(page.url());
   await expect(page.getByRole("heading", { name: "OpenADR rehearsal" })).toBeVisible();
-  await page.getByRole("link", { name: "← Network overview" }).press("Enter");
+  await nav.getByRole("link", { name: "Network overview" }).press("Enter");
   assertScope(page.url());
   assertScope((await branch.getAttribute("href")) ?? "");
   await branch.press("Enter");
@@ -77,7 +79,7 @@ test("follow an assigned and pinned feeder to topology, premises, configuration 
   await expect(page).toHaveTitle(`Configuration · ${scope.feeder} · FMS`);
   assertScope(page.url());
   await nav.getByRole("link", { name: "Incidents" }).click();
-  await expect(page).toHaveTitle(`Incident register · ${scope.feeder} · FMS`);
+  await expect(page).toHaveTitle(`Incidents · ${scope.feeder} · FMS`);
   assertScope(page.url());
   await page.goBack();
   await page.route("**/api/v1/feeder", async (route) => {
@@ -89,5 +91,5 @@ test("follow an assigned and pinned feeder to topology, premises, configuration 
   await page.reload();
   await expect(page.getByRole("heading", { name: "The replay has changed" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Configuration" })).toHaveCount(0);
-  await expect(page).toHaveTitle("Configuration · FMS");
+  await expect(page).toHaveTitle("The replay has changed · FMS");
 });

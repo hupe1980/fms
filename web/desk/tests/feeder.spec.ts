@@ -2,10 +2,10 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { areas, audit, fmsd, reflows } from "./setup";
 
 test("walk the demo network to its premises on a small screen", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 820 });
@@ -20,9 +20,8 @@ test("walk the demo network to its premises on a small screen", async ({ page })
   await expect(page.locator(".site-card").first()).toContainText("H101a");
   await page.reload();
   await expect(page.getByText("Show all nodes")).toBeVisible();
-  const check = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-  expect(check.violations.map((v) => v.id)).toEqual([]);
-  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+  await audit(page);
+  await reflows(page);
 });
 
 test.describe("private feeder model", () => {
@@ -33,16 +32,16 @@ test.describe("private feeder model", () => {
   test("find installed equipment by SR-ID and inspect the effective rule profile", async ({ page }) => {
     await page.goto("/master-data");
     await page.getByLabel("Search master data").fill("c1137355923");
-    await page.getByRole("button", { name: "Search" }).click();
+    await page.getByRole("button", { name: "Search", exact: true }).click();
     await page.locator(".site-card summary").click();
     await expect(page.locator(".site-inside")).toContainText("WB-b · wallbox · 7 kW");
     await expect(page.locator(".site-inside")).toContainText("ems-1 · EMS · C1137355923");
-    await page.getByRole("link", { name: "Find incidents for H1 →" }).click();
+    await page.getByRole("link", { name: "Find incidents for H1" }).click();
     await expect(page.getByRole("link", { name: /Power limit.*bay-1/i })).toBeVisible();
     await page.getByRole("navigation", { name: "Operator workspace" }).getByText("Configuration").click();
     await expect(page.getByText("north-v1")).toBeVisible();
     await expect(page.getByText("mixed-v1")).toBeVisible();
-    await expect(page.getByText("bk6-22-300/netzorientiert")).toBeVisible();
+    await expect(page.getByText("bk6-22-300/netzorientiert/fnn-2025-03")).toBeVisible();
     await page.reload();
     await expect(page.getByRole("heading", { name: "Decision settings" })).toBeVisible();
   });
@@ -77,14 +76,13 @@ test("investigate the packaged partial-delivery replay from its feeder overview"
     );
     await page.goBack();
   }
-  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
-  const nav = page.getByRole("navigation", { name: "Operator workspace" });
-  await nav.getByText("Master data").click();
+  await reflows(page);
+  await (await areas(page)).getByText("Master data").click();
   await page.getByLabel("Search master data").fill("C1137355949");
-  await page.getByRole("button", { name: "Search" }).click();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   await page.locator(".site-card summary").click();
   await expect(page.locator(".site-inside")).toContainText("ems-2 · EMS · C1137355949");
-  await nav.getByText("Configuration").click();
+  await (await areas(page)).getByText("Configuration").click();
   await expect(page.getByText("development/two-target-feeder-loop")).toBeVisible();
   await expect(page.getByText("100% of targets")).toBeVisible();
 });
@@ -92,21 +90,17 @@ test("investigate the packaged partial-delivery replay from its feeder overview"
 test("resume an inspected recorded meter row after Back and reload, scoped to this replay", async ({
   page,
 }) => {
-  const proc = spawn(
-    resolve("../../target/release/fmsd"),
-    ["serve", "--demo", "feeder-trends", "--port", "0"],
-    {
-      env: { ...process.env, FMS_REVIEW_TOKEN: "" },
-      stdio: ["ignore", "ignore", "pipe"],
-    },
-  );
+  const proc = spawn(fmsd, ["serve", "--demo", "feeder-trends", "--port", "0"], {
+    env: { ...process.env, FMS_REVIEW_TOKEN: "" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
   const stopped = once(proc, "exit");
   try {
     const first = await createInterface({ input: proc.stderr })[Symbol.asyncIterator]().next();
     const base = first.value?.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
     if (!base) throw Error("Trend rehearsal did not announce its desk");
     await page.goto(base);
-    const trends = page.getByRole("region", { name: "Active power trend" });
+    const trends = page.getByRole("region", { name: "Measured trend" });
     const source = trends.getByRole("combobox", { name: "Measurement channel" });
     const historyLength = await page.evaluate(() => window.history.length);
     await source.selectOption({ label: "H1 · Premises · premises-meter" });
@@ -127,18 +121,23 @@ test("resume an inspected recorded meter row after Back and reload, scoped to th
     await expect(source).toHaveValue(/target=H1/);
     await page.reload();
     await expect(reading).toContainText("Source row · site-01");
-    for (const key of ["evidence_head", "feeder", "input_sha256"]) {
+    for (const key of ["evidence_head", "feeder", "input_sha256"] as const) {
       // A new recording can reuse both the channel and row IDs in the previous capture.
       await source.selectOption({ label: "H1 · Premises · premises-meter" });
       await event.press("Home");
-      await page.evaluate((field) => {
-        const state = window.history.state;
-        window.history.replaceState(
-          { ...state, replayTrend: { ...state.replayTrend, [field]: "different" } },
-          "",
-        );
-      }, key);
-      await page.reload();
+      const link = new URL(page.url());
+      // The address names the recording as head, export and feeder; each alone must tell them apart.
+      const [head, input, ...feeder] = (link.searchParams.get("of") ?? "").split("-");
+      expect([head, input, feeder.join("-")].every(Boolean)).toBe(true);
+      link.searchParams.set(
+        "of",
+        {
+          evidence_head: ["0".repeat(16), input, ...feeder],
+          input_sha256: [head, "0".repeat(16), ...feeder],
+          feeder: [head, input, "different"],
+        }[key].join("-"),
+      );
+      await page.goto(link.href);
       await expect(source).toHaveValue(/target=T1/);
       await expect(reading).toContainText("Last admitted event");
     }
@@ -157,8 +156,8 @@ test.describe("recorded time series", () => {
     page,
   }) => {
     await page.goto("/");
-    await page.getByRole("link", { name: "View active power trend" }).click();
-    const trends = page.getByRole("region", { name: "Active power trend" });
+    await page.getByRole("link", { name: "View measured trend" }).click();
+    const trends = page.getByRole("region", { name: "Measured trend" });
     await expect(trends.getByRole("heading")).toBeFocused();
     await expect(trends.locator(".trend-dot")).toHaveCount(1);
     await expect(trends.locator(".trend-gap")).toHaveCount(1);
@@ -182,7 +181,7 @@ test("show recorded transformer measurements from the packaged partial-delivery 
   page,
 }) => {
   await page.goto(process.env.FMS_PARTIAL_URL ?? "");
-  const trends = page.getByRole("region", { name: "Active power trend" });
+  const trends = page.getByRole("region", { name: "Measured trend" });
   await expect(trends.getByRole("img")).toBeVisible();
   await trends.locator("summary").click();
   await expect(trends.getByRole("listitem").last()).toContainText("35 kW");
@@ -205,7 +204,7 @@ test("see that a feeder below the FNN share limits nobody, and why", async ({ br
       event: { type: "alarm", alarm: "not-determinable", setup: "none", share: 0.5, required: 0.7 },
     })}\n`,
   );
-  const proc = spawn(resolve("../../target/release/fmsd"), ["serve", "--log", log, "--port", "0"], {
+  const proc = spawn(fmsd, ["serve", "--log", log, "--port", "0"], {
     env: { ...process.env, FMS_REVIEW_TOKEN: "local-browser-test" },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -222,17 +221,18 @@ test("see that a feeder below the FNN share limits nobody, and why", async ({ br
     await page.goto(base);
     const state = page.getByRole("region", { name: /Grid state not determinable/ });
     await expect(state).toContainText("50%");
-    await expect(state).toContainText("70% required");
-    await expect(state.getByRole("meter")).toHaveAttribute("value", "0.5");
+    await expect(state).toContainText("50%, at least 70% required");
+    await expect(state.locator("[data-status=critical]")).toHaveText(
+      "Grid state not determinable, nothing is limited",
+    );
     await expect(page.getByRole("region", { name: "Feeder overview" })).toContainText(/Open conditions\s*1/);
     await state.getByRole("link", { name: "evidence #1" }).click();
     await page.getByRole("link", { name: /Grid state not determinable Not determinable/ }).click();
     await expect(page).toHaveURL(/\/incidents\/f3a9/);
     const incident = page.getByRole("article", { name: "Grid state not determinable" });
     await expect(incident).toContainText("Not determinable · 50% of 70% metered");
-    const check = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-    expect(check.violations.map((v) => v.id)).toEqual([]);
-    expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+    await audit(page);
+    await reflows(page);
     await context.close();
   } finally {
     proc.kill();

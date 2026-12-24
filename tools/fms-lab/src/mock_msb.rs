@@ -50,7 +50,7 @@ pub(crate) fn feeder() -> Result<(Engine, Connection)> {
             exempt: false,
         }],
     };
-    Ok((Engine::new(Topology::new(grid)?, vec![connection.clone()], RuleSet::bk6_22_300())?, connection))
+    Ok((Engine::new(Topology::new(grid)?, vec![connection.clone()], RuleSet::current())?, connection))
 }
 
 pub(super) async fn run(refuse: bool, mut out: impl Write) -> Result<Log> {
@@ -121,7 +121,9 @@ mod tests {
             edited.limit = Kw(kw);
             assert!(Order::new(&Output::Command(edited.clone()), &c, at).is_err());
         }
-        assert!(Order::new(event, &c, at.checked_add(SignedDuration::from_millis(1))?).is_err());
+        // A live clock has nanoseconds; the API has whole seconds, and never more than decided.
+        let live = Order::new(event, &c, at.checked_add(SignedDuration::from_nanos(1_999_999_999))?)?;
+        assert!(live.uri_at(at.checked_add(SignedDuration::from_secs(2))?)?.contains("2026-01-15T17%3A00%3A01Z"));
         assert!(Order::new(event, &c, cmd.valid_until).is_err());
         Ok(())
     }

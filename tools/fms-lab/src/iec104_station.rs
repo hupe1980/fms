@@ -19,6 +19,9 @@ pub(super) struct Station {
     /// Backdate measurements to exercise the existing five-minute freshness limit promptly.
     #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u16).range(0..=299))]
     sample_age_secs: u16,
+    /// Hold the raised load this long, publishing every two seconds, before the outage.
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u64).range(2..=3600))]
+    hold_secs: u64,
     /// Serve IEC 62351-3 mutual TLS with the station directory iec104-identities created.
     #[arg(long)]
     tls_dir: Option<std::path::PathBuf>,
@@ -68,8 +71,10 @@ pub(super) async fn run(station: Station) -> Result<(), Box<dyn Error>> {
     }
     publish(&handle, 8.0, &station)?;
     tokio::time::sleep(Duration::from_secs(2)).await;
-    publish(&handle, 25.0, &station)?;
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    for _ in 0..station.hold_secs / 2 {
+        publish(&handle, 25.0, &station)?;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
     handle.shutdown();
     serving.await??;
     Ok(())

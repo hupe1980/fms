@@ -1,28 +1,25 @@
-import { useState } from "react";
+import { distance } from "./format";
+import { navigate, nodeUrl, setParams } from "./navigation";
 import type { Schema } from "./read";
+import { Segments } from "./ui";
+import { t } from "./words";
 
 type Model = Schema["FeederModel"];
 type Line = Model["grid"]["lines"][number];
-type Point = { x: number; y: number };
+export type Point = { x: number; y: number };
 
-/** One drawing of the feeder: where a node is, how a line runs, the whole network. */
+/** One drawing of the feeder: where each node is, how a line runs, the whole network. */
 export type Drawing = {
   width: number;
   height: number;
-  point: (node: string) => Point;
+  nodes: Map<string, Point>;
   segment: (line: Line) => string;
-  drawing: string;
-  dots: string;
-  scale?: { x: number; y: number; length: number; label: string };
+  scale?: { length: number; metres: number };
 };
 
 const WIDTH = 320;
 const PAD = 12;
 const METRES_PER_DEGREE = 111_320;
-
-function nodeDots(points: Iterable<Point>) {
-  return Array.from(points, ({ x, y }) => `M${x} ${y}h0.01`).join(" ");
-}
 
 /** A round scale-bar length (1, 2 or 5 × 10ⁿ metres) no longer than `metres`. */
 function roundLength(metres: number) {
@@ -47,13 +44,14 @@ export function geography(model: Model): Drawing | null {
   const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
   const spanX = Math.max(maxX - minX, 1e-6);
   const spanY = Math.max(maxY - minY, 1e-6);
-  const height = Math.round(Math.min(240, Math.max(120, (WIDTH * spanY) / spanX)));
+  const height = Math.round(Math.min(220, Math.max(120, (WIDTH * spanY) / spanX)));
   const s = Math.min((WIDTH - 2 * PAD) / spanX, (height - 2 * PAD) / spanY);
   const offsetX = (WIDTH - s * spanX) / 2;
   const offsetY = (height - s * spanY) / 2;
+  const round = (v: number) => Math.round(v * 100) / 100;
   const project = ([lon, lat]: [number, number]): Point => ({
-    x: +(offsetX + (lon * k - minX) * s).toFixed(2),
-    y: +(offsetY + (-lat - minY) * s).toFixed(2),
+    x: round(offsetX + (lon * k - minX) * s),
+    y: round(offsetY + (-lat - minY) * s),
   });
   const nodes = new Map<string, Point>();
   const root = locations[model.grid.transformer.id]?.[0];
@@ -62,87 +60,106 @@ export function geography(model: Model): Drawing | null {
     const route = locations[line.id];
     if (route?.length) nodes.set(line.to, project(route[route.length - 1]));
   }
-  const point = (node: string) => nodes.get(node) ?? { x: WIDTH / 2, y: height / 2 };
-  const segment = (line: Line) =>
-    (locations[line.id] ?? [])
-      .map(project)
-      .map((p, i) => `${i ? "L" : "M"}${p.x} ${p.y}`)
-      .join("");
   const pxPerMetre = s / METRES_PER_DEGREE;
-  const length = roundLength(WIDTH / 4 / pxPerMetre);
+  const metres = roundLength(WIDTH / 4 / pxPerMetre);
   return {
     width: WIDTH,
     height,
-    point,
-    segment,
-    drawing: model.grid.lines.map(segment).join(" "),
-    dots: nodeDots(nodes.values()),
-    scale: {
-      x: PAD,
-      y: height - 6,
-      length: +(length * pxPerMetre).toFixed(2),
-      label: length >= 1000 ? `${length / 1000} km` : `${length} m`,
-    },
+    nodes,
+    segment: (line) =>
+      (locations[line.id] ?? [])
+        .map(project)
+        .map((p, i) => `${i ? "L" : "M"}${p.x} ${p.y}`)
+        .join(""),
+    scale: { length: round(metres * pxPerMetre), metres },
   };
 }
+
+const dot = ({ x, y }: Point) => `M${x} ${y}h0.01`;
 
 export function FeederFigure({
   schematic,
   map,
+  lines,
   route,
   current,
   root,
   label,
   caption,
+  geographic,
 }: {
   schematic: Drawing;
   map: Drawing | null;
+  lines: Line[];
   route: Line[];
   current: string;
   root: string;
   label: string;
   caption: string;
+  geographic: boolean;
 }) {
-  const [geographic, setGeographic] = useState(true);
   const shown = map && geographic ? map : schematic;
-  const marker = shown.point(current);
-  const origin = shown.point(root);
+  const place = (node: string) => shown.nodes.get(node) ?? { x: shown.width / 2, y: shown.height / 2 };
+  const here = dot(place(current));
+  /** A pointer picks the nearest node; the keyboard has the list of lines and the search. */
+  function pick(event: React.PointerEvent<SVGSVGElement>) {
+    const box = event.currentTarget.getBoundingClientRect();
+    const at = {
+      x: ((event.clientX - box.left) / box.width) * shown.width,
+      y: ((event.clientY - box.top) / box.height) * shown.height,
+    };
+    let best: string | undefined;
+    let nearest = 16;
+    for (const [node, p] of shown.nodes) {
+      const away = Math.hypot(p.x - at.x, p.y - at.y);
+      if (away < nearest) [best, nearest] = [node, away];
+    }
+    if (best && best !== current) navigate(nodeUrl(best));
+  }
   return (
-    <figure className={`feeder-map${shown === map ? " geographic" : ""}`}>
+    <figure className="feeder-map grid content-start gap-2">
       {map && (
-        <fieldset className="figure-switch">
-          <legend className="sr-only">Feeder drawing</legend>
-          <button type="button" aria-pressed={geographic} onClick={() => setGeographic(true)}>
-            Map
-          </button>
-          <button type="button" aria-pressed={!geographic} onClick={() => setGeographic(false)}>
-            Schematic
-          </button>
-        </fieldset>
+        <Segments
+          label={t.network.drawing}
+          value={shown === map ? "map" : "schematic"}
+          options={[
+            ["map", t.network.map],
+            ["schematic", t.network.schematic],
+          ]}
+          onChoose={(view) => setParams({ view: view === "map" ? undefined : view })}
+        />
       )}
-      <svg
-        viewBox={`0 0 ${shown.width} ${shown.height}`}
-        role="img"
-        aria-label={`${shown === map ? "Map of the whole feeder, north up" : "Whole feeder"}. ${label}`}
-      >
-        <path d={shown.drawing} className="map-grid" />
-        <path d={shown.dots} className="map-nodes" />
-        <path d={route.map(shown.segment).join(" ")} className="map-route" />
-        <rect x={origin.x - 3} y={origin.y - 3} width="6" height="6" />
-        <circle cx={marker.x} cy={marker.y} r="4" />
+      <div className="relative">
+        <svg
+          viewBox={`0 0 ${shown.width} ${shown.height}`}
+          role="img"
+          aria-label={`${shown === map ? t.network.mapLabel : t.network.schematicLabel}. ${label}`}
+          onPointerDown={pick}
+          className="block w-full cursor-pointer rounded-control bg-bg"
+        >
+          <path d={lines.map(shown.segment).join(" ")} className="map-grid" />
+          <path d={[...shown.nodes.values()].map(dot).join(" ")} className="map-nodes" />
+          <path d={route.map(shown.segment).join(" ")} className="map-route" />
+          <path d={dot(place(root))} className="map-root" />
+          <path d={here} className="map-ring" />
+          <path d={here} className="map-here" />
+          {shown.scale && (
+            <path d={`M${PAD} ${shown.height - 9}v3h${shown.scale.length}v-3`} className="map-bar" />
+          )}
+        </svg>
         {shown.scale && (
-          <g className="map-scale">
-            <path d={`M${shown.scale.x} ${shown.scale.y - 3}v3h${shown.scale.length}v-3`} />
-            <text x={shown.scale.x + shown.scale.length + 4} y={shown.scale.y}>
-              {shown.scale.label}
-            </text>
-            <text x={shown.width - 8} y="14" textAnchor="end">
-              N ↑
-            </text>
-          </g>
+          <div aria-hidden="true" className="map-scale text-caption text-text-2">
+            <span className="absolute top-1.5 right-2.5">{t.network.north}</span>
+            <span
+              className="absolute bottom-1 -translate-y-1/2 pl-1.5"
+              style={{ left: `${((PAD + shown.scale.length) / shown.width) * 100}%` }}
+            >
+              {distance(shown.scale.metres)}
+            </span>
+          </div>
         )}
-      </svg>
-      <figcaption>{caption}</figcaption>
+      </div>
+      <figcaption className="text-callout text-text-2">{caption}</figcaption>
     </figure>
   );
 }

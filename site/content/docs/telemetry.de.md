@@ -4,6 +4,7 @@ description = "IEC-104-Stationen über IEC 62351-3 lesen, Vorschläge im Schatte
 weight = 13
 
 [extra]
+seo_title = "IEC-104-Telemetrie und § 14a-Begrenzungen an den MSB"
 group = "operate"
 +++
 
@@ -11,7 +12,7 @@ group = "operate"
 
 ## Woher die Daten kommen {#where-the-data-comes-from}
 
-Der Netzbetreiber (VNB) liefert das Stations- und Strangregister, die Topologie, die Bemessungswerte der Betriebsmittel und die in Betrieb genommenen Steuerungszuordnungen. Laden Sie den Strang als Modell der Version 2 mit leeren oder fehlenden `rows`. Eine zweite Datei ordnet die gemeinsame Adresse (Common Address) und die Informationsobjektadresse (IOA) der Fernwirkstation einem Betriebsmittel oder Anschluss in dieser Strangrevision zu. Die Messwerte kommen über IEC 104. Ein Energiemanagementsystem im Haushalt kann Begrenzungen über einen gesondert in Betrieb genommenen Zustellweg erhalten; Topologie liefert es nicht.
+Der Netzbetreiber (VNB) liefert das Stations- und Strangregister, die Topologie, die Bemessungswerte der Betriebsmittel und die in Betrieb genommenen Steuerungszuordnungen. Laden Sie den Strang als Modell der Version 2 mit leeren oder fehlenden `rows`. Eine zweite Datei ordnet die gemeinsame Adresse (Common Address) und die Informationsobjektadresse (IOA) der Fernwirkstation einem Betriebsmittel, einem Anschluss oder einer Phase der Sammelschiene in dieser Strangrevision zu. Die Messwerte kommen über IEC 104. Ein Energiemanagementsystem im Haushalt kann Begrenzungen über einen gesondert in Betrieb genommenen Zustellweg erhalten; Topologie liefert es nicht.
 
 ## Eine Überlastung im Labor verfolgen {#follow-an-overload-in-the-lab}
 
@@ -43,11 +44,15 @@ target/release/fmsd monitor --model "$run/model.json" --map "$run/points.json" \
 
 ## Aktuelle Messwerte prüfen {#inspect-recent-measurements}
 
-Der **Active power trend** über den Messpunktkarten behält die Werte von 8 kW und 25 kW, auch wenn Sie den Desk erst nach dem Anstieg öffnen. **View trend** auf einer Messpunktkarte zeigt deren Kanal und Quellzeiten. **Pause updates** hält die Ansicht an, während der Monitor weiter aufzeichnet. Öffnen Sie die Aufzeichnung erneut, um dieselben Zeilen offline zu prüfen. [Einen vorzeichenbehafteten Leistungsverlauf lesen](@/docs/operator.de.md#inspect-a-measurement-trend)
+Der **Messverlauf** über den Messpunktkarten behält die Werte von 8 kW und 25 kW, auch wenn Sie den Desk erst nach dem Anstieg öffnen. **Verlauf ansehen** auf einer Messpunktkarte zeigt deren Kanal und Quellzeiten. **Aktualisierung anhalten** hält die Ansicht an, während der Monitor weiter aufzeichnet; jeder Zustand auf dem Bildschirm sagt dann, dass er beim Anhalten galt. Verliert der Desk seine Daten, sind die aktuellen Werte bis zur Rückkehr ausgeblendet, und was Sie geöffnet hatten, bleibt offen. Öffnen Sie die Aufzeichnung erneut, um dieselben Zeilen offline zu prüfen. [Einen vorzeichenbehafteten Leistungsverlauf lesen](@/docs/operator.de.md#inspect-a-measurement-trend)
+
+## Offene Meldungen beobachten {#watch-the-open-alarms}
+
+**Offene Meldungen** zeigt, was der Entscheidungskern meldet und nicht zurückgenommen hat: einen nicht ermittelbaren Netzzustand, einen Engpass, den die Mindestleistungen übrig lassen, Einspeisung über dem Bemessungswert, eine Station, deren Werte allem anderen widersprechen, oder eine Spannung außerhalb von 230 V ± 10 %. Jede Zeile nennt den Gegenstand, seit wann und den Nachweisdatensatz. Eine Meldung bittet um einen Blick; sie begrenzt niemanden. Mit `--ops-listen` überträgt `fms_open_alarms` die Anzahl an Prometheus.
 
 ## Eine vorgeschlagene Begrenzung erklären {#explain-a-proposed-limit}
 
-Klappen Sie unter **Proposed limits** ein Ziel auf.
+Klappen Sie unter **Vorgeschlagene Begrenzungen** ein Ziel auf.
 
 | Frage im Betrieb | Wo nachsehen |
 |---|---|
@@ -69,7 +74,7 @@ target/release/fmsd example voltage-drop --out "$run/west.json"
 target/release/fmsd serve --bundle "$run/west.json" --port 0
 ```
 
-Öffnen Sie unter **Incidents** die Begrenzung für **ems-west**. **H1** hat 25 kW Wirkleistung gemeldet. FMS schätzt **0,9033 p.u. an west-end**, unter der Auslöseschwelle von **0,928 p.u.**, und schlägt **13,517 kW** für ems-west mit einer geschützten Mindestleistung von **4,2 kW** vor. Öffnen Sie den Knoten in der Strangtopologie, um seinen Versorgungsweg über **L-west** zu sehen; der zweite Ast endet an **east-end**. Eine unabhängige AC-Lastflussrechnung mit denselben Eingaben ergibt 0,9031 p.u. an west-end und 1,0000 p.u. an east-end. [pandapower: Ergebnisse je Knoten](https://pandapower.readthedocs.io/en/stable/elements/bus.html#result-parameters)
+Öffnen Sie unter **Vorfälle** die Begrenzung für **ems-west**. **H1** hat 25 kW Wirkleistung gemeldet. FMS schätzt **0,9033 p.u. an west-end**, unter der Auslöseschwelle von **0,91 p.u.**, und schlägt **18,66 kW** für ems-west mit einer geschützten Mindestleistung von **4,2 kW** vor. Öffnen Sie den Knoten in der Strangtopologie, um seinen Versorgungsweg über **L-west** zu sehen; der zweite Ast endet an **east-end**. Eine unabhängige AC-Lastflussrechnung mit denselben Eingaben ergibt 0,9031 p.u. an west-end und 1,0000 p.u. an east-end. [pandapower: Ergebnisse je Knoten](https://pandapower.readthedocs.io/en/stable/elements/bus.html#result-parameters)
 
 ![Befehlsnachweis für ems-west. Der Spannungsknoten verweist auf west-end im selben Strang. Die Ansicht trennt geschätzte Spannung und Schwelle von vorgeschlagener Begrenzung und geschützter Mindestleistung.](../../../images/voltage-location.png)
 
@@ -88,7 +93,7 @@ Klappen Sie den Live-Vorschlag auf, notieren Sie Knoten und Datensatznummer und 
 
 ## Die Übergabe prüfen {#verify-the-handoff}
 
-Öffnen Sie nach **Capture complete** den **Evidence head** und wählen Sie **Copy evidence head**. Bewahren Sie ihn zusammen mit der Datensatznummer des Vorschlags auf; der Kopf eines früheren Zwischenstands weicht vom abgeschlossenen ab. Drücken Sie Strg-C, führen Sie dann im selben Terminal Folgendes aus und fügen Sie den Kopf ein.
+Öffnen Sie nach **Aufzeichnung abgeschlossen** den **Nachweiskopf** und wählen Sie **Nachweiskopf kopieren**. Bewahren Sie ihn zusammen mit der Datensatznummer des Vorschlags auf; der Kopf eines früheren Zwischenstands weicht vom abgeschlossenen ab. Drücken Sie Strg-C, führen Sie dann im selben Terminal Folgendes aus und fügen Sie den Kopf ein.
 
 ```sh
 printf 'Completed evidence head: '
@@ -109,9 +114,15 @@ Der Befehl hält Ziel, Mindestleistung und Ablauf fest; seine Eingabereferenzen 
 
 ## Eine Quelle in Betrieb nehmen {#commission-a-source}
 
-Die Beispiele verwenden die gemeinsame Adresse 1, IOA 100 für T1 und IOA 101 für H1. Jede Zuordnung legt W, kW oder MW sowie die Vorzeichenkonvention für Bezug oder Einspeisung fest. Vor dem Verbindungsaufbau prüft der Monitor eindeutige Adressen, eindeutige Ziele und die exakte Strang- und Topologierevision. Ein Monitor beobachtet eine Station. Eine Zuordnungsdatei enthält 1 bis 512 Messpunkte, jeder auf einem eigenen in Betrieb genommenen Ziel. Ein Strangmodell umfasst einen Transformator, bis zu 256 Leitungsabschnitte und bis zu 128 Anschlüsse.
+Die Beispiele verwenden die gemeinsame Adresse 1, IOA 100 für T1 und IOA 101 für H1. Jede Zuordnung einer Leistung legt W, kW oder MW sowie die Vorzeichenkonvention für Bezug oder Einspeisung fest. Eine Station, die ihre Niederspannungs-Sammelschiene misst, ergänzt bis zu drei Spannungspunkte, Leiter gegen Neutralleiter in Volt und ohne Vorzeichenkonvention. Sie speisen die [Meldung zum Spannungsband](@/docs/grid-state.de.md#voltage-band) und begrenzen niemanden:
 
-Senden Sie Wirkleistung als Gleitkommawert mit Zeitmarke (M_ME_TF_1), periodisch oder spontan, mit gültiger Qualität. CP56Time2a wird als UTC gelesen, sofern die Zuordnungsdatei kein `"time_zone"` setzt: `"cet-cest"` liest MEZ, bzw. MESZ bei gesetztem Sommerzeitbit (SU); ein fester Versatz wie `"+01:00"` gilt ganzjährig. Eine Zeitmarke, deren SU-Bit die Stationsuhr zu diesem Zeitpunkt nicht hätte schreiben können, wird als `invalid-time` zurückgewiesen: SU bei UTC oder festem Versatz, fehlendes SU im Sommer oder eine Ortszeit, die bei der Umstellung im Frühjahr übersprungen wird. `fms-lab iec104-station --tz cet-cest` probt eine Station mit Ortszeit.
+```json
+{"ca": 1, "ioa": 110, "target": {"busbar": "L1"}, "unit": "V"}
+```
+
+Vor dem Verbindungsaufbau prüft der Monitor eindeutige Adressen, eindeutige Ziele und die exakte Strang- und Topologierevision. Ein Monitor beobachtet eine Station. Eine Zuordnungsdatei enthält 1 bis 512 Messpunkte, jeder auf einem eigenen in Betrieb genommenen Ziel. Ein Strangmodell umfasst einen Transformator, bis zu 256 Leitungsabschnitte und bis zu 128 Anschlüsse.
+
+Senden Sie Werte als Gleitkommazahl mit Zeitmarke (M_ME_TF_1), periodisch oder spontan, mit gültiger Qualität. CP56Time2a wird als UTC gelesen, sofern die Zuordnungsdatei kein `"time_zone"` setzt: `"cet-cest"` liest MEZ, bzw. MESZ bei gesetztem Sommerzeitbit (SU); ein fester Versatz wie `"+01:00"` gilt ganzjährig. Eine Zeitmarke, deren SU-Bit die Stationsuhr zu diesem Zeitpunkt nicht hätte schreiben können, wird als `invalid-time` zurückgewiesen: SU bei UTC oder festem Versatz, fehlendes SU im Sommer oder eine Ortszeit, die bei der Umstellung im Frühjahr übersprungen wird. `fms-lab iec104-station --tz cet-cest` probt eine Station mit Ortszeit.
 
 Der Desk zeigt den Messzeitpunkt der Quelle und die Zeit, zu der der Empfänger den Messpunkt gelesen hat; die Aufzeichnung ordnet Eingaben nach lokaler Übernahmezeit. Eine neue unbrauchbare Beobachtung zieht den vorherigen Wert des Messpunkts zurück, ältere oder wiederholte Werte frischen ihn nicht auf. Nach einem Verbindungsverlust verbindet sich der Monitor nach 1 s neu, verdoppelt bis 60 s, mit zufälliger Hälfte jeder Wartezeit, damit die Stationen eines Gebiets nicht alle in derselben Sekunde zurückkehren. Er sendet nie eine Generalabfrage: Eine Antwort ohne Zeitmarke würde einen gültigen Wert zurückziehen. Für den Feldeinsatz braucht es die in Betrieb genommene Fernwirkstation, die Datenpunktliste und die Uhrzeitkonvention des Netzbetreibers. [Implementierung des Protokolls IEC 60870](https://github.com/hupe1980/iec60870)
 
@@ -126,7 +137,7 @@ target/release/fmsd monitor --model feeder.json --map map.json --station 127.0.0
   --tls-dir ids/master --tls-server-name station.localhost --capture capture.json --port 0
 ```
 
-![Desk der Station North über IEC 62351-3. Unter Recording · Station connected nennt die Sitzung TLSv1_3, TLS13_AES_256_GCM_SHA384, den Post-Quanten-Schlüsselaustausch X25519MLKEM768 und CN=station; T1 und H1 zeigen aktuelle Werte von 8 kW.](../../../images/live-telemetry-tls.png)
+![Desk der Station North über IEC 62351-3. Unter Station connected · Recording nennt die Sitzung TLSv1_3, TLS13_AES_256_GCM_SHA384, den Post-Quanten-Schlüsselaustausch X25519MLKEM768 und CN=station; T1 und H1 zeigen aktuelle Werte von 8 kW.](../../../images/live-telemetry-tls.png)
 
 Der Status im Desk nennt die Sitzung, etwa `IEC 62351-3 · TLSv1_3 · TLS13_AES_256_GCM_SHA384 · X25519MLKEM768 · CN=station`, oder den Grund, aus dem der letzte Verbindungsaufbau vor dem ersten IEC-104-Telegramm abgelehnt wurde. Unverschlüsseltes IEC 104 ist nur zu einer numerischen Loopback-Adresse zulässig, etwa dem lokalen Ende einer geschützten Weiterleitung. Der Monitor empfängt nur: Seine Sitzung kann keinen Befehl senden. [Abweichungen vom Profil](https://docs.rs/iec60870/0.6.0/iec60870/tls/index.html)
 
@@ -165,6 +176,8 @@ target/release/fms-lab msb-peer --tls-dir msb-ids/msb &
 target/release/fmsd monitor --model feeder.json --map map.json --station 127.0.0.1:2404 \
   --capture capture.json --msb msb-ids/controller/msb.json --port 0
 ```
+
+Damit auch beim Ausfall einer Maschine entschieden und gesendet wird, betreiben Sie drei Knoten: [Ausfallsicherheit](@/docs/failover.de.md).
 
 Ein Ziel im Feld ist eine Inbetriebnahmeentscheidung, die Menschen treffen: die Adresse des MSB, seine SM-PKI-Wurzeln und das Zertifikat, mit dem er antwortet.
 

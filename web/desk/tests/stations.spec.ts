@@ -2,10 +2,10 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { areas, audit, fmsd, reflows } from "./setup";
 
 const remoteId = "A & B <Nord>";
 
@@ -50,14 +50,10 @@ async function startDirectory(expectedId = remoteId, stations?: ReturnType<typeo
     ],
   };
   await writeFile(manifest, JSON.stringify(data));
-  const proc = spawn(
-    resolve("../../target/release/fmsd"),
-    ["serve", "--demo", "--feeder", "N-01", "--stations", manifest, "--port", "0"],
-    {
-      env: { ...process.env, FMS_REVIEW_TOKEN: "directory-browser-test" },
-      stdio: ["ignore", "ignore", "pipe"],
-    },
-  );
+  const proc = spawn(fmsd, ["serve", "--demo", "--feeder", "N-01", "--stations", manifest, "--port", "0"], {
+    env: { ...process.env, FMS_REVIEW_TOKEN: "directory-browser-test" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
   const stopped = once(proc, "exit");
   const close = async () => {
     proc.kill();
@@ -86,7 +82,7 @@ test("find a feeder at another station by keyboard and return to the search", as
   try {
     const page = await context.newPage();
     await page.goto(desk.url);
-    await page.getByRole("link", { name: "Station directory" }).click();
+    await (await areas(page)).getByRole("link", { name: "Station directory" }).click();
     await expect(page.getByRole("status")).toContainText("1–25 of 28");
     await page.getByRole("link", { name: "Next page" }).click();
     await page.reload();
@@ -106,9 +102,8 @@ test("find a feeder at another station by keyboard and return to the search", as
     await search.press("Enter");
     const link = page.getByRole("link", { name: "Open Outgoing 1, A & B <Nord>, at South station, S" });
     await expect(link).toBeVisible();
-    const issues = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-    expect(issues.violations.map((issue) => issue.id)).toEqual([]);
-    expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+    await audit(page);
+    await reflows(page);
     const navigation = page.waitForRequest(
       (req) => req.isNavigationRequest() && req.url().startsWith(process.env.FMS_DEMO_URL ?? "missing"),
     );
@@ -141,13 +136,13 @@ test("jump to the last result page of a full station directory and resume the ex
     const page = await context.newPage();
     await page.goto(`${desk.url}/stations`);
     const count = page.getByRole("status");
-    await expect(count).toContainText("1–25 of 1024 feeders");
+    await expect(count).toContainText("1–25 of 1,024 feeders");
     const pages = page.getByRole("combobox", { name: "Station results page" });
     await expect(pages.getByRole("option")).toHaveCount(41);
     const feederLinks = page.getByRole("link", { name: /^Open .+ at .+/ });
     await expect(feederLinks).toHaveCount(25);
     await pages.selectOption("41");
-    await expect(count).toHaveText("Showing 1001–1024 of 1024 feeders");
+    await expect(count).toHaveText("Showing 1,001–1,024 of 1,024 feeders");
     await expect(feederLinks).toHaveCount(24);
     const search = page.getByRole("searchbox");
     await search.fill("south outgoing");
@@ -168,8 +163,8 @@ test("jump to the last result page of a full station directory and resume the ex
     await page.getByRole("link", { name: "Previous page" }).press("Enter");
     await expect(count).toHaveText("Showing 476–500 of 512 feeders");
     await expect(count).toBeFocused();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.getByRole("link", { name: "Network overview" }).click();
+    await reflows(page);
+    await (await areas(page)).getByRole("link", { name: "Network overview" }).click();
     await expect(page.getByRole("heading", { name: "N-01", exact: true })).toBeVisible();
   } finally {
     await context.close();

@@ -4,7 +4,8 @@ Development peers for exercising FMS on loopback. Install from the workspace roo
 
 | Exercise | Commands |
 |---|---|
-| IEC 104 feeder telemetry | `iec104-station` supplies a synthetic outstation for `fmsd monitor`; `--tz cet-cest` (or `±HH:MM`) tags station time. [Walkthrough](https://hupe1980.github.io/fms/docs/telemetry/) |
+| IEC 104 feeder telemetry | `iec104-station` supplies a synthetic outstation for `fmsd monitor`; `--tz cet-cest` (or `±HH:MM`) tags station time, `--hold-secs` keeps the station up. [Walkthrough](https://hupe1980.github.io/fms/docs/telemetry/) |
+| Failover | `cluster-identities` creates three nodes for `fmsd monitor --cluster` on loopback. [Walkthrough](https://hupe1980.github.io/fms/docs/failover/) |
 | Control Measures v1 | `msb-identities` creates local role credentials. Run `msb-peer` and `dispatch-demo` in separate terminals to capture the order and reply. [Two-target rehearsal](https://hupe1980.github.io/fms/docs/protocol-lab/#rehearse-partial-delivery-to-two-ems-targets) |
 | OpenADR 3 (1.1.0) | `fms-lab openadr-site-cap > applied.json` writes a recording for **OpenADR rehearsal** in the desk. Use `--missed` for an acknowledged cap with no measured reduction. [Walkthrough](https://hupe1980.github.io/fms/docs/protocol-lab/#review-an-openadr-site-cap) |
 | Evidence in a factlog journal | `cargo test -p fms-lab --test transparency`: a simulated day's evidence as [factlog](https://github.com/hupe1980/factlog) facts, proven record by record; its tree root matches fms's own. |

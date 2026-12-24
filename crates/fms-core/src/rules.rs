@@ -11,6 +11,13 @@ use metering::grid::para14a::{self as p14a, Anlage, GzfStufe, Para14aConfig, Par
 use metering::rust_decimal::{Decimal, prelude::ToPrimitive};
 use serde::{Deserialize, Serialize};
 
+/// The lowest voltage DIN EN 50160 permits (−10 % of nominal).
+const V_PERMITTED: PerUnit = PerUnit(0.90);
+
+/// The highest voltage at which control may act: 80 % of the permitted drop, −8 % of nominal
+/// (FNN Hinweis 2c v1.0, Bild 1). A customer whose voltage stays above it is never limited.
+pub const V_EARLIEST: PerUnit = PerUnit(0.92);
+
 /// Under which regime a reduction is made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -45,7 +52,7 @@ pub enum Selection {
 /// The parameters of one regime, valid over an interval, with the source they come from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RuleSet {
-    /// A stable name recorded with every command, e.g. `bk6-22-300/netzorientiert`.
+    /// A stable name recorded with every command, e.g. `bk6-22-300/netzorientiert/fnn-2025-03`.
     pub name: String,
     /// The documents and clauses the numbers come from.
     pub source: String,
@@ -71,7 +78,7 @@ pub struct RuleSet {
     pub trigger: f64,
     /// Reductions aim at `trigger · rating · (1 − margin)`.
     pub margin: f64,
-    /// Lower voltage limit (−8 % of nominal, the LV share of EN 50160).
+    /// The lowest permitted voltage: control acts once `trigger` of the drop to it is used up.
     pub v_min: PerUnit,
     /// One-sided z-score: act only if the estimate exceeds the trigger at this confidence.
     pub confidence_z: f64,
@@ -104,7 +111,51 @@ pub struct RuleSet {
 }
 
 impl RuleSet {
-    /// BK6-22-300, netzorientierte Steuerung, in force since 1 January 2024.
+    /// The netzorientierte edition new commissioning uses: [`Self::bk6_22_300_fnn_2025_03`].
+    #[must_use]
+    pub fn current() -> RuleSet {
+        RuleSet::bk6_22_300_fnn_2025_03()
+    }
+
+    /// The präventive counterpart of [`Self::current`], from its first use in the Netzbereich.
+    #[must_use]
+    pub fn current_praeventiv(first_use: Date) -> RuleSet {
+        let edition = RuleSet::current();
+        let first = RuleSet::bk6_22_300_praeventiv(first_use);
+        RuleSet {
+            name: "bk6-22-300/praeventiv/fnn-2025-03".into(),
+            source: format!("{}; VDE FNN Hinweis 2c v1.0 (March 2025)", first.source),
+            v_min: edition.v_min,
+            ..first
+        }
+    }
+
+    /// The netzorientierte edition with this name, so a recording is replayed under the rules
+    /// it was made with.
+    #[must_use]
+    pub fn named(name: &str) -> Option<RuleSet> {
+        [RuleSet::bk6_22_300(), RuleSet::bk6_22_300_fnn_2025_03()].into_iter().find(|r| r.name == name)
+    }
+
+    /// BK6-22-300 with the voltage band of FNN Hinweis 2c v1.0 (March 2025): the permitted drop
+    /// is 10 % of nominal (DIN EN 50160), and its 80 %, −8 %, is the earliest that control may act.
+    /// The first edition, [`Self::bk6_22_300`], took −8 % for the whole permitted drop and so
+    /// acted from −7,2 %.
+    #[must_use]
+    pub fn bk6_22_300_fnn_2025_03() -> RuleSet {
+        RuleSet {
+            name: "bk6-22-300/netzorientiert/fnn-2025-03".into(),
+            source: "BNetzA BK6-22-300 Anlage 1 Ziff. 2.4, 3.1, 4.1–4.6, 7, 8.4; VDE FNN Hinweis 2c v1.0 (March 2025) Bild 1; Hinweis 2e (2025); DIN EN 50160"
+                .into(),
+            valid_from: date(2025, 3, 1),
+            v_min: PerUnit(0.90),
+            ..RuleSet::bk6_22_300()
+        }
+    }
+
+    /// BK6-22-300, netzorientierte Steuerung, in force since 1 January 2024. The first edition;
+    /// logs recorded under it name it. Its voltage limit is superseded by
+    /// [`Self::bk6_22_300_fnn_2025_03`].
     #[must_use]
     pub fn bk6_22_300() -> RuleSet {
         RuleSet {
@@ -190,6 +241,14 @@ impl RuleSet {
         if !(0.8..=1.0).contains(&self.trigger) {
             e.push(format!("trigger {} is outside 0,8–1,0 (FNN Hinweis 2c)", self.trigger));
         }
+        if self.v_min < V_PERMITTED {
+            e.push(format!("v_min {} leaves the band of DIN EN 50160 (−10 %)", self.v_min.0));
+        }
+        // The published first edition acts from 0.928 p.u.; its logs must still replay.
+        let first_edition = self.v_min == legal.v_min && self.trigger >= legal.trigger;
+        if self.v_trigger() > V_EARLIEST.0 + 1e-9 && !first_edition {
+            e.push(format!("voltage control would act from {:.3} p.u., earlier than the −8 % of FNN Hinweis 2c", self.v_trigger()));
+        }
         for (name, v) in
             [("margin", self.margin), ("hysteresis", self.hysteresis), ("release_step", self.release_step), ("max_switch_share", self.max_switch_share)]
         {
@@ -224,6 +283,12 @@ impl RuleSet {
             }
         }
         if e.is_empty() { Ok(()) } else { Err(e) }
+    }
+
+    /// The voltage (p.u.) at which `trigger` of the permitted drop is used up and control acts.
+    #[must_use]
+    pub fn v_trigger(&self) -> f64 {
+        1.0 - self.trigger * (1.0 - self.v_min.0)
     }
 
     /// Whether the set authorises commands on `on`.

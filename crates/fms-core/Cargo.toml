@@ -20,16 +20,16 @@ sim = ["dep:gridflow"]
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.11"
-metering = { version = "0.36", default-features = false }
-rubo4e = { version = "0.15", default-features = false, features = ["identifiers"] }
+metering = { version = "0.39", default-features = false }
+rubo4e = { version = "0.16", default-features = false, features = ["identifiers"] }
 jiff = { workspace = true, features = ["static"] }
-gridflow = { version = "0.18", optional = true }
+gridflow = { version = "0.20", optional = true }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
-metering = { version = "0.36", default-features = false }
+metering = { version = "0.39", default-features = false }
 
 [[test]]
 name = "evidence"

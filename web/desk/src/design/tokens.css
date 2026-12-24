@@ -1,0 +1,28 @@
+/*
+ * The desk's additions to the stack's tokens, which it never redefines: the feeder drawing's
+ * layers, what the charts shade, and how long a load stays quiet.
+ */
+@import "tailwindcss" source(none);
+@import "./stack.css";
+@source "../**/*.tsx";
+@source not "../Gallery.tsx";
+
+@theme inline {
+  /* A hover fades on the stack's fade, so reduced motion stills every transition at once. */
+  --default-transition-duration: var(--dur-fade);
+  --default-transition-timing-function: var(--ease-out);
+}
+
+@layer theme {
+  :root {
+    /* At least 3:1 on the surface in both appearances. */
+    --map-line: color-mix(in srgb, var(--text-2) 72%, var(--surface));
+    --map-node: var(--text-2);
+    --map-route: var(--accent);
+    --chart-grid: var(--separator);
+    --chart-shade: var(--fill);
+    --chart-window: var(--info-fill);
+    /* Nothing shows for the first moments of a load, then a skeleton. */
+    --delay-skeleton: 300ms;
+  }
+}

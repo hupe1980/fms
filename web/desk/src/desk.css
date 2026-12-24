@@ -1,0 +1,186 @@
+/* What utilities cannot say: the drawings (SVG), disclosure markers, the load delay and print. */
+@import "./design/tokens.css";
+
+@layer base {
+  a {
+    color: var(--accent);
+    text-underline-offset: 3px;
+  }
+  a:hover,
+  p a:not(.inline-flex) {
+    text-decoration: underline;
+  }
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+  dd,
+  li,
+  h1,
+  h2,
+  h3,
+  figcaption {
+    overflow-wrap: anywhere;
+  }
+  dialog::backdrop {
+    background: color-mix(in srgb, var(--bg) 65%, transparent);
+  }
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  details[open] > summary .chevron {
+    rotate: 90deg;
+  }
+}
+
+@layer components {
+  .skeleton {
+    animation: appear var(--dur-fade) var(--ease-out) var(--delay-skeleton) both;
+  }
+  @keyframes appear {
+    from {
+      visibility: hidden;
+      opacity: 0;
+    }
+  }
+
+  /* Evidence as a line of records, each a dot on one rule. */
+  .timeline > li {
+    position: relative;
+    padding: 0 0 16px 20px;
+    border-inline-start: 1px solid var(--separator);
+  }
+  .timeline > li:last-child {
+    border-color: transparent;
+  }
+  .timeline > li::before {
+    content: "";
+    position: absolute;
+    inset: 5px auto auto -4px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-2);
+  }
+
+  /* Charts: measurements in chart-1, a request in chart-2, state colours for state only. */
+  .plot {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    touch-action: pan-y;
+  }
+  .trend-grid {
+    stroke: var(--chart-grid);
+  }
+  .trend-zero {
+    stroke: var(--text-2);
+  }
+  .trend-band {
+    stroke: var(--text-2);
+    stroke-dasharray: 6 4;
+  }
+  .trend-guide {
+    stroke: var(--chart-1);
+    stroke-width: 1.5;
+  }
+  .trend-dot {
+    fill: var(--chart-1);
+  }
+  .trend-gap {
+    stroke: var(--critical);
+    stroke-width: 1.5;
+    stroke-dasharray: 4 3;
+  }
+  .trend-silence {
+    fill: var(--chart-shade);
+  }
+  .trend-cursor,
+  .plant-cursor {
+    stroke: var(--accent);
+  }
+  .trend-ring {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2;
+  }
+  .plant-window {
+    fill: var(--chart-window);
+  }
+  .plant-request-line {
+    stroke: var(--chart-2);
+    stroke-width: 2;
+  }
+  .plant-event {
+    fill: var(--chart-2);
+  }
+  .plant-selected {
+    fill: var(--accent);
+    stroke: var(--surface);
+    stroke-width: 2;
+  }
+
+  /* The feeder drawing keeps its line weights at every size. */
+  .feeder-map path {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+  .map-grid {
+    stroke: var(--map-line);
+    stroke-width: 1.5;
+  }
+  .map-nodes {
+    stroke: var(--map-node);
+    stroke-width: 5;
+  }
+  .map-route {
+    stroke: var(--map-route);
+    stroke-width: 3;
+  }
+  .map-ring {
+    stroke: var(--surface);
+    stroke-width: 18;
+  }
+  .map-here {
+    stroke: var(--map-route);
+    stroke-width: 12;
+  }
+  .feeder-map .map-root {
+    stroke: var(--text);
+    stroke-width: 12;
+    stroke-linecap: square;
+  }
+  .map-bar {
+    stroke: var(--text-2);
+    stroke-width: 1.5;
+  }
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline-color: Highlight;
+  }
+  [aria-current],
+  [aria-pressed="true"],
+  [aria-selected="true"] {
+    outline: 1px solid Highlight;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none;
+  }
+  #workspace,
+  .panel {
+    padding: 0;
+    border: 0;
+  }
+}

@@ -3,9 +3,16 @@ mod capture;
 #[cfg(test)]
 mod tests;
 
-use crate::{intake, review, trends};
+use crate::{
+    cluster::{self, Group, LostLead},
+    dispatch::{Dispatch, Inbound},
+    intake,
+    review::{self, Change, Condition},
+    trends,
+};
 use capture::Capture;
 use clap::Args;
+use fms_adapters::msb::client::Received;
 use fms_adapters::{
     feeder_export::{Event, Row},
     iec104::{self, Observation, PointMap, SecurityEvent, Target, Transport, Update},
@@ -16,6 +23,7 @@ use fms_core::{
     prelude::*,
     state::{CongestionKind, Quality},
 };
+use futures_util::StreamExt;
 use jiff::Timestamp;
 use prometheus_client::{
     encoding::EncodeLabelSet,
@@ -53,9 +61,17 @@ pub(super) struct Options {
     /// The name the station's certificate must carry. Default: the station's IP address.
     #[arg(long, requires = "tls_dir")]
     tls_server_name: Option<String>,
-    /// New replay bundle. Atomically checkpointed after each decision tick.
-    #[arg(long)]
-    capture: PathBuf,
+    /// New replay bundle. Atomically checkpointed after each decision tick. A node of a group
+    /// keeps it in its own data directory instead.
+    #[arg(long, required_unless_present = "cluster", conflicts_with = "cluster")]
+    capture: Option<PathBuf>,
+    /// Share one journal with other nodes (JSON: node, data, listen, tls_dir, members), so the
+    /// loss of one interrupts nothing. Only the leader of a majority reads the station and sends.
+    #[arg(long, value_name = "FILE")]
+    cluster: Option<PathBuf>,
+    /// Found the group: once, on one node, while the others run. Without effect afterwards.
+    #[arg(long, requires = "cluster")]
+    form_cluster: bool,
     /// The header in which the operator's authenticating reverse proxy names the person, as
     /// for `fmsd serve`.
     #[arg(long, value_name = "NAME")]
@@ -90,7 +106,10 @@ struct Metrics {
     points: Family<Freshness, Gauge>,
     ticks: Counter,
     proposals: Counter,
+    alarms: Gauge,
     capture_failed: Gauge,
+    leading: Gauge,
+    spare: Gauge,
     dispatch: crate::dispatch::Metrics,
 }
 
@@ -100,7 +119,10 @@ impl Metrics {
         r.register("telemetry_points", "Mapped points by freshness", self.points.clone());
         r.register("decision_ticks", "Decision ticks recorded", self.ticks.clone());
         r.register("proposals", "Shadow limit proposals recorded", self.proposals.clone());
+        r.register("open_alarms", "Alarms of the decision core that are still open", self.alarms.clone());
         r.register("capture_failed", "1 once the capture has stopped on an error", self.capture_failed.clone());
+        r.register("cluster_leading", "1 while this node leads its group: it reads the station, decides and sends", self.leading.clone());
+        r.register("cluster_spare_nodes", "How many more nodes may fail before nothing is recorded (known to the leader; 0 is an alarm)", self.spare.clone());
         self.dispatch.register(r);
     }
 
@@ -113,7 +135,12 @@ impl Metrics {
             self.points.get_or_create(&Freshness { freshness: p.freshness }).inc();
         }
         self.proposals.inc_by(view.proposal_count.saturating_sub(self.proposals.get()));
+        self.alarms.set(i64::try_from(view.alarms.len()).unwrap_or(i64::MAX));
         self.capture_failed.set(i64::from(view.capture == "failed"));
+        if let Some(c) = &view.cluster {
+            self.leading.set(i64::from(c.leading()));
+            self.spare.set(c.spare().and_then(|n| i64::try_from(n).ok()).unwrap_or(0));
+        }
     }
 }
 
@@ -125,7 +152,8 @@ struct Point {
     target: String,
     measured_at: Option<Timestamp>,
     arrived_at: Option<Timestamp>,
-    kw: Option<f64>,
+    value: Option<f64>,
+    unit: &'static str,
     quality: String,
     freshness: &'static str,
     #[serde(skip)]
@@ -162,10 +190,11 @@ struct Constraint {
 #[derive(Clone, Serialize)]
 struct ProposalInput {
     source: String,
-    kind: &'static str,
+    kind: trends::Kind,
     target: String,
     measured_at: Timestamp,
-    kw: Option<f64>,
+    value: Option<f64>,
+    unit: &'static str,
     arrived_at: Option<Timestamp>,
     ca: Option<u16>,
     ioa: Option<u32>,
@@ -174,16 +203,14 @@ struct ProposalInput {
 impl ProposalInput {
     fn capture(input: InputRef, points: &[Point]) -> Self {
         let point = points.iter().find(|p| p.admitted.as_ref() == Some(&input));
-        let (kind, target) = match input.target {
-            ReadingTarget::Asset(asset) => ("asset", asset),
-            ReadingTarget::Connection(connection) => ("connection", connection.0),
-        };
+        let trends::Channel { source, kind, target } = trends::Channel::new(&input.source, &input.target);
         Self {
-            source: input.source,
+            source,
             kind,
             target,
             measured_at: input.at,
-            kw: point.and_then(|p| p.kw),
+            value: point.and_then(|p| p.value),
+            unit: kind.unit(),
             arrived_at: point.and_then(|p| p.arrived_at),
             ca: point.map(|p| p.ca),
             ioa: point.map(|p| p.ioa),
@@ -230,6 +257,18 @@ impl Proposal {
     }
 }
 
+/// One open alarm, in the words the review desk uses for the same record.
+#[derive(Clone, Serialize)]
+struct OpenAlarm {
+    #[serde(skip)]
+    condition: Condition,
+    title: &'static str,
+    subject: String,
+    outcome: &'static str,
+    since: Timestamp,
+    evidence_seq: u64,
+}
+
 #[derive(Clone, Serialize)]
 pub(crate) struct Snapshot {
     feeder: String,
@@ -245,9 +284,13 @@ pub(crate) struct Snapshot {
     points: Vec<Point>,
     proposals: VecDeque<Proposal>,
     proposal_count: u64,
+    /// What the decision core reports to the operator and has not withdrawn, oldest first.
+    alarms: Vec<OpenAlarm>,
     head: String,
     /// The commissioned MSB, when `--msb` is given.
     msb: Option<crate::dispatch::Status>,
+    /// The group this node belongs to, when `--cluster` is given.
+    cluster: Option<cluster::View>,
     #[serde(skip)]
     trends: Arc<trends::Store>,
 }
@@ -259,6 +302,30 @@ impl Snapshot {
 
     pub(crate) fn trend_series(&self, channel: &trends::Channel) -> Option<serde_json::Value> {
         self.trends.series(channel, &self.feeder, &self.head, None)
+    }
+
+    fn record_alarm(&mut self, alarm: &Alarm, evidence_seq: u64, now: Timestamp) {
+        let Some(condition) = Condition::of(alarm, &self.feeder).filter(|c| c.change != Change::Noted) else { return };
+        let open = self.alarms.iter().position(|a| a.condition.key == condition.key);
+        match (open, condition.change) {
+            (Some(i), Change::Closed) => {
+                self.alarms.remove(i);
+            }
+            (Some(i), _) => {
+                if let Some(a) = self.alarms.get_mut(i) {
+                    a.evidence_seq = evidence_seq;
+                }
+            }
+            (None, Change::Closed) => {}
+            (None, _) => self.alarms.push(OpenAlarm {
+                title: condition.title,
+                subject: condition.subject.clone(),
+                outcome: condition.outcome,
+                since: now,
+                evidence_seq,
+                condition,
+            }),
+        }
     }
 
     fn record_proposal(&mut self, command: Command, evidence_seq: u64) {
@@ -279,8 +346,10 @@ struct Session {
     view: Snapshot,
     head: EvidenceHead,
     last_arrival: Timestamp,
-    /// Limits and releases decided since the dispatcher last looked.
-    orders: Vec<Output>,
+    /// Decision ticks recorded.
+    ticks: u64,
+    dispatch: Option<Dispatch>,
+    group: Option<Group>,
 }
 
 impl Session {
@@ -291,18 +360,20 @@ impl Session {
             .iter()
             .map(|p| {
                 let (kind, id) = match &p.target {
-                    Target::Asset(id) => (trends::Kind::Asset, id),
-                    Target::Connection(id) => (trends::Kind::Connection, id),
+                    Target::Asset(id) => (trends::Kind::Asset, id.clone()),
+                    Target::Connection(id) => (trends::Kind::Connection, id.clone()),
+                    Target::Busbar(phase) => (trends::Kind::Busbar, phase.to_string()),
                 };
                 trends.register(trends::Channel { source: map.source.clone(), kind, target: id.clone() });
                 Point {
                     ca: p.ca,
                     ioa: p.ioa,
                     kind,
-                    target: id.clone(),
+                    target: id,
                     measured_at: None,
                     arrived_at: None,
-                    kw: None,
+                    value: None,
+                    unit: kind.unit(),
                     quality: "unobserved".into(),
                     freshness: "waiting",
                     watermark: None,
@@ -324,36 +395,86 @@ impl Session {
             points,
             proposals: VecDeque::new(),
             proposal_count: 0,
+            alarms: Vec::new(),
             head: String::new(),
             msb: None,
+            cluster: None,
             trends: Arc::new(trends),
         };
-        Self { engine, capture, view, head: EvidenceHead::default(), last_arrival: now, orders: Vec::new() }
+        Self { engine, capture, view, head: EvidenceHead::default(), last_arrival: now, ticks: 0, dispatch: None, group: None }
     }
 
-    /// Capture each input before applying it through the same code path used by offline replay.
-    fn apply(&mut self, event: Event, now: Timestamp) -> Result<()> {
+    /// Record an input with the group, then apply it. Without a majority nothing is applied.
+    async fn apply(&mut self, event: Event, now: Timestamp) -> Result<()> {
         if now < self.last_arrival {
             return Err("controller UTC clock moved backwards; capture stopped".into());
         }
         let row = Row { id: format!("live-{}", self.capture.rows + 1), feeder: self.view.feeder.clone(), arrived_at: now, event };
-        self.capture.append(&row)?;
+        if let Some(group) = &mut self.group {
+            group.commit(self.head.hash(), &row).await?;
+        }
+        self.advance(&row)
+    }
+
+    /// Apply a row another node recorded, and show it as that node saw it.
+    fn follow(&mut self, row: &Row) -> Result<()> {
+        match &row.event {
+            Event::Measurement { source, at, reading } => {
+                let reference = InputRef::from_reading(source, *at, reading);
+                let channel = trends::Channel::new(source, &reference.target);
+                if let Some(p) = self.view.points.iter_mut().find(|p| (p.kind, &p.target) == (channel.kind, &channel.target)) {
+                    p.measured_at = Some(*at);
+                    p.watermark = Some(*at);
+                    p.arrived_at = Some(row.arrived_at);
+                    p.value = Some(trends::value(reading));
+                    p.quality = "good".into();
+                    p.freshness = "fresh";
+                    p.admitted = Some(reference);
+                }
+            }
+            Event::Withdraw { observation, reason } => {
+                if let Some(p) = self.view.points.iter_mut().find(|p| p.admitted.as_ref() == Some(observation)) {
+                    p.admitted = None;
+                    p.value = None;
+                    p.quality.clone_from(reason);
+                    p.freshness = "rejected";
+                }
+            }
+            Event::Tick | Event::Dispatch(_) => {}
+        }
+        self.advance(row)?;
+        if matches!(row.event, Event::Tick) { self.ticked(row.arrived_at) } else { Ok(()) }
+    }
+
+    /// Capture an input and apply it through the same code path used by offline replay.
+    fn advance(&mut self, row: &Row) -> Result<()> {
+        let now = row.arrived_at;
+        self.capture.append(row)?;
         self.last_arrival = now;
+        if let (Some(d), Event::Dispatch(receipt)) = (&mut self.dispatch, &row.event) {
+            d.observe(receipt);
+        }
         if !matches!(row.event, Event::Tick) {
-            Arc::make_mut(&mut self.view.trends).row(&row);
+            Arc::make_mut(&mut self.view.trends).row(row);
         }
         for out in row.advance(&mut self.engine, |_| {}) {
             let evidence_seq = self.head.append(now, &out);
-            if matches!(out, Output::Command(_) | Output::Release(_)) {
-                self.orders.push(out.clone());
+            let target = match &out {
+                Output::Command(c) => Some(&c.connection),
+                Output::Release(r) => Some(&r.connection),
+                _ => None,
+            };
+            if let (Some(d), Some(target)) = (&mut self.dispatch, target.and_then(|id| self.engine.targets().get(id))) {
+                d.decided(out.clone(), target);
             }
             match out {
                 Output::Command(c) => self.view.record_proposal(c, evidence_seq),
+                Output::Alarm(alarm) => self.view.record_alarm(&alarm, evidence_seq, now),
                 Output::Rejected { input, reason } => {
                     Arc::make_mut(&mut self.view.trends).reject(&input);
                     if let Some(p) = self.view.points.iter_mut().find(|p| p.admitted.as_ref() == Some(&input)) {
                         p.freshness = "rejected";
-                        p.kw = None;
+                        p.value = None;
                         p.quality = format!("engine: {reason}");
                         p.admitted = None;
                     }
@@ -364,7 +485,43 @@ impl Session {
         Ok(())
     }
 
-    fn sample(&mut self, sample: Observation, now: Timestamp) -> Result<()> {
+    /// Fix each decided order's transaction in the record, then let it leave.
+    async fn hand_over(&mut self, now: Timestamp) -> Result<()> {
+        while let Some(next) = self.dispatch.as_mut().and_then(|d| d.submission(now)) {
+            match next {
+                Ok(receipt) => {
+                    let reference = receipt.order_reference.clone();
+                    self.apply(Event::Dispatch(receipt), now).await?;
+                    if let Some(d) = &mut self.dispatch {
+                        d.launch(&reference, 1);
+                    }
+                }
+                Err(why) => {
+                    eprintln!("Order {why}");
+                    self.view.diagnostic = Some(why);
+                }
+            }
+        }
+        self.view.msb = self.dispatch.as_ref().map(|d| d.status.clone());
+        Ok(())
+    }
+
+    /// Record an MSB answer before the MSB hears that it arrived.
+    async fn answer(&mut self, received: Received, now: Timestamp) -> Result<()> {
+        let Some(d) = &self.dispatch else { return Ok(()) };
+        match d.answer(&received.answer, now) {
+            Ok(receipt) => {
+                self.apply(Event::Dispatch(receipt), now).await?;
+                self.hand_over(now).await?;
+            }
+            Err(why) => self.view.diagnostic = Some(format!("MSB answer ignored: {why}")),
+        }
+        // A closed channel means the MSB gave up waiting; it will answer again.
+        let _ = received.kept.send(());
+        Ok(())
+    }
+
+    async fn sample(&mut self, sample: Observation, now: Timestamp) -> Result<()> {
         if now < sample.arrived_at {
             return Err("controller UTC clock moved backwards after receiving a sample".into());
         }
@@ -382,7 +539,7 @@ impl Session {
         let mut measurement = sample.measurement(&self.view.source);
         if let Some(at) = sample.at.filter(|at| *at <= now) {
             if point.watermark == Some(at) && sample.admitted {
-                if point.measured_at == Some(at) && point.kw == sample.kw && point.quality == "good" {
+                if point.measured_at == Some(at) && point.value == sample.value && point.quality == "good" {
                     self.view.ignored += 1;
                     return Ok(());
                 }
@@ -395,32 +552,37 @@ impl Session {
         let previous = point.admitted.take();
         point.measured_at = sample.at;
         point.arrived_at = Some(sample.arrived_at);
-        point.kw = sample.kw;
+        point.value = sample.value;
         point.quality = quality.clone();
         if let Some(m) = measurement {
             let reference = InputRef::from_reading(&m.source, m.at, &m.reading);
             point.admitted = Some(reference);
             point.freshness = "fresh";
-            self.apply(Event::Measurement { source: m.source, at: m.at, reading: m.reading }, now)?;
+            self.apply(Event::Measurement { source: m.source, at: m.at, reading: m.reading }, now).await?;
             // If the engine refused the replacement before storing it, withdraw the old cache entry.
             if self.view.points.iter().any(|p| (p.ca, p.ioa) == (sample.ca, sample.ioa) && p.admitted.is_none())
                 && let Some(observation) = previous
             {
-                self.apply(Event::Withdraw { observation, reason: "replacement refused by engine".into() }, now)?;
+                self.apply(Event::Withdraw { observation, reason: "replacement refused by engine".into() }, now).await?;
             }
         } else {
             point.freshness = "rejected";
-            point.kw = None;
+            point.value = None;
             self.view.ignored += 1;
             if let Some(observation) = previous {
-                self.apply(Event::Withdraw { observation, reason: quality }, now)?;
+                self.apply(Event::Withdraw { observation, reason: quality }, now).await?;
             }
         }
         Ok(())
     }
 
-    fn tick(&mut self, now: Timestamp) -> Result<()> {
-        self.apply(Event::Tick, now)?;
+    async fn tick(&mut self, now: Timestamp) -> Result<()> {
+        self.apply(Event::Tick, now).await?;
+        self.ticked(now)
+    }
+
+    fn ticked(&mut self, now: Timestamp) -> Result<()> {
+        self.ticks += 1;
         self.capture.checkpoint()?;
         for point in &mut self.view.points {
             if let Some(input) = &point.admitted {
@@ -480,50 +642,58 @@ pub(super) async fn run(mut options: Options) -> Result<()> {
     let map: PointMap = serde_json::from_slice(&map_bytes)?;
     map.validate()?;
     let (engine, model) = intake::monitor_model(&options.model, &map)?;
+    let cluster = options.cluster.as_deref().map(cluster::Config::load).transpose().map_err(|e| format!("--cluster {e}"))?;
     let listener = TcpListener::bind(("127.0.0.1", options.port)).await?;
     let address = listener.local_addr()?;
     let now = Timestamp::now();
-    let mut session = Session::new(engine, &map, Capture::new(options.capture, &model)?, now);
-    let mut dispatch = match &msb {
-        Some(config) => {
-            let (d, inbound) = crate::dispatch::Dispatch::start(config, metrics.dispatch.clone()).await?;
-            session.view.msb = Some(d.status.clone());
-            Some((d, inbound))
-        }
-        None => None,
+    let capture = match (options.capture, &cluster) {
+        (Some(path), None) => Capture::new(path, &model)?,
+        (None, Some(c)) => Capture::derived(c.capture(), &model)?,
+        _ => return Err("give --capture or --cluster".into()),
     };
-    session.tick(now)?;
-    if let Some((d, _)) = &mut dispatch {
-        hand_over(&mut session, d, now);
+    let mut session = Session::new(engine, &map, capture, now);
+    // Opened before the group, so a wrong certificate or port stops every node at its start.
+    let callback = msb.as_ref().map(|c| c.callback.listen);
+    let destination = msb.as_ref().map(|c| c.destination.clone()).unwrap_or_default();
+    session.dispatch = msb.map(|config| Dispatch::new(config, metrics.dispatch.clone())).transpose()?;
+    session.view.msb = session.dispatch.as_ref().map(|d| d.status.clone());
+    if let Some(config) = cluster {
+        let commissioned = cluster::commissioned(&[&serde_json::to_vec(&model)?, &map_bytes, destination.as_bytes(), &options.tick_seconds.to_be_bytes()]);
+        let group = Group::open(config, commissioned, options.form_cluster).await?;
+        session.view.cluster = Some(group.view());
+        session.view.connection = "standby";
+        session.group = Some(group);
+        // The rows bring their own clock.
+        session.last_arrival = Timestamp::UNIX_EPOCH;
+    } else {
+        // An existing capture or a taken address stops the start, not the first limit.
+        if let Some(listen) = callback {
+            drop(TcpListener::bind(listen).await.map_err(|e| format!("callback.listen {listen}: {e}"))?);
+        }
+        session.tick(now).await?;
     }
     let (snapshot, rx) = watch::channel(session.view.clone());
     let app = review::telemetry_router(address, token.expose(), options.identity_header.clone(), rx)
         .layer(axum::middleware::from_fn_with_state(Arc::clone(&ops), crate::ops::track));
-    metrics.ticks.inc();
     metrics.observe(&session.view);
-    ops.ready();
     eprintln!("FMS telemetry desk at http://{address}/telemetry");
     session.view.transport = security.lock().map_err(|_| "security state poisoned")?.clone();
-    let collection = collect(session, dispatch, map, options.station, (transport, security), (options.tick_seconds, options.ticks), snapshot, (&ops, &metrics));
+    let collection = Live {
+        map,
+        station: options.station,
+        transport,
+        security,
+        period: Duration::from_secs(options.tick_seconds),
+        max_ticks: options.ticks,
+        snapshot,
+        ops: &ops,
+        metrics: &metrics,
+    }
+    .run(session);
     tokio::select! {
         result = axum::serve(listener, app).into_future() => { result?; Err("telemetry HTTP server stopped".into()) }
         result = collection => result,
     }
-}
-
-/// Give every limit and release decided since the last call to the MSB.
-fn hand_over(session: &mut Session, dispatch: &mut crate::dispatch::Dispatch, now: Timestamp) {
-    for out in std::mem::take(&mut session.orders) {
-        let id = match &out {
-            Output::Command(c) => &c.connection,
-            Output::Release(r) => &r.connection,
-            _ => continue,
-        };
-        if let Some(why) = dispatch.order(&out, session.engine.connections().get(id), now) {
-            session.view.diagnostic = Some(why);
-        }
-    }
-    session.view.msb = Some(dispatch.status.clone());
 }
 
 async fn next<T>(rx: Option<&mut mpsc::Receiver<T>>) -> Option<T> {
@@ -540,104 +710,291 @@ async fn next_unbounded<T>(rx: Option<&mut mpsc::UnboundedReceiver<T>>) -> Optio
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn collect(
-    mut session: Session,
-    dispatch: Option<(crate::dispatch::Dispatch, crate::dispatch::Inbound)>,
+/// Resolves when this node may no longer lead in `term`; never without a group.
+async fn lost_lead(group: Option<(Arc<factlog::raft::RaftJournal>, u64)>) {
+    match group {
+        Some((node, term)) => node.leadership_lost(term).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// How far another node's clock may be ahead of ours before this node refuses to lead.
+const MAX_CLOCK_LAG: Duration = Duration::from_secs(5);
+/// How often a follower looks whether it leads.
+const WATCH: Duration = Duration::from_millis(200);
+
+/// Whether the process is asked to stop, for as often as somebody asks.
+struct Stop(watch::Receiver<bool>);
+
+impl Stop {
+    fn new() -> Self {
+        let (tx, rx) = watch::channel(false);
+        tokio::spawn(async move {
+            crate::ops::shutdown().await;
+            tx.send_replace(true);
+            // Later signals end the process as usual.
+            tx.closed().await;
+        });
+        Self(rx)
+    }
+
+    async fn asked(&mut self) {
+        // The sender lives as long as this receiver.
+        let _ = self.0.wait_for(|asked| *asked).await;
+    }
+}
+
+/// Why a node stopped following or leading.
+enum Turn {
+    /// The session is over, or the process is asked to stop.
+    Done,
+    /// This node leads, in this term.
+    Lead(u64),
+    /// Another node may lead.
+    Follow,
+}
+
+/// What stays the same while a session changes between leading and following.
+struct Live<'a> {
     map: PointMap,
     station: SocketAddr,
-    (transport, security): (Transport, Arc<Mutex<String>>),
-    (tick_seconds, max_ticks): (u64, Option<u64>),
+    transport: Transport,
+    security: Arc<Mutex<String>>,
+    period: Duration,
+    max_ticks: Option<u64>,
     snapshot: watch::Sender<Snapshot>,
-    (ops, metrics): (&crate::ops::Ops, &Metrics),
-) -> Result<()> {
-    let (send, mut updates) = mpsc::channel(64);
-    let reader = tokio::spawn(iec104::run(station, transport, map, send));
-    let mut ticks = 1;
-    let period = Duration::from_secs(tick_seconds);
-    let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
-    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let stop = crate::ops::shutdown();
-    tokio::pin!(stop);
-    let (mut dispatch, inbound) = dispatch.map_or((None, None), |(d, i)| (Some(d), Some(i)));
-    let (mut receipts, mut answers) = inbound.map_or((None, None), |i| (Some(i.receipts), Some(i.answers)));
-    let outcome: Result<()> = async {
-        while Some(ticks) != max_ticks {
+    ops: &'a crate::ops::Ops,
+    metrics: &'a Metrics,
+}
+
+impl Live<'_> {
+    async fn run(self, mut session: Session) -> Result<()> {
+        let mut stop = Stop::new();
+        let outcome = self.turns(&mut session, &mut stop).await;
+        if let Some(d) = &mut session.dispatch {
+            d.step_down();
+        }
+        if let Err(err) = &outcome {
+            // Only expose a head for rows which reached the last successful checkpoint.
+            self.snapshot.send_modify(|v| {
+                v.capture = "failed";
+                v.connection = "disconnected";
+                v.diagnostic = Some(err.to_string());
+            });
+            eprintln!("Capture stopped: {err}");
+            self.metrics.link_up.set(0);
+            self.metrics.leading.set(0);
+            self.metrics.capture_failed.set(1);
+            self.ops.not_ready("capture failed");
+            // A node that cannot follow its group must not lead it either.
+            if let Some(group) = session.group.take() {
+                let _ = group.node.shutdown().await;
+            }
+        } else {
+            session.view.capture = "complete";
+            session.view.connection = "disconnected";
+            self.publish(&mut session);
+        }
+        // A finite capture stays available for inspection; Ctrl-C ends the process.
+        if Some(session.ticks) == self.max_ticks || outcome.is_err() {
+            stop.asked().await;
+        }
+        if let Some(group) = &session.group {
+            group.node.shutdown().await?;
+        }
+        outcome
+    }
+
+    async fn turns(&self, session: &mut Session, stop: &mut Stop) -> Result<()> {
+        let mut turn = if session.group.is_some() { Turn::Follow } else { Turn::Lead(0) };
+        loop {
+            turn = match turn {
+                Turn::Done => return Ok(()),
+                Turn::Follow => self.follow(session, stop).await?,
+                Turn::Lead(term) => {
+                    let led = self.lead(session, term, stop).await;
+                    if let Some(d) = &mut session.dispatch {
+                        d.step_down();
+                    }
+                    match led {
+                        Err(e) if e.is::<LostLead>() => {
+                            eprintln!("This node no longer leads: {e}");
+                            session.view.diagnostic = Some(format!("Handed over: {e}"));
+                            Turn::Follow
+                        }
+                        other => other?,
+                    }
+                }
+            };
+        }
+    }
+
+    fn publish(&self, session: &mut Session) {
+        if let Some(group) = &session.group {
+            let view = group.view();
+            if view.has_leader() {
+                self.ops.ready()
+            } else {
+                self.ops.not_ready("no majority")
+            }
+            session.view.cluster = Some(view);
+        }
+        session.view.msb = session.dispatch.as_ref().map(|d| d.status.clone());
+        self.metrics.ticks.inc_by(session.ticks.saturating_sub(self.metrics.ticks.get()));
+        self.metrics.observe(&session.view);
+        self.snapshot.send_replace(session.view.clone());
+    }
+
+    /// Apply what the leader records, until the session ends or this node is elected.
+    async fn follow(&self, session: &mut Session, stop: &mut Stop) -> Result<Turn> {
+        let Some(group) = &session.group else { return Ok(Turn::Lead(0)) };
+        let node = Arc::clone(&group.node);
+        let mut records = std::pin::pin!(node.follow(group.applied()));
+        let mut watch = tokio::time::interval(WATCH);
+        watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        session.view.connection = "standby";
+        self.publish(session);
+        loop {
+            if Some(session.ticks) == self.max_ticks {
+                return Ok(Turn::Done);
+            }
             tokio::select! {
                 biased;
-                () = &mut stop => { session.tick(Timestamp::now())?; metrics.ticks.inc(); return Ok(()); }
-                Some(receipt) = next_unbounded(receipts.as_mut()) => {
-                    let now = Timestamp::now();
-                    if let Some(d) = &mut dispatch { d.observe(&receipt); }
-                    session.apply(Event::Dispatch(receipt), now)?;
-                    if let Some(d) = &mut dispatch { hand_over(&mut session, d, now); }
-                    snapshot.send_replace(session.view.clone());
-                }
-                Some(answer) = next(answers.as_mut()) => {
-                    let now = Timestamp::now();
-                    if let Some(d) = &mut dispatch {
-                        match d.answer(answer, now) {
-                            Ok(receipt) => {
-                                d.observe(&receipt);
-                                session.apply(Event::Dispatch(receipt), now)?;
-                                hand_over(&mut session, d, now);
-                            }
-                            Err(why) => session.view.diagnostic = Some(format!("MSB answer ignored: {why}")),
+                () = stop.asked() => return Ok(Turn::Done),
+                record = records.next() => {
+                    let record = record.ok_or("the journal ended")??;
+                    let head = session.head.hash().to_owned();
+                    let row = session.group.as_mut().ok_or("no group")?.take(&record, &head)?;
+                    if let Some(row) = row {
+                        session.follow(&row)?;
+                        if matches!(row.event, Event::Tick) {
+                            self.publish(session);
                         }
                     }
-                    snapshot.send_replace(session.view.clone());
+                }
+                _ = watch.tick() => {
+                    let group = session.group.as_ref().ok_or("no group")?;
+                    if session.view.cluster.as_ref() != Some(&group.view()) {
+                        self.publish(session);
+                    }
+                    // The confirmation asks a majority, and returns once everything committed
+                    // before it is in this node's journal.
+                    if node.is_leader()
+                        && let Ok(term) = node.confirm_leadership(Duration::from_secs(2)).await
+                        && session.group.as_ref().is_some_and(Group::caught_up)
+                    {
+                        return Ok(Turn::Lead(term));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Everything another node left open: its clock, its orders, its answers.
+    async fn take_over(&self, session: &mut Session, term: u64) -> Result<()> {
+        let Some(group) = &mut session.group else { return Ok(()) };
+        let taken_over = group.applied() > 0;
+        eprintln!("This node leads its group (term {term}, {} records)", group.applied());
+        group.lead().await?;
+        let ahead = Duration::try_from(session.last_arrival.duration_since(Timestamp::now())).unwrap_or_default();
+        if ahead > MAX_CLOCK_LAG {
+            return Err(format!("this node's clock is {} s behind the group's records; synchronise it before it can lead", ahead.as_secs()).into());
+        }
+        tokio::time::sleep(ahead).await;
+        session.view.diagnostic = taken_over.then(|| format!("This node took over at record {}", session.ticks));
+        Ok(())
+    }
+
+    /// Repeat the orders nobody knows to have arrived, under their recorded transactions.
+    async fn resume(&self, session: &mut Session) -> Result<()> {
+        let now = Timestamp::now().max(session.last_arrival);
+        let (again, closed) = session.dispatch.as_ref().map(|d| d.unsettled(now)).unwrap_or_default();
+        for receipt in closed {
+            session.apply(Event::Dispatch(receipt), now).await?;
+        }
+        if let Some(d) = &mut session.dispatch {
+            for reference in again {
+                eprintln!("Repeating order {reference}: its arrival is not recorded");
+                d.launch(&reference, 2);
+            }
+        }
+        Ok(())
+    }
+
+    /// Read the station, decide and send, until the session ends or the lead is lost.
+    async fn lead(&self, session: &mut Session, term: u64, stop: &mut Stop) -> Result<Turn> {
+        self.take_over(session, term).await?;
+        let inbound = match &mut session.dispatch {
+            Some(d) => Some(d.lead(session.group.is_some()).await?),
+            None => None,
+        };
+        let (mut receipts, mut answers) = inbound.map_or((None, None), |Inbound { receipts, answers }| (Some(receipts), Some(answers)));
+        self.resume(session).await?;
+        let now = Timestamp::now();
+        if session.group.is_some() {
+            session.tick(now).await?;
+        }
+        session.hand_over(now).await?;
+        session.view.connection = "connecting";
+        session.view.transport = self.security.lock().map_err(|_| "security state poisoned")?.clone();
+        self.publish(session);
+        self.ops.ready();
+        let (send, mut updates) = mpsc::channel(64);
+        // Aborted when this node stops to lead: one station, one reader.
+        let mut reader = tokio::task::JoinSet::new();
+        reader.spawn(iec104::run(self.station, self.transport.clone(), self.map.clone(), send));
+        let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + self.period, self.period);
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let lost = lost_lead(session.group.as_ref().map(|g| (Arc::clone(&g.node), term)));
+        tokio::pin!(lost);
+        while Some(session.ticks) != self.max_ticks {
+            tokio::select! {
+                biased;
+                () = stop.asked() => {
+                    session.tick(Timestamp::now()).await?;
+                    self.publish(session);
+                    return Ok(Turn::Done);
+                }
+                () = &mut lost => return Err(LostLead("no majority confirms its lead".into()).into()),
+                Some(receipt) = next_unbounded(receipts.as_mut()) => {
+                    let now = Timestamp::now();
+                    session.apply(Event::Dispatch(receipt), now).await?;
+                    session.hand_over(now).await?;
+                    self.publish(session);
+                }
+                Some(received) = next(answers.as_mut()) => {
+                    session.answer(received, Timestamp::now()).await?;
+                    self.publish(session);
                 }
                 _ = timer.tick() => {
                     let now = Timestamp::now();
-                    session.tick(now)?;
-                    if let Some(d) = &mut dispatch { hand_over(&mut session, d, now); }
-                    ticks += 1;
-                    metrics.ticks.inc();
-                    metrics.observe(&session.view);
-                    snapshot.send_replace(session.view.clone());
+                    session.tick(now).await?;
+                    session.hand_over(now).await?;
+                    self.publish(session);
                 }
                 update = updates.recv() => match update.ok_or("IEC 104 reader stopped")? {
                     Update::Link(up) => {
                         session.view.connection = if up { "connected" } else { "disconnected" };
-                        metrics.link_up.set(i64::from(up));
-                        session.view.transport = security.lock().map_err(|_| "security state poisoned")?.clone();
-                        snapshot.send_modify(|v| {
+                        self.metrics.link_up.set(i64::from(up));
+                        session.view.transport = self.security.lock().map_err(|_| "security state poisoned")?.clone();
+                        self.snapshot.send_modify(|v| {
                             v.connection = session.view.connection;
                             v.transport.clone_from(&session.view.transport);
                         });
                     }
                     Update::Sample(s) => {
                         let now = Timestamp::now();
-                        session.sample(s, now)?;
-                        if let Some(d) = &mut dispatch { hand_over(&mut session, d, now); }
+                        let before = session.group.is_some().then(|| session.view.points.clone());
+                        if let Err(e) = session.sample(s, now).await {
+                            // Nothing was recorded, so nothing was seen.
+                            session.view.points = before.unwrap_or_default();
+                            return Err(e);
+                        }
+                        session.hand_over(now).await?;
                     }
                 }
             }
         }
-        Ok(())
+        Ok(Turn::Done)
     }
-    .await;
-    reader.abort();
-    if let Err(err) = &outcome {
-        // Only expose a head for rows which reached the last successful checkpoint.
-        snapshot.send_modify(|v| {
-            v.capture = "failed";
-            v.connection = "disconnected";
-            v.diagnostic = Some(err.to_string());
-        });
-        eprintln!("Capture stopped: {err}");
-        metrics.link_up.set(0);
-        metrics.capture_failed.set(1);
-        ops.not_ready("capture failed");
-    } else {
-        session.view.capture = "complete";
-        session.view.connection = "disconnected";
-        metrics.observe(&session.view);
-        snapshot.send_replace(session.view);
-    }
-    // A finite capture stays available for inspection; Ctrl-C ends the process.
-    if Some(ticks) == max_ticks || outcome.is_err() {
-        crate::ops::shutdown().await;
-    }
-    outcome
 }

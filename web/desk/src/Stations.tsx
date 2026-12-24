@@ -1,24 +1,29 @@
+// The directory of the desks an operator can open. It says where a feeder is served, never
+// whether it is reachable or what state its grid is in; the desk that opens checks the feeder.
 import { useEffect, useRef, useState } from "react";
-import { DeskHeader } from "./DeskHeader";
-import { Link, navigate } from "./navigation";
+import { Icon } from "./design/Icon";
+import { number } from "./format";
+import { Link, navigate, path, plainClick, whole } from "./navigation";
 import { type Schema, useRead } from "./read";
-import { useDeskTitle } from "./replay-navigation";
+import { feederAreas, Shell, useSource } from "./Shell";
+import { Button, Empty, Failure, FIELD, Loading, Pages, Panel, SearchField, walk } from "./ui";
+import { t } from "./words";
 
-function address(query: string, page = 1) {
-  const params = new URLSearchParams();
-  if (query) params.set("q", query);
-  if (page > 1) params.set("page", String(page));
-  return `/stations${params.size ? `?${params}` : ""}`;
-}
+const PAGE = 25;
+const address = (query: string, page = 1) =>
+  path("/stations", { q: query, page: page > 1 ? String(page) : "" });
 
 function Results({
   directory,
   query,
   page,
+  language,
 }: {
   directory: Schema["StationDirectory"];
   query: string;
   page: number;
+  /** The language chosen here, carried to the desk that opens. */
+  language?: string;
 }) {
   const count = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -53,16 +58,15 @@ function Results({
   );
   if (!matches.length)
     return (
-      <section className="my-4 rounded-xl border border-line bg-white p-4 shadow-xs wrap-anywhere">
-        <h2>No matching feeders</h2>
-        <p>Try another station name or feeder ID.</p>
-        <Link href="/stations">Clear search</Link>
-      </section>
+      <Empty title={t.stations.none}>
+        <p>{t.stations.noneNext}</p>
+        <Link href="/stations">{t.stations.clear}</Link>
+      </Empty>
     );
-  const pages = Math.ceil(matches.length / 25);
+  const pages = Math.ceil(matches.length / PAGE);
   const current = Math.min(page, pages);
-  const start = (current - 1) * 25;
-  const visible = matches.slice(start, start + 25);
+  const start = (current - 1) * PAGE;
+  const visible = matches.slice(start, start + PAGE);
   const groups = new Map<Schema["Station"], Schema["DeskEntry"][]>();
   for (const { station, feeder } of visible) {
     const group = groups.get(station);
@@ -72,145 +76,135 @@ function Results({
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <p className="text-muted" ref={count} role="status" tabIndex={-1}>
-          Showing {start + 1}–{start + visible.length} of {matches.length}{" "}
-          {matches.length === 1 ? "feeder" : "feeders"}
+        <p className="text-callout text-text-2" ref={count} role="status" tabIndex={-1}>
+          {t.stations.showing(
+            number(start + 1),
+            number(start + visible.length),
+            number(matches.length),
+            matches.length === 1,
+          )}
         </p>
         {pages > 1 && (
-          <label>
-            Page{" "}
+          <label className="flex items-center gap-2 text-callout text-text-2">
+            {t.stations.page}
             <select
-              aria-label="Station results page"
+              aria-label={t.stations.pageLabel}
+              className={FIELD}
               value={current}
-              onChange={(e) => navigate(address(query, Number(e.currentTarget.value)))}
+              onChange={(e) => navigate(address(query, whole(e.currentTarget.value, 1)))}
             >
-              {Array.from({ length: pages }, (_, n) => n + 1).map((number) => (
-                <option key={number} value={number}>
-                  {number} of {pages}
+              {Array.from({ length: pages }, (_, n) => n + 1).map((n) => (
+                <option key={n} value={n}>
+                  {t.stations.pageOf(number(n), number(pages))}
                 </option>
               ))}
             </select>
           </label>
         )}
       </div>
-      {Array.from(groups, ([station, rows]) => (
-        <section
-          className="my-4 overflow-hidden rounded-xl border border-line bg-white shadow-xs wrap-anywhere"
-          key={station.id}
-        >
-          <header className="bg-wash px-4 py-3">
-            <h2 className="text-xl">{station.name}</h2>
-            <small className="block text-muted">{station.id}</small>
-          </header>
-          <ul className="m-0 list-none p-0">
-            {rows.map((feeder) => {
-              const base = feeder.origin === "/" ? "" : feeder.origin;
-              return (
-                <li key={feeder.id}>
-                  <a
-                    href={`${base}/?${new URLSearchParams({ feeder: feeder.id })}`}
-                    className="flex items-center justify-between gap-4 border-0 border-t border-solid border-line px-4 py-3 no-underline hover:bg-wash focus-visible:-outline-offset-3"
-                    rel="noreferrer"
-                    data-station={station.id}
-                    onClick={(e) => {
-                      if (!e.button && !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey)
-                        window.history.replaceState(
-                          {
-                            ...window.history.state,
-                            stationReturn: { station: station.id, href: e.currentTarget.href },
-                          },
-                          "",
-                        );
-                    }}
-                    aria-label={`Open ${feeder.name}, ${feeder.id}, at ${station.name}, ${station.id}`}
-                  >
-                    <span>
-                      <strong>{feeder.name}</strong>
-                      <small className="block text-muted">{feeder.id}</small>
-                    </span>
-                    <span className="text-right text-sm text-muted">
-                      {base ? new URL(base).host : "This desk"} <b aria-hidden="true">→</b>
-                    </span>
-                  </a>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
-      {matches.length > 25 && (
-        <nav aria-label="Directory pages" className="flex gap-4">
-          {current > 1 && (
-            <Link href={address(query, current - 1)} state={{ stationPage: address(query, current - 1) }}>
-              Previous page
-            </Link>
-          )}
-          {start + visible.length < matches.length && (
-            <Link href={address(query, current + 1)} state={{ stationPage: address(query, current + 1) }}>
-              Next page
-            </Link>
-          )}
-        </nav>
-      )}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: Arrow keys walk the links inside. */}
+      <div onKeyDown={walk} className="grid gap-4">
+        {Array.from(groups, ([station, rows]) => (
+          <Panel className="overflow-hidden p-0" key={station.id}>
+            <h2 className="flex flex-wrap items-baseline gap-x-3 px-4 pt-3 pb-2 text-title3 font-semibold">
+              {station.name}
+              <span className="text-callout font-normal text-text-2">{station.id}</span>
+            </h2>
+            <ul>
+              {rows.map((feeder) => {
+                const base = feeder.origin === "/" ? "" : feeder.origin;
+                return (
+                  <li key={feeder.id}>
+                    <a
+                      href={`${base}${path("/", { feeder: feeder.id, lang: language })}`}
+                      className="flex items-center justify-between gap-4 border-t border-separator px-4 py-2.5 text-text no-underline hover:bg-fill hover:no-underline focus-visible:-outline-offset-3"
+                      rel="noreferrer"
+                      data-station={station.id}
+                      onClick={(e) => {
+                        if (plainClick(e))
+                          window.history.replaceState(
+                            {
+                              ...window.history.state,
+                              stationReturn: { station: station.id, href: e.currentTarget.href },
+                            },
+                            "",
+                          );
+                      }}
+                      aria-label={t.stations.open(feeder.name, feeder.id, station.name, station.id)}
+                    >
+                      <span className="min-w-0">
+                        <strong className="block font-semibold">{feeder.name}</strong>
+                        <span className="text-callout text-text-2">{feeder.id}</span>
+                      </span>
+                      <span className="flex items-center gap-2 text-right text-callout text-text-2">
+                        {base ? new URL(base).host : t.stations.here}
+                        <Icon name={base ? "external" : "chevron"} className="shrink-0" />
+                      </span>
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </Panel>
+        ))}
+      </div>
+      <Pages
+        label={t.stations.pages}
+        previous={current > 1 ? address(query, current - 1) : undefined}
+        next={start + visible.length < matches.length ? address(query, current + 1) : undefined}
+        words={[t.stations.previous, t.stations.next]}
+        state={(href) => ({ stationPage: href })}
+      />
     </>
   );
 }
 
 export function Stations({ url }: { url: URL }) {
-  useDeskTitle("Station directory");
+  const source = useSource(true);
   const directory = useRead<Schema["StationDirectory"]>("/api/v1/stations");
   const query = url.searchParams.get("q") ?? "";
   const [term, setTerm] = useState(query);
   useEffect(() => setTerm(query), [query]);
-  const requested = Number(url.searchParams.get("page"));
   return (
-    <>
-      <a href="#workspace" className="skip">
-        Skip to station directory
-      </a>
-      <DeskHeader />
-      <main id="workspace" tabIndex={-1} className="pt-8">
-        <Link href="/">Network overview</Link>
-        <h1>Station directory</h1>
-        <p>Choose a feeder to open its replay.</p>
-        <search className="my-6 block max-w-2xl">
+    <Shell
+      area="stations"
+      areas={feederAreas(source, "stations")}
+      title={t.areas.stations}
+      band={t.stations.intro}
+    >
+      <div className="grid max-w-4xl gap-4 px-4 py-4 md:px-(--page-gutter)">
+        <search>
           <form
+            className="flex max-w-xl items-end gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               navigate(address(term.trim()));
             }}
           >
-            <label htmlFor="station-query">Find a station or feeder</label>
-            <div className="flex items-stretch gap-2 [&_input]:flex-1 [&_button]:shrink-0">
-              <input
-                id="station-query"
-                type="search"
-                name="q"
-                value={term}
-                onChange={(event) => setTerm(event.currentTarget.value)}
-                placeholder="Station, feeder name or ID"
-              />
-              <button type="submit">Search</button>
-            </div>
+            <SearchField
+              id="station-query"
+              className="min-w-0 flex-1"
+              label={t.stations.find}
+              placeholder={t.stations.hint}
+              value={term}
+              onChange={(e) => setTerm(e.currentTarget.value)}
+            />
+            <Button type="submit">{t.states.search}</Button>
           </form>
         </search>
-        {directory.error ? (
-          <p role="alert">
-            {directory.error}{" "}
-            <button type="button" onClick={directory.retry}>
-              Retry
-            </button>
-          </p>
+        {directory.problem ? (
+          <Failure what={t.states.stationsFailed} problem={directory.problem} onRetry={directory.retry} />
         ) : directory.data ? (
           <Results
             directory={directory.data}
             query={query}
-            page={Number.isSafeInteger(requested) && requested > 0 ? requested : 1}
+            page={whole(url.searchParams.get("page"), 1)}
+            language={url.searchParams.get("lang") ?? undefined}
           />
         ) : (
-          <p role="status">Loading stations…</p>
+          <Loading rows={8} />
         )}
-      </main>
-    </>
+      </div>
+    </Shell>
   );
 }

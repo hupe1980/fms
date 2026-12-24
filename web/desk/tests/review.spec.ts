@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { audit, reflows } from "./setup";
 
 test.use({ baseURL: process.env.FMS_DEMO_URL });
 
@@ -13,9 +13,10 @@ for (const width of [1280, 320]) {
       if (new URL(request.url()).origin !== baseURL) external.push(request.url());
     });
     await page.goto("/incidents");
-    await expect(page.getByRole("heading", { name: "A & B <Nord>" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Incidents", exact: true })).toBeVisible();
+    await expect(page.getByRole("banner")).toContainText("A & B <Nord>");
     await page.keyboard.press("Tab");
-    await expect(page.getByRole("link", { name: "Skip to incidents" })).toBeFocused();
+    await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
     const search = page.getByLabel("Search incidents");
     await search.fill("H304c");
     await search.press("Enter");
@@ -26,7 +27,7 @@ for (const width of [1280, 320]) {
     const command = page.getByRole("region", { name: "Command evidence" });
     await expect(command).toContainText("Protected floor");
     await expect(command).toContainText("7.56");
-    const why = command.getByText("Why this limit?");
+    const why = command.locator("summary").filter({ hasText: "Why this limit?" });
     await why.focus();
     await page.keyboard.press("Enter");
     await expect(
@@ -49,11 +50,10 @@ for (const width of [1280, 320]) {
     expect([...new URL(shared).searchParams.keys()].sort()).toEqual(["head", "input"]);
     expect(new URL(shared).searchParams.get("input")).toBe("log");
     expect(new URL(shared).searchParams.get("head")).toMatch(/^[0-9a-f]{64}$/);
-    expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
-    const audit = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-    expect(audit.violations.map((x) => x.id)).toEqual([]);
+    await reflows(page);
+    await audit(page);
     if (width === 320) {
-      await page.getByRole("link", { name: "← Incident register" }).click();
+      await page.getByRole("link", { name: "Incident register" }).click();
       await expect(row).toBeFocused();
     }
     await page.goto(shared);
@@ -99,7 +99,7 @@ test("a phone opens evidence only after selection and returns to the searched pa
   await expect(search).toHaveValue("");
   await expect(row).toBeFocused();
   await page.goForward();
-  const back = page.getByRole("link", { name: "← Incident register" });
+  const back = page.getByRole("link", { name: "Incident register" });
   const returnTo = new URL((await back.getAttribute("href")) ?? "", page.url());
   expect(returnTo.searchParams.get("head")).toBe(destination.searchParams.get("head"));
   expect(returnTo.searchParams.get("offset")).toBe("25");
@@ -207,9 +207,8 @@ test.describe("offline proposals", () => {
     const table = page.getByRole("table", { name: "Decision ticks by electrical premises" });
     await expect(table.getByRole("row", { name: /H1/ })).toContainText("#3");
     await expect(table.getByRole("rowheader", { name: "H1" })).toHaveCount(1);
-    expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
-    const audit = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-    expect(audit.violations.map((v) => v.id)).toEqual([]);
+    await reflows(page);
+    await audit(page);
   });
   for (const field of ["input_sha256", "evidence_head"])
     test(`withhold coverage with a different ${field}`, async ({ page }) => {
@@ -230,9 +229,9 @@ test.describe("offline proposals", () => {
     await page.getByRole("link", { name: /Rejected observation.*smgw-H1/i }).click();
     const rejection = page.getByRole("region", { name: "Rejected reading" });
     await expect(rejection.getByText(/standard deviations/)).toBeVisible();
-    await expect(rejection.getByText("Grid asset T1 · 100000 kW")).toBeVisible();
+    await expect(rejection.getByText("Grid asset T1 · 100,000 kW")).toBeVisible();
     await expect(rejection.getByText(/Row t-spike · smgw-H1/)).toBeVisible();
-    expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+    await reflows(page);
   });
   test("trace a proposed limit to its original measurement", async ({ page }) => {
     await page.goto("/incidents");
@@ -246,14 +245,14 @@ test.describe("offline proposals", () => {
     await expect(page.getByText("C1137355923", { exact: true })).toBeVisible();
     await expect(page.getByText("WB-a, WB-b", { exact: true })).toBeVisible();
     await expect(page.getByText(/7.56 kW.*4.5.2/)).toBeVisible();
-    const readings = page.getByText("Source readings (2)");
+    const readings = page.locator("summary").filter({ hasText: "Source readings (2)" });
     await readings.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByText(/Row m-001/)).toBeVisible();
     await expect(page.getByText("Premises H1 · 25 kW")).toBeVisible();
     await expect(page.getByText("Grid asset T1 · 25 kW")).toBeVisible();
     await expect(page.getByText(/Row t-001 · smgw-H1/)).toBeVisible();
-    await expect(page.getByText("Offline proposal · no field response")).toBeVisible();
+    await expect(page.getByText("Offline proposal, no field response")).toBeVisible();
     await page.getByText("Why this limit?").click();
     await expect(
       page

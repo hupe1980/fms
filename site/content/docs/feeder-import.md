@@ -55,8 +55,8 @@ fmsd example cim-locations --out elm-gl.xml
 fmsd import-cim --model elm.xml --locations elm-gl.xml --bindings bindings.json --out elm-map.json
 ```
 
-The report adds `"placed": 3` and the document's `locations_sha256`. In the desk, the
-**Selected node** panel opens on **Map**; **Schematic** switches back. The selected node's supply
+The report adds `"placed": 3` and the document's `locations_sha256`. The desk opens the network
+overview on **Map**, beside the **Selected node** panel; **Schematic** switches back. The selected node's supply
 path is highlighted on both.
 
 | Rule | Why |

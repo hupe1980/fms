@@ -21,9 +21,9 @@ fmsd compare baseline.json corrected.json
 
 Jeder Schreibbefehl gibt den SHA-256 der erzeugten Datei aus und überschreibt keine vorhandene Datei. Der korrigierte Export ändert beide Eingänge desselben Anschluss-Messwerts von 25 auf 21 kW. `compare` endet mit 1 und zeigt auf `bay-1` bei `cycle-1`, wo sich die vorgeschlagene Begrenzung von 6,065 kW auf 4,2 kW ändert. Exit 0 heißt: Entscheidungen und Beobachtungsabdeckung stimmen überein; Exit 2 heißt: Die Eingaben sind ungültig oder nicht vergleichbar.
 
-Setzen Sie `FMS_REVIEW_TOKEN` und öffnen Sie eine der Dateien mit `fmsd serve --bundle baseline.json --expect-sha256 DIGEST`, mit dem für diese Datei ausgegebenen Digest. Suchen Sie im Leitstand-Desk nach **bay-1**, öffnen Sie die erste Begrenzung und wählen Sie **Original evidence**. **Copy link** hält diesen Datensatz, seine Nachweisseite, den Kopf des Nachweisprotokolls und die genaue Identität des Exports fest. Zum erneuten Öffnen des Links sind dieselbe Desk-Adresse und dasselbe Nachspiel nötig.
+Setzen Sie `FMS_REVIEW_TOKEN` und öffnen Sie eine der Dateien mit `fmsd serve --bundle baseline.json --expect-sha256 DIGEST`, mit dem für diese Datei ausgegebenen Digest. Suchen Sie im Leitstand-Desk nach **bay-1**, öffnen Sie die erste Begrenzung und wählen Sie **Originalnachweis**. **Link kopieren** hält diesen Datensatz, seine Nachweisseite, den Kopf des Nachweisprotokolls und die genaue Identität des Exports fest. Zum erneuten Öffnen des Links sind dieselbe Desk-Adresse und dasselbe Nachspiel nötig.
 
-Hat eine Kollegin inzwischen ein korrigiertes oder erweitertes Nachspiel geladen, meldet der Desk die Abweichung. Stellen Sie unter dieser Adresse die ursprüngliche Eingabe wieder her und wählen Sie **Recheck snapshot**, um den Datensatz erneut zu öffnen, oder **Open current incident register**, um neu zu beginnen. Benachrichtigungslinks aus der Leitwarte verfolgen ihren Vorfall weiterhin im aktuellen Register. Ein kopierter Link enthält weder Suchtext noch Dateipfad noch Zugangsdaten.
+Hat eine Kollegin inzwischen ein korrigiertes oder erweitertes Nachspiel geladen, meldet der Desk die Abweichung. Stellen Sie unter dieser Adresse die ursprüngliche Eingabe wieder her und wählen Sie **Aufzeichnung erneut prüfen**, um den Datensatz erneut zu öffnen, oder **Aktuelles Vorfallregister öffnen**, um neu zu beginnen. Benachrichtigungslinks aus der Leitwarte verfolgen ihren Vorfall weiterhin im aktuellen Register. Ein kopierter Link enthält weder Suchtext noch Dateipfad noch Zugangsdaten.
 
 ## Ein Strang-Protokoll prüfen {#review-a-feeder-log}
 
@@ -46,13 +46,13 @@ export FMS_REVIEW_TOKEN="$(openssl rand -hex 32)"
 cargo run -p fmsd -- serve --bundle "$bundle"
 ```
 
-Suchen Sie unter **Incidents** nach **H1**, öffnen Sie die Leistungsbegrenzung und klappen Sie **Source readings** auf. Der Messwert von 11 kW in Zeile `m-001` führt zu einer vorgeschlagenen Begrenzung auf 8,55 kW; der Messwert kommt zweimal an und zählt einmal. Der nächste Takt, sechs Minuten nach der Messung, findet keine frische Beobachtung und eröffnet einen Vorfall. Zusätzlich zeichnet die Entscheidungslogik eine Wiederholung der unbestätigten Begrenzung auf.
+Suchen Sie unter **Vorfälle** nach **H1**, öffnen Sie die Leistungsbegrenzung und klappen Sie **Source readings** auf. Der Messwert von 11 kW in Zeile `m-001` führt zu einer vorgeschlagenen Begrenzung auf 8,55 kW; der Messwert kommt zweimal an und zählt einmal. Der nächste Takt, sechs Minuten nach der Messung, findet keine frische Beobachtung und eröffnet einen Vorfall. Zusätzlich zeichnet die Entscheidungslogik eine Wiederholung der unbestätigten Begrenzung auf.
 
 Für eine erneute Prüfung übergeben Sie beiden Befehlen `--expect-sha256 HEX` mit dem bei der Annahme unabhängig festgehaltenen Digest. Der Bericht verknüpft die genauen Eingabebytes mit dem Digest des Programms, den Konfigurationsständen und dem Kettenkopf der Ausgabe. Eine Neuformatierung des JSON oder geänderte Konfigurationsbytes unter demselben Revisionsetikett ändern den Eingabe-Digest. Ein übereinstimmender Digest belegt die Identität mit der aufbewahrten Kopie; Herkunft und Freigabe des Exports verantwortet der Netzbetreiber gesondert.
 
 ### Beobachtungsabdeckung prüfen {#review-observation-coverage}
 
-Klappen Sie **Observation coverage** über dem Vorfallsregister auf, auch bei einem ruhigen Nachspiel. Jede Zeile ist ein physischer Anschluss; jeder ausgewertete Entscheidungstakt zählt in genau einer Spalte.
+Klappen Sie **Messabdeckung** über dem Vorfallsregister auf, auch bei einem ruhigen Nachspiel. Jede Zeile ist ein physischer Anschluss; jeder ausgewertete Entscheidungstakt zählt in genau einer Spalte.
 
 | Spalte | Was die Netzzustandsermittlung in diesem Takt verwendet hat |
 |---|---|
@@ -72,7 +72,7 @@ Ein angemeldeter Client liest dasselbe Objekt über `GET /api/v1/replay/coverage
 
 ### Strang-Export v2 {#feeder-export-v2}
 
-Gehen Sie vom eingecheckten Beispiel `crates/fms-adapters/fixtures/mixed-feeder.json` aus. Deklarieren Sie einen Strang, einen Topologiestand, einen Zuordnungsstand, die Leistungseinheit (`kW`) und das Regelwerk (`bk6-22-300/netzorientiert`). Geben Sie die Nennspannung des Netzes in kV und die Leitungswiderstände in Ohm an. Jeder Netzanschluss wird einem Knoten zugeordnet und deklariert seine Geräte und Steuerziele. Eine angegebene Markt-Ressourcenkennung (SR-ID) muss eindeutig sein. Ein Export umfasst bis zu 128 Anschlüsse, 256 Leitungen und 10.000 Zeilen in höchstens 8 MiB.
+Gehen Sie vom eingecheckten Beispiel `crates/fms-adapters/fixtures/mixed-feeder.json` aus. Deklarieren Sie einen Strang, einen Topologiestand, einen Zuordnungsstand, die Leistungseinheit (`kW`) und das Regelwerk (`bk6-22-300/netzorientiert/fnn-2025-03`). Geben Sie die Nennspannung des Netzes in kV und die Leitungswiderstände in Ohm an. Jeder Netzanschluss wird einem Knoten zugeordnet und deklariert seine Geräte und Steuerziele. Eine angegebene Markt-Ressourcenkennung (SR-ID) muss eindeutig sein. Ein Export umfasst bis zu 128 Anschlüsse, 256 Leitungen und 10.000 Zeilen in höchstens 8 MiB.
 
 Jede Zeile trägt eine stabile ID, den Strang und einen Eingangszeitstempel mit UTC-Versatz. Eine Messung ergänzt ihre Quelle, den Messzeitpunkt und einen Anschluss- oder Betriebsmittel-Messwert. Quelle, Messzeitpunkt und Ziel kennzeichnen zusammen genau einen Messwert; ein Gateway kann zum selben Zeitpunkt mehrere Anschlüsse und Betriebsmittel melden. Beansprucht eine zweite Zeilen-ID dieselbe Quelle, denselben Zeitpunkt und dasselbe Ziel, ist der Export mehrdeutig und der Import schlägt fehl. Ein Takt führt zu seinem Eingangszeitpunkt einen Entscheidungszyklus aus. Halten Sie die Zeilen in nicht abnehmender Eingangsreihenfolge; bei Gleichstand entscheidet die Reihenfolge in der Datei, setzen Sie einen Messwert also vor den Takt, der ihn verwenden soll. Bei einer identischen Wiederholung gilt der erste Eingang; eine wiederverwendete ID mit anderem Inhalt führt zur Zurückweisung des Exports.
 
@@ -127,4 +127,4 @@ Bei `cycle-1` wechselt H1 von gemessen zu abgeglichen: Der Transformator-Messwer
 
 `--json` gibt einen deterministischen, versionierten Bericht aus. Lesen Sie `same_input`, `same_evidence` und `outcome` getrennt: Eine Neuformatierung ändert den Eingabe-Digest, aber nicht die Entscheidungen. Die Zählungen umfassen jeden zugeordneten Takt. Der erste Unterschied nennt alle gleichrangigen Objekte, beide Takt-Zeilen-IDs und für jede vorhandene Aktion ihre Sequenznummer im Nachweisprotokoll und ihre Quellzeilen.
 
-Öffnen Sie jedes Original mit `fmsd serve --bundle FILE --expect-sha256 DIGEST` und seinem eigenen `input_sha256`. Suchen Sie für einen ruhigen Takt seine Zeile in der aufbewahrten Eingabe und prüfen Sie **Observation coverage**; öffnen Sie für eine vorgeschlagene Aktion ihren Nachweisdatensatz und ihre Quell-Messwerte. Beide Läufe bleiben offline.
+Öffnen Sie jedes Original mit `fmsd serve --bundle FILE --expect-sha256 DIGEST` und seinem eigenen `input_sha256`. Suchen Sie für einen ruhigen Takt seine Zeile in der aufbewahrten Eingabe und prüfen Sie **Messabdeckung**; öffnen Sie für eine vorgeschlagene Aktion ihren Nachweisdatensatz und ihre Quell-Messwerte. Beide Läufe bleiben offline.

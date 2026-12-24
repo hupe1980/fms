@@ -51,6 +51,7 @@ jobs:
       - run: python3 tests/installed_examples.py target/release/fmsd
       - run: python3 tests/msb_exchange.py target/release/fmsd target/release/fms-lab target/release/fms
       - run: python3 tests/live_telemetry.py target/release/fmsd target/release/fms-lab
+      - run: python3 tests/failover.py target/release/fmsd target/release/fms-lab
       - run: cargo test --release -p fms-core --lib
       - name: fms-events builds without std for a microcontroller
         run: |
@@ -58,7 +59,7 @@ jobs:
           cargo build --locked -p fms-events --no-default-features --target thumbv7em-none-eabihf
       - name: The core stays pure (no I/O, no clock, no unsafe)
         run: |
-          for m in units time model rules grid state command engine dispatch evidence; do
+          for m in units time model commission rules grid state command engine dispatch evidence congestion phases rotation delivery merkle; do
             if grep -n -E 'SystemTime::now|Instant::now|Timestamp::now|Zoned::now|std::(fs|env|net|process|thread)|\bunsafe\b' "crates/fms-core/src/$m.rs" | grep -vE ':[[:space:]]*(///|//!|//)'; then
               echo "::error file=crates/fms-core/src/$m.rs::the core reached for ambient state"; exit 1
             fi

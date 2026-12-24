@@ -91,10 +91,12 @@ impl std::fmt::Display for ReceiveError {
 }
 impl std::error::Error for ReceiveError {}
 
+/// The API's whole UTC seconds. A fraction is cut: a limit never lasts longer on the wire than
+/// in the evidence.
 fn wire_time(at: Timestamp) -> Result<String, String> {
-    let text = at.to_string();
-    if at.subsec_nanosecond() != 0 || !text.starts_with("20") || text.len() != 20 {
-        return Err("control window must use whole UTC seconds in 2000–2099".into());
+    let text = Timestamp::from_second(at.as_second()).map_err(|e| e.to_string())?.to_string();
+    if !text.starts_with("20") || text.len() != 20 {
+        return Err("control window must lie in 2000–2099".into());
     }
     Ok(text)
 }
@@ -167,6 +169,17 @@ impl Order {
             started: at,
             finished: false,
         })
+    }
+
+    /// The same order under a transaction already recorded for it, so another node can take over.
+    #[must_use]
+    pub fn with_transaction(self, transaction: Uuid) -> Self {
+        Self { transaction, ..self }
+    }
+
+    /// The control target.
+    pub fn connection(&self) -> &ConnectionId {
+        &self.connection
     }
 
     /// The last instant a first attempt may leave: five minutes after the grid decision

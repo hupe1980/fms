@@ -7,7 +7,7 @@
   {%- set meta_title = trans(key="home_title", lang=lang) -%}
   {%- set meta_description = here.description | default(value=config.description) -%}
 {%- elif here is defined -%}
-  {%- set meta_title = here.title ~ " — FMS" -%}
+  {%- set meta_title = here.extra.seo_title | default(value=here.title) ~ " — FMS" -%}
   {%- set meta_description = here.description | default(value=config.description) -%}
 {%- else -%}
   {%- set meta_title = trans(key="not_found", lang=lang) ~ " — FMS" -%}
@@ -66,7 +66,8 @@
    {%- endif %}]
   {%- elif here is defined %}
   [{"@context": "https://schema.org", "@type": "TechArticle",
-    "headline": {{ here.title | json_encode() | safe }},
+    "headline": {{ here.extra.seo_title | default(value=here.title) | json_encode() | safe }},
+    "image": {{ get_url(path="images/operator-desk.png") | json_encode() | safe }},
     "description": {{ meta_description | json_encode() | safe }},
     "url": {{ canonical | json_encode() | safe }}, "inLanguage": "{{ lang }}",
     {%- if page is defined and page.updated %} "dateModified": "{{ page.updated }}",{% endif %}

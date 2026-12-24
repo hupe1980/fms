@@ -250,16 +250,20 @@ impl Sender {
     /// [`Stage::Accepted`] when the MSB took the order (its business answer arrives as a callback),
     /// [`Stage::Withheld`] when the deadline passed before an attempt could leave, and
     /// [`Stage::Unresolved`] when no attempt was accepted.
-    pub async fn send(&self, order: &Order, now: &(dyn Fn() -> Timestamp + Sync), record: &mut (dyn FnMut(Receipt) + Send)) -> Stage {
+    ///
+    /// Record the order's [`Stage::Submission`] durably before calling this: whoever finds it
+    /// without a later stage does not know whether an attempt left, and takes over with
+    /// `first_attempt` 2, which names the first transaction so the MSB can tell a repeat.
+    pub async fn send(&self, order: &Order, first_attempt: u32, now: &(dyn Fn() -> Timestamp + Sync), record: &mut (dyn FnMut(Receipt) + Send)) -> Stage {
         let mut first_issue = None;
-        record(order.receipt(Stage::Submission, 1, None, now()));
         let mut last = String::new();
-        for attempt in 1..=self.max_attempts {
+        let last_attempt = self.max_attempts.max(first_attempt);
+        for attempt in first_attempt..=last_attempt {
             let at = now();
             match order.uri_at(at) {
                 Ok(_) => {}
                 Err(e) => {
-                    let detail = if attempt == 1 { e.to_string() } else { format!("{e} Last attempt: {last}.") };
+                    let detail = if attempt == first_attempt { e.to_string() } else { format!("{e} Last attempt: {last}.") };
                     record(Receipt { detail: Some(detail), ..order.receipt(Stage::Withheld, attempt, first_issue, at) });
                     return Stage::Withheld;
                 }
@@ -276,13 +280,13 @@ impl Sender {
                 }
                 Err(Failure::Transient(why)) => last = why,
             }
-            if attempt < self.max_attempts {
+            if attempt < last_attempt {
                 let pause = self.backoff.saturating_mul(1 << (attempt - 1).min(8));
                 tokio::time::sleep(pause).await;
             }
         }
-        let detail = format!("no attempt of {} was accepted; last: {last}", self.max_attempts);
-        record(Receipt { detail: Some(detail), ..order.receipt(Stage::Unresolved, self.max_attempts, first_issue, now()) });
+        let detail = format!("no attempt of {last_attempt} was accepted; last: {last}");
+        record(Receipt { detail: Some(detail), ..order.receipt(Stage::Unresolved, last_attempt, first_issue, now()) });
         Stage::Unresolved
     }
 
@@ -324,16 +328,34 @@ pub struct Answer {
     pub reply: Reply,
 }
 
-/// The operator side of the Control Measures callbacks: each answer goes into a bounded channel;
-/// a full channel answers HTTP 503, so the MSB retries instead of being lost.
+/// An answer and the way to say it is kept: the MSB hears success only then.
+#[derive(Debug)]
+pub struct Received {
+    /// What the MSB answered.
+    pub answer: Answer,
+    /// Send once the answer is recorded, or known to need no record.
+    pub kept: tokio::sync::oneshot::Sender<()>,
+}
+
+/// How long the MSB waits for an answer to be recorded before it hears HTTP 503.
+const KEEP_WITHIN: Duration = Duration::from_secs(8);
+
+/// The operator side of the Control Measures callbacks: each answer goes into a bounded channel.
+/// A full channel, and an answer nobody recorded, give HTTP 503, so the MSB retries.
 #[derive(Clone, Debug)]
-pub struct Callbacks(pub tokio::sync::mpsc::Sender<Answer>);
+pub struct Callbacks(pub tokio::sync::mpsc::Sender<Received>);
 
 impl Callbacks {
-    fn deliver(&self, meta: RequestMeta, reference: &str, location: LocationId, reply: Reply) -> Result<(), energy_api::Error> {
+    async fn deliver(&self, meta: RequestMeta, reference: &str, location: LocationId, reply: Reply) -> Result<(), energy_api::Error> {
         let reference = Uuid::parse_str(reference).map_err(|_| energy_api::Error::Http { status: 400, body: "referenceId is not a UUID".into() })?;
         let answer = Answer { reference, transaction: meta.transaction_id.to_string(), location, reply };
-        self.0.try_send(answer).map_err(|_| energy_api::Error::Http { status: 503, body: "busy, retry".into() })
+        let busy = || energy_api::Error::Http { status: 503, body: "not recorded, retry".into() };
+        let (kept, recorded) = tokio::sync::oneshot::channel();
+        self.0.try_send(Received { answer, kept }).map_err(|_| busy())?;
+        match tokio::time::timeout(KEEP_WITHIN, recorded).await {
+            Ok(Ok(())) => Ok(()),
+            _ => Err(busy()),
+        }
     }
 }
 
@@ -345,7 +367,7 @@ impl ControlMeasuresHandler for Callbacks {
         loc: LocationId,
         _: PreliminaryStatePositive,
     ) -> Result<(), energy_api::Error> {
-        self.deliver(meta, &reference, loc, Reply::Preliminary)
+        self.deliver(meta, &reference, loc, Reply::Preliminary).await
     }
     async fn on_vorlaeufige_negative_antwort(
         &self,
@@ -355,10 +377,10 @@ impl ControlMeasuresHandler for Callbacks {
         _: StateNegative,
         reason: ReasonNegative,
     ) -> Result<(), energy_api::Error> {
-        self.deliver(meta, &reference, loc, Reply::Failed(reason))
+        self.deliver(meta, &reference, loc, Reply::Failed(reason)).await
     }
     async fn on_positive_antwort(&self, meta: RequestMeta, reference: String, loc: LocationId, _: StatePositive) -> Result<(), energy_api::Error> {
-        self.deliver(meta, &reference, loc, Reply::Succeeded)
+        self.deliver(meta, &reference, loc, Reply::Succeeded).await
     }
     async fn on_negative_antwort(
         &self,
@@ -368,7 +390,7 @@ impl ControlMeasuresHandler for Callbacks {
         _: StateNegative,
         reason: ReasonNegative,
     ) -> Result<(), energy_api::Error> {
-        self.deliver(meta, &reference, loc, Reply::Failed(reason))
+        self.deliver(meta, &reference, loc, Reply::Failed(reason)).await
     }
     async fn on_information_anweisung(&self, _: RequestMeta, _: String, _: LocationId, _: StateUnknown) -> Result<(), energy_api::Error> {
         // The state is unknown to the MSB as well: nothing settles; the engine's timeout decides.

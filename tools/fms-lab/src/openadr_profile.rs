@@ -33,7 +33,7 @@ pub(super) struct Sample {
 fn decision(at: Timestamp) -> Result<Command> {
     let premises: Vec<Premises> = serde_json::from_slice(include_bytes!("../fixtures/closed-loop-premises.json"))?;
     let grid = GridSpec { v_nom_kv: 0.4, transformer: Transformer { id: "T1".into(), node: "bus".into(), rating: Kw(18.) }, lines: vec![] };
-    let mut engine = Engine::commissioned(Topology::new(grid)?, Commissioning::resolve(&premises)?, RuleSet::bk6_22_300())?;
+    let mut engine = Engine::commissioned(Topology::new(grid)?, Commissioning::resolve(&premises)?, RuleSet::current())?;
     let mut readings = Vec::new();
     // H1 is a dedicated charging site. Site B's present consumption is entirely unrelated load.
     for (id, total, flexible) in [("H1", TARGET_DEMAND, TARGET_DEMAND), ("H2", COMPARISON_DEMAND, 0.)] {
@@ -103,7 +103,7 @@ fn receipt<'a>(reports: &'a [Report], event: &ObjectId) -> Result<&'a Report> {
 // Both HTTP roles are built with the exact registry release pinned in the workspace manifest.
 const OPENADR_RELEASE: &str = "openadr 0.14.1";
 /// The independent library the receiving peer decodes the cap with.
-const PEER_DECODER: &str = "flexibility 0.8.0";
+const PEER_DECODER: &str = "flexibility 0.9.0";
 
 async fn exchange(base: &str, tokens: &[String; 3], at: Timestamp, missed: bool) -> Result<serde_json::Value> {
     let [publisher, target, comparison] = tokens;

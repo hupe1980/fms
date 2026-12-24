@@ -10,8 +10,9 @@
 //! The proposal rests on two assumptions, printed with every result (engineering judgement ⚠):
 //! a single-phase charger draws [`CHARGER_A`] (16 A, 3,7 kW at 230 V), and each moved charger
 //! draws it in every minute it would hurt (on its new phase) and only in the overloaded minutes
-//! (on its old one). VDE-AR-N 4100 (2019) bounds single-phase connection at 4.6 kVA, from memory (⚠); its 2026
-//! edition is unchecked.
+//! (on its old one). VDE-AR-N 4100 bounds single-phase connection at 4.6 kVA and, since
+//! 2026, asks for alternating phases from a site's second charger on (🌐 operators' summaries; the
+//! rule itself is behind a paywall).
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -26,7 +27,7 @@ pub const MAX_MOVES: usize = 12;
 /// What is printed with every result.
 pub const ASSUMPTIONS: [&str; 2] = [
     "⚠ engineering judgement: a single-phase charger draws 16 A (3.7 kW at 230 V); a moved charger is assumed to draw it whenever that hurts its new phase, and only in the overloaded minutes on its old one",
-    "⚠ from memory, not checked against the text: VDE-AR-N 4100 (2019) bounds single-phase connection at 4.6 kVA; the 2026 edition is unchecked",
+    "⚠ from grid operators' summaries, not the text itself: VDE-AR-N 4100 bounds single-phase connection at 4.6 kVA and since 2026 asks for alternating phases from a site's second charger on",
 ];
 
 /// One phase conductor.
@@ -56,7 +57,7 @@ impl Phase {
     }
 
     /// This phase's entry of a per-phase triple, to change.
-    pub fn of_mut(self, a: &mut [f64; 3]) -> &mut f64 {
+    pub fn slot<T>(self, a: &mut [T; 3]) -> &mut T {
         let [l1, l2, l3] = a;
         match self {
             Phase::L1 => l1,
@@ -188,17 +189,90 @@ fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
 
-/// The minutes each reading stands for: up to the next, the last as long as the median (a lone
-/// reading, one minute).
+/// The minutes each reading stands for: up to the next, but at most twice the median, so a gap in
+/// the data is not counted; the last as long as the median (a lone reading, one minute).
 fn durations(r: &[Reading]) -> Vec<f64> {
     let mut d: Vec<f64> = r.iter().zip(r.iter().skip(1)).map(|(a, b)| b.at.duration_since(a.at).as_secs_f64() / 60.0).collect();
     let mut sorted = d.clone();
     sorted.sort_by(f64::total_cmp);
     let median = sorted.get(sorted.len() / 2).copied().unwrap_or(1.0);
+    for x in &mut d {
+        *x = x.min(2.0 * median);
+    }
     if !r.is_empty() {
         d.push(median);
     }
     d
+}
+
+fn mean(a: &[f64; 3]) -> f64 {
+    a.iter().sum::<f64>() / 3.0
+}
+
+fn worst(a: &[f64; 3]) -> f64 {
+    a.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+}
+
+impl Series {
+    /// The lowest mean-phase current at which a conductor was above its rating while the mean
+    /// stayed below the trigger, A.
+    pub(crate) fn phase_only_from(&self, trigger: f64) -> Option<f64> {
+        let over = self.readings.iter().map(|r| &r.amps).filter(|a| worst(a) > self.rated_a && mean(a) < trigger * self.rated_a);
+        over.map(mean).min_by(f64::total_cmp)
+    }
+
+    /// Minutes the mean phase carried at least `amps`.
+    pub(crate) fn minutes_from(&self, amps: f64) -> f64 {
+        let mut r = self.readings.clone();
+        r.sort_by_key(|r| r.at);
+        r.iter().zip(durations(&r)).filter(|(r, _)| mean(&r.amps) >= amps).map(|(_, d)| d).sum()
+    }
+}
+
+/// The highest current of each conductor in the readings the balanced view does not control: those
+/// where a conductor is above its rating, and the calm ones. A move shifts both by a constant.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Peaks {
+    hurt: [f64; 3],
+    calm: [f64; 3],
+    rated: f64,
+    /// Per cent of the rating a move may load a conductor to.
+    aim: f64,
+}
+
+impl Peaks {
+    pub(crate) fn of(s: &Series, trigger: f64, margin: f64) -> Peaks {
+        let mut p = Peaks { hurt: [f64::NEG_INFINITY; 3], calm: [f64::NEG_INFINITY; 3], rated: s.rated_a, aim: 100.0 * (1.0 - margin) };
+        for a in s.readings.iter().map(|r| &r.amps).filter(|a| mean(a) < trigger * s.rated_a) {
+            let side = if worst(a) > s.rated_a { &mut p.hurt } else { &mut p.calm };
+            for (m, x) in side.iter_mut().zip(a) {
+                *m = m.max(*x);
+            }
+        }
+        p
+    }
+
+    /// The worst conductor, per cent of the rating, once `minus` has left and `plus` has arrived;
+    /// `None` when a receiving conductor passes the aim or, with `clear`, an overload is left. What
+    /// leaves is counted in the overloaded readings only, what arrives in all.
+    pub(crate) fn after(&self, minus: [f64; 3], plus: [f64; 3], clear: bool) -> Option<f64> {
+        let mut peak: f64 = 0.0;
+        for p in Phase::ALL {
+            let hurt = (p.of(self.hurt) - p.of(minus) + p.of(plus)) / self.rated * 100.0;
+            let calm = (p.of(self.calm) + p.of(plus)) / self.rated * 100.0;
+            if p.of(plus) > 0.0 {
+                if hurt.max(calm) > self.aim {
+                    return None;
+                }
+                peak = peak.max(calm);
+            }
+            if clear && hurt > self.aim {
+                return None;
+            }
+            peak = peak.max(hurt);
+        }
+        Some(round1(peak))
+    }
 }
 
 /// Assess one asset from its per-phase readings. `trigger` is the share of the rating at which
@@ -207,35 +281,33 @@ fn durations(r: &[Reading]) -> Vec<f64> {
 #[must_use]
 pub fn assess(s: &Series, trigger: f64, margin: f64) -> Assessment {
     let rated = s.rated_a;
-    let mean = |a: &[f64; 3]| a.iter().sum::<f64>() / 3.0;
-    let max = |a: &[f64; 3]| a.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let mut readings: Vec<Reading> = s.readings.clone();
     readings.sort_by_key(|r| r.at);
     let dur = durations(&readings);
     let (mut phase_only, mut balanced, mut minutes) = (0.0, 0.0, 0.0);
     let mut peak = [0.0f64; 3];
     let mut peak_mean: f64 = 0.0;
-    let mut over: Vec<usize> = Vec::new();
-    let mut controlled: Vec<bool> = Vec::with_capacity(readings.len());
-    for (i, (r, d)) in readings.iter().zip(&dur).enumerate() {
+    let mut excess = [0.0f64; 3];
+    for (r, d) in readings.iter().zip(&dur) {
         minutes += d;
         for (p, a) in peak.iter_mut().zip(r.amps) {
             *p = p.max(a / rated * 100.0);
         }
         peak_mean = peak_mean.max(mean(&r.amps) / rated * 100.0);
         let seen = mean(&r.amps) >= trigger * rated;
-        controlled.push(seen);
         if seen {
-            if max(&r.amps) > rated {
+            if worst(&r.amps) > rated {
                 balanced += d;
             }
-        } else if max(&r.amps) > rated {
+        } else if worst(&r.amps) > rated {
             phase_only += d;
-            over.push(i);
+            for (e, a) in excess.iter_mut().zip(r.amps) {
+                *e += (a - rated).max(0.0);
+            }
         }
     }
-    let verdict_and_rotation = if !over.is_empty() {
-        match rotation(&readings, &over, &controlled, rated, 100.0 * (1.0 - margin)) {
+    let verdict_and_rotation = if excess.iter().any(|e| *e > 0.0) {
+        match rotation(&Peaks::of(s, trigger, margin), excess) {
             Some(r) => (Verdict::Rotate, Some(r)),
             None => (Verdict::Reinforce, None),
         }
@@ -261,48 +333,28 @@ pub fn assess(s: &Series, trigger: f64, margin: f64) -> Assessment {
 }
 
 /// The fewest chargers off the phase that carries the most excess, split over the other two so
-/// that the worst conductor afterwards is lowest and at most `aim_percent` of the rating; `None`
-/// if [`MAX_MOVES`] do not get there.
-/// Readings the balanced view controls are left to § 14a.
-fn rotation(readings: &[Reading], over: &[usize], controlled: &[bool], rated: f64, aim_percent: f64) -> Option<Rotation> {
-    let mut excess = [0.0f64; 3];
-    for r in over.iter().filter_map(|i| readings.get(*i)) {
-        for (e, a) in excess.iter_mut().zip(r.amps) {
-            *e += (a - rated).max(0.0);
-        }
-    }
+/// that the worst conductor afterwards is lowest and within the aim; `None` if [`MAX_MOVES`] do not
+/// get there. Readings the balanced view controls are left to § 14a.
+fn rotation(peaks: &Peaks, excess: [f64; 3]) -> Option<Rotation> {
     let from = Phase::ALL.into_iter().max_by(|a, b| a.of(excess).total_cmp(&b.of(excess)).then(b.cmp(a)))?;
     let others: Vec<Phase> = Phase::ALL.into_iter().filter(|p| *p != from).collect();
     let (o1, o2) = (*others.first()?, *others.get(1)?);
-    let is_over: Vec<bool> = (0..readings.len()).map(|i| over.contains(&i)).collect();
     for n in 1..=MAX_MOVES {
         let mut best: Option<(f64, usize)> = None;
         for k in 0..=n {
-            let moved = [(o1, k), (o2, n - k)];
-            // The aim binds where the move acts: every overloaded reading ends within it, and a
-            // phase that receives chargers stays within it at every reading.
-            let (mut fits, mut peak) = (true, 0.0f64);
-            for ((r, hurt), _) in readings.iter().zip(&is_over).zip(controlled).filter(|(_, c)| !**c) {
-                let mut a = r.amps;
-                if *hurt {
-                    *from.of_mut(&mut a) -= n as f64 * CHARGER_A;
-                }
-                for (p, m) in moved {
-                    *p.of_mut(&mut a) += m as f64 * CHARGER_A;
-                }
-                let pct = |x: f64| x / rated * 100.0;
-                let worst = pct(a.iter().copied().fold(0.0, f64::max));
-                let receiving = moved.iter().filter(|(_, m)| *m > 0).map(|(p, _)| pct(p.of(a))).fold(0.0, f64::max);
-                fits &= receiving <= aim_percent && (!*hurt || worst <= aim_percent);
-                peak = peak.max(if *hurt { worst } else { receiving });
-            }
-            if fits && best.is_none_or(|(b, _)| peak < b) {
+            let (mut minus, mut plus) = ([0.0; 3], [0.0; 3]);
+            *from.slot(&mut minus) = n as f64 * CHARGER_A;
+            *o1.slot(&mut plus) = k as f64 * CHARGER_A;
+            *o2.slot(&mut plus) = (n - k) as f64 * CHARGER_A;
+            if let Some(peak) = peaks.after(minus, plus, true)
+                && best.is_none_or(|(b, _)| peak < b)
+            {
                 best = Some((peak, k));
             }
         }
-        if let Some((peak, k)) = best {
+        if let Some((peak_percent_after, k)) = best {
             let to = [(o1, k), (o2, n - k)].into_iter().filter(|(_, m)| *m > 0).collect();
-            return Some(Rotation { from, to, peak_percent_after: round1(peak) });
+            return Some(Rotation { from, to, peak_percent_after });
         }
     }
     None
@@ -443,6 +495,15 @@ mod tests {
         // Below the trigger the same conductor is phase-only.
         let a = assess(&series(&[[300.0, 200.0, 200.0]]), 0.9, 0.05);
         assert_eq!(a.verdict, Verdict::Rotate);
+    }
+
+    #[test]
+    fn a_gap_in_the_data_is_not_counted_as_overload() {
+        let mut s = series(&[[300.0, 100.0, 100.0], [300.0, 100.0, 100.0], [100.0, 100.0, 100.0], [100.0, 100.0, 100.0]]);
+        for r in &mut s.readings[2..] {
+            r.at += SignedDuration::from_hours(48);
+        }
+        assert_eq!(assess(&s, 0.9, 0.05).phase_only_minutes, 15.0, "five minutes, and ten at most into the gap");
     }
 
     #[test]

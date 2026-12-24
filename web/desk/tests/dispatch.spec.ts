@@ -4,17 +4,15 @@ import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { audit, fmsd, lab, reflows } from "./setup";
 
 for (const withheld of [true, false]) {
   const outcome = withheld ? "Limit withheld" : "Limit unresolved";
   test(`inspect ${outcome} and its original receipt at 320px`, async ({ page }) => {
     const dir = await mkdtemp(join(tmpdir(), "fms-desk-"));
-    const daemon = resolve("../../target/release", process.platform === "win32" ? "fmsd.exe" : "fmsd");
-    const lab = resolve("../../target/release", process.platform === "win32" ? "fms-lab.exe" : "fms-lab");
     const log = join(dir, "queue.jsonl");
     try {
       const socket = createServer().listen(0, "127.0.0.1");
@@ -51,7 +49,7 @@ for (const withheld of [true, false]) {
       expect(run.stderr).toContain(withheld ? "obtain a fresh determination" : "Local TLS exchange failed");
       const records = (await readFile(log, "utf8")).trim().split("\n");
       const last = JSON.parse(records[records.length - 1]);
-      const server = spawn(daemon, ["serve", "--log", log, "--expect-head", last.hash, "--port", "0"], {
+      const server = spawn(fmsd, ["serve", "--log", log, "--expect-head", last.hash, "--port", "0"], {
         env: { ...process.env, FMS_REVIEW_TOKEN: "timing-review" },
         stdio: ["ignore", "ignore", "pipe"],
       });
@@ -74,7 +72,9 @@ for (const withheld of [true, false]) {
         await expect(section).toContainText(
           withheld ? "obtain a fresh determination" : "No HTTP 202 receipt was recorded",
         );
-        const certificate = section.getByText("Mutual TLS · configured MSB certificate");
+        const certificate = section
+          .locator("summary")
+          .filter({ hasText: "Mutual TLS · configured MSB certificate" });
         await certificate.focus();
         await page.keyboard.press("Enter");
         await expect(section.getByText(fingerprint)).toBeVisible();
@@ -87,7 +87,7 @@ for (const withheld of [true, false]) {
         await expect(page.getByRole("region", { name: "Command evidence" })).toContainText(
           withheld ? "Proposed limit" : "Requested limit",
         );
-        expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+        await reflows(page);
       } finally {
         server.kill();
         await stopped;
@@ -104,16 +104,14 @@ for (const scenario of ["restored", "missing", "two-target"]) {
   }) => {
     test.setTimeout(60000);
     const dir = await mkdtemp(join(tmpdir(), "fms-control-loop-"));
-    const daemon = resolve("../../target/release", process.platform === "win32" ? "fmsd.exe" : "fmsd");
-    const lab = resolve("../../target/release", process.platform === "win32" ? "fms-lab.exe" : "fms-lab");
     try {
       const fixture = spawnSync(
         "python3",
-        ["../../tests/msb_exchange.py", daemon, lab, "--desk-fixture", scenario, dir],
+        ["../../tests/msb_exchange.py", fmsd, lab, "--desk-fixture", scenario, dir],
         { encoding: "utf8", timeout: 40000 },
       );
       expect(fixture.status, fixture.stderr).toBe(0);
-      const server = spawn(daemon, ["serve", "--log", fixture.stdout.trim(), "--port", "0"], {
+      const server = spawn(fmsd, ["serve", "--log", fixture.stdout.trim(), "--port", "0"], {
         env: { ...process.env, FMS_REVIEW_TOKEN: "loop-browser" },
         stdio: ["ignore", "ignore", "pipe"],
       });
@@ -148,7 +146,7 @@ for (const scenario of ["restored", "missing", "two-target"]) {
           await expect(end).toContainText("Above rating");
           await secondTarget.getByRole("link", { name: "ems-2", exact: true }).focus();
           await page.keyboard.press("Enter");
-          await expect(page.locator(".detail-head .eyebrow")).toHaveText("ems-2");
+          await expect(page.locator(".incident-subject")).toHaveText("ems-2");
           expect(new URL(page.url()).searchParams.get("q")).toBe("ems-1");
           await expect(page.getByRole("region", { name: "Development MSB exchange" })).toContainText(
             "Peer reported success",
@@ -163,24 +161,16 @@ for (const scenario of ["restored", "missing", "two-target"]) {
           await expect(page.locator("pre")).toContainText('"resource": "C1137355923"');
           await expect(page.locator("pre")).toContainText('"stage": "reported-failure"');
           expect(new URL(page.url()).searchParams.get("q")).toBe("ems-1");
-          expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
-          const audit = await new AxeBuilder({ page })
-            .include(".feeder-response")
-            .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-            .analyze();
-          expect(audit.violations.map((v) => v.id)).toEqual([]);
+          await reflows(page);
+          await audit(page, ".feeder-response");
           return;
         }
         await expect(end).toContainText(
           scenario === "missing" ? "Effect unknown" : "Engine released the ceiling",
         );
         await expect(end).toContainText(scenario === "missing" ? "No fresh reading" : "4 kW");
-        expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
-        const audit = await new AxeBuilder({ page })
-          .include(".feeder-response")
-          .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-          .analyze();
-        expect(audit.violations.map((issue) => issue.id)).toEqual([]);
+        await reflows(page);
+        await audit(page, ".feeder-response");
         if (scenario === "restored") {
           await end.getByRole("link", { name: /Peer reported success/ }).click();
           await expect(page.locator("pre")).toContainText('"release": true');

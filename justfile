@@ -60,7 +60,7 @@ lint:
 purity:
     #!/usr/bin/env bash
     set -uo pipefail
-    core="units time model commission rules grid state command engine dispatch evidence congestion"
+    core="units time model commission rules grid state command engine dispatch evidence congestion phases rotation delivery merkle"
     fail=0
     for m in $core; do
         hits="$(grep -n -E 'SystemTime::now|Instant::now|Timestamp::now|Zoned::now|std::(fs|env|net|process|thread)|\bunsafe\b' "crates/fms-core/src/$m.rs" \
@@ -84,6 +84,7 @@ test:
     python3 tests/installed_examples.py target/release/fmsd
     python3 tests/msb_exchange.py target/release/fmsd target/release/fms-lab target/release/fms
     python3 tests/live_telemetry.py target/release/fmsd target/release/fms-lab
+    python3 tests/failover.py target/release/fmsd target/release/fms-lab
 
 # 🐍 A local Python with pandapower for the oracle (gitignored .venv)
 venv:
@@ -177,7 +178,7 @@ fleet-retest-check $plants="5000":
     cargo build --release --locked -p fmsd
     python3 tests/plant_fleet.py target/release/fmsd --retests --plants "$plants"
 
-# Verify the API types, production bundle and keyboard investigation.
+# Verify the API types, the design lint, the production bundle and every view in light and dark, in both languages.
 desk-check:
     cd web/desk && npm ci && npm run generate && npm run check && npm run build
     cd web/desk && npx playwright install chromium && npm test

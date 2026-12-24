@@ -46,11 +46,12 @@
   </figure>
 </section>
 
+{% set mae = r.estimator_mae_kw ~ "" %}{% if lang == "de" %}{% set mae = mae | replace(from=".", to=",") %}{% endif %}
 <div class="stats">
   <div class="stat"><b>{{ r.without.congested_minutes | int }} → <span class="ok">{{ r.with.congested_minutes | int }}</span></b><span>{{ x.stats[0] }}</span></div>
   <div class="stat"><b>{{ r.without.peak_loading_percent | round | int }} → {{ r.with.peak_loading_percent | round | int }} %</b><span>{{ x.stats[1] }}</span></div>
   <div class="stat"><b class="ok">{{ r.floor_violations + r.below_minimum }}</b><span>{{ x.stats[2] }}</span></div>
-  <div class="stat"><b>{{ r.estimator_mae_kw }} kW</b><span>{{ x.stats[3] | replace(from="{share}", to=(r.metered_share * 100) | round | int ~ "") }}</span></div>
+  <div class="stat"><b>{{ mae }} kW</b><span>{{ x.stats[3] | replace(from="{share}", to=(r.metered_share * 100) | round | int ~ "") }}</span></div>
 </div>
 
 <section class="section">

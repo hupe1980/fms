@@ -1,5 +1,6 @@
-//! Generate a disposable issuer and two independently held development identities: the
-//! Control Measures controller and MSB, or the IEC 104 master and station (IEC 62351-3).
+//! Generate a disposable issuer and its independently held development identities: the
+//! Control Measures controller and MSB, the IEC 104 master and station (IEC 62351-3), or the
+//! three nodes of an `fmsd monitor --cluster` group.
 use super::Result;
 use energy_api::transport::content_security::{self as cs, ContentSigningKey};
 use rcgen::{BasicConstraints, Certificate, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose};
@@ -96,7 +97,22 @@ fn leaf(name: &str, issuer: &Issuer<'_, KeyPair>, now: OffsetDateTime) -> Result
 }
 
 pub(crate) fn generate(out: &Path) -> Result<()> {
-    issue(out, ["controller", "msb"])
+    issue(out, &["controller", "msb"])
+}
+
+/// Three nodes on loopback, each with a `cluster.json` for `fmsd monitor --cluster`.
+pub(crate) fn cluster(out: &Path, first_port: u16) -> Result<()> {
+    let nodes = [(1_u16, "node-1"), (2, "node-2"), (3, "node-3")];
+    let address = |n: u16| first_port.checked_add(n - 1).map(|port| format!("127.0.0.1:{port}")).ok_or("first port too high");
+    let members = nodes.iter().map(|(n, _)| Ok((n.to_string(), serde_json::json!(address(*n)?)))).collect::<Result<serde_json::Map<_, _>>>()?;
+    issue(out, &nodes.map(|(_, name)| name))?;
+    for (n, name) in nodes {
+        let dir = std::fs::canonicalize(out.join(name))?;
+        let config = serde_json::json!({"node": n, "data": dir.join("data"), "listen": address(n)?, "tls_dir": dir, "members": members});
+        write_new(&dir.join("cluster.json"), &serde_json::to_string_pretty(&config)?)?;
+        println!("fmsd monitor --cluster {}", dir.join("cluster.json").display());
+    }
+    Ok(())
 }
 
 /// For `fmsd monitor --msb`: an msb.json naming the lab peer as destination, the controller's
@@ -121,8 +137,9 @@ fn commissioned(out: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Two leaves under one fresh issuer, each directory with its key, certificate, peer and issuer.
-pub(crate) fn issue(out: &Path, roles: [&str; 2]) -> Result<()> {
+/// One leaf per role under one fresh issuer, each directory with its key, certificate and issuer,
+/// and, for two roles, the peer's certificate.
+pub(crate) fn issue(out: &Path, roles: &[&str]) -> Result<()> {
     let now = OffsetDateTime::now_utc();
     let mut params = CertificateParams::new(Vec::new())?;
     params.distinguished_name.push(DnType::CommonName, "FMS development issuer");
@@ -134,21 +151,21 @@ pub(crate) fn issue(out: &Path, roles: [&str; 2]) -> Result<()> {
     let ca = params.self_signed(&signing_key)?;
     let content = roles == ["controller", "msb"];
     let signers = if content {
-        roles.map(|role| content_signer(ca.der(), &signing_key, &format!("{role} content signing"))).into_iter().collect::<Result<Vec<_>>>()?
+        roles.iter().map(|role| content_signer(ca.der(), &signing_key, &format!("{role} content signing"))).collect::<Result<Vec<_>>>()?
     } else {
         Vec::new()
     };
     let issuer = Issuer::new(params, signing_key);
-    let [first, second] = roles;
-    let a = leaf(first, &issuer, now)?;
-    let b = leaf(second, &issuer, now)?;
+    let leaves = roles.iter().map(|role| leaf(role, &issuer, now)).collect::<Result<Vec<_>>>()?;
     private_dir(out).map_err(|err| format!("cannot create new identity directory: {err}"))?;
-    for (name, (cert, key), peer) in [(first, &a, &b.0), (second, &b, &a.0)] {
+    for (i, (name, (cert, key))) in roles.iter().zip(&leaves).enumerate() {
         let dir = out.join(name);
         private_dir(&dir)?;
         write_new(&dir.join("key.pem"), &key.serialize_pem())?;
         write_new(&dir.join("cert.pem"), &cert.pem())?;
-        write_new(&dir.join("peer.pem"), &peer.pem())?;
+        if let ([_, _], Some((peer, _))) = (leaves.as_slice(), leaves.get(1 - i.min(1))) {
+            write_new(&dir.join("peer.pem"), &peer.pem())?;
+        }
         write_new(&dir.join("ca.pem"), &ca.pem())?;
     }
     for (name, (cert, key)) in roles.iter().zip(&signers) {
@@ -159,7 +176,7 @@ pub(crate) fn issue(out: &Path, roles: [&str; 2]) -> Result<()> {
         commissioned(out)?;
         println!("fmsd monitor --msb {}", out.join("controller").join("msb.json").display());
     }
-    println!("Created 24-hour development identities in {} and {}", out.join(first).display(), out.join(second).display());
+    println!("Created 24-hour development identities in {}: {}", out.display(), roles.join(", "));
     Ok(())
 }
 

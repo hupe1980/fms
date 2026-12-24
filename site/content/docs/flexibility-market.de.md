@@ -1,9 +1,10 @@
 +++
 title = "Den Flexibilitätsmarkt anfragen"
 description = "Aus einer Day-Ahead-Engpassprognose eine UFTP-Flexibilitätsanfrage machen, die günstigsten Aggregator-Angebote beauftragen und die Lieferung abrechnen."
-weight = 16
+weight = 17
 
 [extra]
+seo_title = "Engpassanfragen an Aggregatoren über UFTP"
 group = "operate"
 +++
 

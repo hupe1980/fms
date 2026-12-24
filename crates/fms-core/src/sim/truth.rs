@@ -7,8 +7,8 @@
 use crate::grid::{Flows, GridSpec, Topology};
 use crate::model::NodeId;
 use gridflow::model::{Impedance, Line, Load, Model, Node, PowerSpec, SequenceParameters, Source};
-use gridflow::units::{Amperes, Meters, Ohms, Vars, Volts, Watts};
-use gridflow::{Complex64, EnvelopeOptions, FourWire, Grid, Options, Side, Terminal};
+use gridflow::units::{Amperes, Meters, Ohms, Vars, VoltAmperes, Volts, Watts};
+use gridflow::{Complex64, EnvelopeOptions, FaultCase, FaultKind, FourWire, Grid, Options, ShortCircuitOptions, Side, Terminal};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -139,6 +139,8 @@ pub struct PhaseLoad {
 pub enum PhaseError {
     /// These loads have no phase assignment: no phase can be judged.
     Unassigned(Vec<String>),
+    /// The loads or the feeder do not fit together.
+    Input(&'static str),
     /// gridflow refused the model or did not converge.
     Solve(gridflow::Error),
 }
@@ -147,6 +149,7 @@ impl std::fmt::Display for PhaseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PhaseError::Unassigned(d) => write!(f, "unknown: no phase assignment for {}", d.join(", ")),
+            PhaseError::Input(why) => f.write_str(why),
             PhaseError::Solve(e) => write!(f, "{e}"),
         }
     }
@@ -174,6 +177,9 @@ pub struct PhaseFlows {
     /// The largest voltage unbalance of any node (negative over positive sequence), per cent;
     /// EN 50160 allows 2 %.
     pub unbalance_percent: f64,
+    /// Per node each phase's voltage to neutral, p.u. of a busbar held at nominal: what a
+    /// customer's meter reads, less the busbar's own movement.
+    pub phase_voltage: BTreeMap<NodeId, [f64; 3]>,
     /// What a per-phase station RTU reports: each phase current, A, of the transformer and of
     /// each feeder head, in the order of [`PhaseTruth::station_assets`].
     pub station: Vec<[f64; 3]>,
@@ -220,12 +226,12 @@ impl PhaseTruth {
             .collect()
     }
 
-    /// The step's flows for `loads`.
+    /// The four-wire grid carrying `loads`, for gridflow to solve.
     ///
     /// # Errors
     /// [`PhaseError::Unassigned`] naming every load without a phase assignment, or gridflow's
     /// refusal.
-    pub fn flows(&self, loads: &[PhaseLoad]) -> Result<PhaseFlows, PhaseError> {
+    pub(crate) fn grid(&self, loads: &[PhaseLoad]) -> Result<Grid, PhaseError> {
         let unassigned: Vec<String> = loads.iter().filter(|l| l.wiring.is_none()).map(|l| l.device.clone()).collect();
         if !unassigned.is_empty() {
             return Err(PhaseError::Unassigned(unassigned));
@@ -262,8 +268,65 @@ impl PhaseTruth {
                 .collect(),
             ..b.template.clone()
         };
-        let grid = Grid::new(model)?.four_wire(&FourWire::new(Some(Impedance::ohm(CUSTOMER_EARTHING_OHM))))?;
-        let solution = grid.solve(&Options::default())?;
+        Ok(Grid::new(model)?.four_wire(&FourWire::new(Some(Impedance::ohm(CUSTOMER_EARTHING_OHM))))?)
+    }
+
+    /// gridflow's id of `node`.
+    pub(crate) fn id_of(&self, node: &NodeId) -> Option<i64> {
+        self.balanced.nodes.get(node).copied()
+    }
+
+    /// gridflow's id of each line, in the specification's order.
+    pub(crate) fn line_ids(&self) -> &[i64] {
+        &self.lines
+    }
+
+    /// cos φ of every load.
+    pub(crate) fn power_factor(&self) -> f64 {
+        self.balanced.power_factor
+    }
+
+    /// The feeder's specification.
+    pub(crate) fn spec(&self) -> &GridSpec {
+        &self.balanced.spec
+    }
+
+    /// The smallest current of a phase-to-neutral fault at the end of each branch, A, by
+    /// IEC 60909-0 (gridflow; c = 0.90, conductors at 80 °C), behind a source of `sk_va` with
+    /// `fault_ohm` between the conductors: the fault a fuse is slowest to clear.
+    ///
+    /// # Errors
+    /// If gridflow refuses the model.
+    pub fn weakest_faults(&self, sk_va: f64, fault_ohm: f64) -> Result<Vec<(NodeId, f64)>, PhaseError> {
+        let mut weak = self.clone();
+        for s in &mut weak.balanced.template.sources {
+            // A distribution transformer's impedance ratio; the zero sequence of a Dyn one is
+            // about its positive sequence.
+            (s.sk, s.rx_ratio) = (VoltAmperes(sk_va), 0.3);
+        }
+        let spec = self.spec();
+        let ends: BTreeMap<i64, &NodeId> =
+            spec.lines.iter().map(|l| &l.to).filter(|n| !spec.lines.iter().any(|l| l.from == **n)).filter_map(|n| Some((self.id_of(n)?, n))).collect();
+        let options = ShortCircuitOptions {
+            case: FaultCase::Min,
+            kinds: vec![FaultKind::PhaseNeutral],
+            nodes: Some(ends.keys().copied().collect()),
+            temperature_c: 80.0,
+            fault_r_ohm: fault_ohm,
+            ..ShortCircuitOptions::default()
+        };
+        let table = weak.grid(&[])?.short_circuit(&options)?;
+        Ok(table.node.iter().zip(&table.ik).filter_map(|(id, ik)| Some(((*ends.get(id)?).clone(), *ik))).collect())
+    }
+
+    /// The step's flows for `loads`.
+    ///
+    /// # Errors
+    /// [`PhaseError::Unassigned`] naming every load without a phase assignment, or gridflow's
+    /// refusal.
+    pub fn flows(&self, loads: &[PhaseLoad]) -> Result<PhaseFlows, PhaseError> {
+        let solution = self.grid(loads)?.solve(&Options::default())?;
+        let b = &self.balanced;
         let branches = solution.branches();
         let rating = |i: usize| b.spec.lines.get(i).map_or(0.0, |l| l.rating.0);
         let sign = |p: f64| if p < 0.0 { -1.0 } else { 1.0 };
@@ -296,11 +359,12 @@ impl PhaseTruth {
         let seen_trafo = trafo_mean / self.transformer_rated * kva * sign(leaving);
         let worst_trafo = trafo_max / self.transformer_rated * kva * sign(leaving);
 
-        let (mut seen_v, mut worst_v) = (BTreeMap::new(), BTreeMap::new());
+        let (mut seen_v, mut worst_v, mut phase_voltage) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
         let mut unbalance_percent: f64 = 0.0;
         let a = Complex64::from_polar(1.0, 2.0 * std::f64::consts::PI / 3.0);
         for (n, id) in &b.nodes {
-            let pu: Vec<f64> = PHASES.iter().map(|t| solution.u_neutral_pu(*id, *t).unwrap_or(0.0)).collect();
+            let pu = PHASES.map(|t| solution.u_neutral_pu(*id, t).unwrap_or(0.0));
+            phase_voltage.insert(n.clone(), pu);
             // The unbalance needs the phasors: each phase against the node's neutral.
             let neutral = solution.voltage(*id, Terminal::N).unwrap_or_default();
             let v: Vec<Complex64> = PHASES.iter().map(|t| solution.voltage(*id, *t).unwrap_or_default() - neutral).collect();
@@ -319,6 +383,7 @@ impl PhaseTruth {
             worst: Flows { line: worst_line, transformer: worst_trafo, voltage: worst_v },
             neutral_percent,
             unbalance_percent,
+            phase_voltage,
             station: std::iter::once([trafo[0].norm(), trafo[1].norm(), trafo[2].norm()]).chain(heads).collect(),
         })
     }

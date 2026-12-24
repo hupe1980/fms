@@ -4,6 +4,7 @@ description = "Alle RFC-9457-Problemdokumente, die fmsd market an Aggregatoren u
 weight = 43
 
 [extra]
+seo_title = "RFC-9457-Problemmeldungen von fmsd market"
 group = "reference"
 +++
 

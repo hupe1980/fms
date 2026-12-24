@@ -13,11 +13,15 @@
 #![allow(clippy::indexing_slicing)]
 
 mod baseline;
+mod envelope;
 mod feeder;
+mod households;
 mod truth;
 
 pub use baseline::{Comparison, compare};
+pub use envelope::{Comparison as EnvelopeComparison, Dispatch, Envelope, Facet, Site, compare as compare_envelopes, envelope};
 pub use feeder::{Feeder, Household, Shape};
+pub use households::{HouseholdReport, Measured, VoltError, households};
 pub use truth::{AcTruth, CUSTOMER_EARTHING_OHM, Phase, PhaseError, PhaseFlows, PhaseLoad, PhaseTruth, Wiring};
 
 use crate::command::{Cause, MessageId};
@@ -25,7 +29,8 @@ use crate::engine::{Alarm, Engine, Input, Output, SetupError};
 use crate::evidence::{Log, PublicationRow, publication};
 use crate::grid::{AssetRef, Topology};
 use crate::model::{Connection, ConnectionId, DeviceKind};
-use crate::phases;
+use crate::phases::{self, Assessment};
+use crate::rotation::{self, AssetPlan, Charger, Conductors, Step};
 use crate::rules::{RuleSet, Selection};
 use crate::state::{Measurement, MeteringSetup, Profile, Reading, required_metering_share};
 use crate::time::berlin;
@@ -66,6 +71,10 @@ impl Prng {
     }
 }
 
+/// One standard deviation of the feed-in error every household shares: a quarter of the expected
+/// feed-in (engineering judgement ⚠). All inverters off at once is then four of them.
+pub const SHARED_PV: f64 = 0.25;
+
 /// A reference day.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Day {
@@ -95,6 +104,11 @@ pub struct Day {
     pub loss: f64,
     /// Loads on single phases: the truth is then the four-wire power flow, phase by phase.
     pub phases: Option<Unbalance>,
+    /// The hour a voltage dip trips every inverter; no profile knows of it.
+    pub dip: Option<f64>,
+    /// How far the expected feed-in may be off for every household at once, as a share of it
+    /// ([`Profile::shared`]).
+    pub shared_pv: f64,
 }
 
 /// Why a feeder's phases carry different loads.
@@ -241,43 +255,37 @@ pub struct PhaseReport {
     pub phases: Phases,
     /// How each household is wired.
     pub membership: Vec<Membership>,
-    /// What the station's per-phase RTU proposes, asset by asset, without control, each
-    /// rotation checked on the four-wire truth.
-    pub station: Vec<StationProposal>,
+    /// What the station's per-phase currents say, asset by asset, without control.
+    pub station: Vec<Assessment>,
+    /// The rotation planned from them and the measured chargers, carried out in the truth, when an
+    /// asset needs one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<RotationCheck>,
     /// What the station's per-phase RTU reported without control, for `fms rotation`.
+    #[serde(skip)]
+    pub readings: Vec<phases::Series>,
+    /// The single-phase cars as a measured charger register, for `fms rotation`.
+    #[serde(skip)]
+    pub chargers: Vec<Charger>,
+}
+
+/// A rotation plan carried out on the four-wire truth.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RotationCheck {
+    /// The plan.
+    pub plan: Vec<AssetPlan>,
+    /// Every asset afterwards, from the same station data.
+    pub after: Vec<Assessment>,
+    /// The station's currents afterwards.
     #[serde(skip)]
     pub readings: Vec<phases::Series>,
 }
 
-/// One station asset's assessment from its per-phase currents, and its rotation tried on the
-/// truth.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct StationProposal {
-    /// What the station's data says.
-    #[serde(flatten)]
-    pub assessment: phases::Assessment,
-    /// The rotation carried out in the truth, when one was proposed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub check: Option<RotationCheck>,
-}
-
-/// A proposed rotation carried out on the four-wire truth, without control.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct RotationCheck {
-    /// The chargers moved: connection, old phase, new phase.
-    pub moved: Vec<(ConnectionId, Phase, Phase)>,
-    /// Single-phase chargers on the old phase behind the asset; fewer than proposed means the
-    /// excess is not only from chargers, and the check moves what there is.
-    pub available: usize,
-    /// The asset afterwards, from the same station data.
-    pub after: phases::Assessment,
-}
-
 impl RotationCheck {
-    /// Whether the rotation leaves no conductor of the asset above its rating.
+    /// Whether no asset has an overload left that only one conductor sees.
     #[must_use]
     pub fn clears(&self) -> bool {
-        self.after.verdict == phases::Verdict::WithinRating
+        self.after.iter().all(|a| a.phase_only_minutes == 0.0)
     }
 }
 
@@ -294,15 +302,12 @@ pub fn phases(day: &Day, seed: u64, unbalance: Option<Unbalance>) -> Result<Phas
     let membership = memberships(&feeder, seed, &unbalance);
     let topo = Topology::new(feeder.grid.clone()).map_err(|_| SetupError::UnknownNode(ConnectionId::from("?"), "topology".into()))?;
     let uncontrolled = simulate(&day, &feeder, seed, false, Selection::Netzbereich)?;
-    let mut proposals = Vec::new();
-    for series in &uncontrolled.station {
-        let assessment = phases::assess(series, RuleSet::bk6_22_300().trigger, RuleSet::bk6_22_300().margin);
-        let check = match &assessment.rotation {
-            Some(r) => Some(check_rotation(&day, &feeder, &topo, seed, &membership, &series.asset, r)?),
-            None => None,
-        };
-        proposals.push(StationProposal { assessment, check });
-    }
+    let rules = RuleSet::current();
+    let assessments: Vec<Assessment> = uncontrolled.station.iter().map(|s| phases::assess(s, rules.trigger, rules.margin)).collect();
+    let chargers = register(&feeder, &topo, &membership, &uncontrolled.station, day.date);
+    let plan = rotation::plan(&uncontrolled.station, &chargers, rules.trigger, rules.margin)
+        .map_err(|e| SetupError::UnknownNode(ConnectionId::from(e.charger.as_str()), crate::model::NodeId(e.asset)))?;
+    let rotation = if plan.is_empty() { None } else { Some(carry_out(&day, &feeder, seed, &membership, plan)?) };
     let station = Day { phases: Some(Unbalance { worst_phase_station: true, ..unbalance }), ..day.clone() };
     let station = simulate(&station, &feeder, seed, true, Selection::Netzbereich)?.tally.map(PhaseTally::round);
     let mut phases = run.report.phases.ok_or_else(|| SetupError::UnknownNode(ConnectionId::from("?"), "no four-wire truth".into()))?;
@@ -311,42 +316,39 @@ pub fn phases(day: &Day, seed: u64, unbalance: Option<Unbalance>) -> Result<Phas
         let rotated = Day { phases: Some(Unbalance { rotated: true, ..unbalance }), ..day.clone() };
         phases.rotated = simulate(&rotated, &feeder, seed, false, Selection::Netzbereich)?.tally.map(PhaseTally::round);
     }
-    Ok(PhaseReport { day: day.name.into(), seed, phases, membership, station: proposals, readings: uncontrolled.station })
+    Ok(PhaseReport { day: day.name.into(), seed, phases, membership, station: assessments, rotation, readings: uncontrolled.station, chargers })
 }
 
-/// Carry out `r` on the truth: the first chargers on its phase behind `asset`, in feeder order,
-/// moved as proposed; then the asset as the station sees it, without control.
-fn check_rotation(
-    day: &Day,
-    feeder: &Feeder,
-    topo: &Topology,
-    seed: u64,
-    membership: &[Membership],
-    asset: &str,
-    r: &phases::Rotation,
-) -> Result<RotationCheck, SetupError> {
-    let behind = |c: &Connection| {
+/// The day's single-phase cars as a register an operator would hold once every phase is measured:
+/// each behind the transformer and the feeder heads above it.
+fn register(feeder: &Feeder, topo: &Topology, membership: &[Membership], station: &[phases::Series], on: Date) -> Vec<Charger> {
+    let behind = |asset: &str, c: &Connection| {
         asset == feeder.grid.transformer.id || feeder.grid.lines.iter().position(|l| l.id == asset).is_some_and(|i| topo.downstream(AssetRef::Line(i), &c.node))
     };
-    let candidates: Vec<usize> =
-        membership.iter().zip(&feeder.connections).enumerate().filter(|(_, (m, c))| m.charging == Some(r.from) && behind(c)).map(|(i, _)| i).collect();
-    let targets = r.to.iter().flat_map(|(p, n)| std::iter::repeat_n(*p, *n));
+    let Some(name) = station.first().map(|s| s.station.clone()) else { return Vec::new() };
+    let cars = membership.iter().zip(&feeder.connections).filter_map(|(m, c)| Some((m.charging?, c)));
+    cars.map(|(phase, c)| Charger {
+        id: c.id.0.clone(),
+        station: name.clone(),
+        assets: station.iter().filter(|s| behind(&s.asset, c)).map(|s| s.asset.clone()).collect(),
+        conductors: Conductors::Three,
+        amps: phases::CHARGER_A,
+        measured: Some(rotation::Measured { phase, by: "simulation".into(), on, with: "four-wire truth".into() }),
+    })
+    .collect()
+}
+
+/// Carry the plan out on the truth, all moves at once, without control.
+fn carry_out(day: &Day, feeder: &Feeder, seed: u64, membership: &[Membership], plan: Vec<AssetPlan>) -> Result<RotationCheck, SetupError> {
     let mut wiring = membership.to_vec();
-    let mut moved = Vec::new();
-    for (i, to) in candidates.iter().zip(targets) {
-        if let Some(m) = wiring.get_mut(*i) {
-            m.charging = Some(to);
-            moved.push((m.connection.clone(), r.from, to));
+    for m in plan.iter().filter_map(|p| if let Step::Move { moves, .. } = &p.step { Some(moves) } else { None }).flatten() {
+        if let Some(w) = wiring.iter_mut().find(|w| w.connection.0 == m.charger) {
+            w.charging = Some(m.to);
         }
     }
-    let sim = simulate_at(day, feeder, seed, Policy::Off, Selection::Netzbereich, 1.0, None, Some(&wiring))?;
-    let after = sim
-        .station
-        .iter()
-        .find(|s| s.asset == asset)
-        .map(|s| phases::assess(s, RuleSet::bk6_22_300().trigger, RuleSet::bk6_22_300().margin))
-        .ok_or_else(|| SetupError::UnknownNode(ConnectionId::from("?"), crate::model::NodeId(format!("asset {asset} without station data"))))?;
-    Ok(RotationCheck { moved, available: candidates.len(), after })
+    let after = simulate_at(day, feeder, seed, Policy::Off, Selection::Netzbereich, 1.0, None, Some(&wiring))?.station;
+    let rules = RuleSet::current();
+    Ok(RotationCheck { plan, after: after.iter().map(|s| phases::assess(s, rules.trigger, rules.margin)).collect(), readings: after })
 }
 
 const WINTER: Shape =
@@ -370,6 +372,8 @@ pub fn days() -> Vec<Day> {
             lying: false,
             loss: 0.02,
             phases: None,
+            dip: None,
+            shared_pv: SHARED_PV,
         },
         Day {
             name: "wallbox-evening",
@@ -385,6 +389,8 @@ pub fn days() -> Vec<Day> {
             lying: false,
             loss: 0.02,
             phases: None,
+            dip: None,
+            shared_pv: SHARED_PV,
         },
         Day {
             name: "single-phase-evening",
@@ -400,6 +406,8 @@ pub fn days() -> Vec<Day> {
             lying: false,
             loss: 0.02,
             phases: Some(Unbalance { single_phase_charging: 0.7, on_l1: 0.6, uneven_base: true, worst_phase_station: false, rotated: false }),
+            dip: None,
+            shared_pv: SHARED_PV,
         },
         Day {
             name: "pv-noon",
@@ -415,6 +423,25 @@ pub fn days() -> Vec<Day> {
             lying: false,
             loss: 0.02,
             phases: None,
+            dip: None,
+            shared_pv: SHARED_PV,
+        },
+        Day {
+            name: "voltage-dip",
+            title: "Midsummer noon: a voltage dip trips every inverter",
+            story: "The clear noon again. At 13:00 a fault in the medium-voltage grid dips the voltage and every inverter trips: within a step the feeder swings from feed-in to consumption, and over a quarter of an hour it swings back. No profile knows. The station's reading is true and contradicts them all. Because the forecast says how far the sun may be wrong for every roof at once, the FMS follows the reading instead of refusing it, and limits nobody.",
+            date: date(2026, 6, 21),
+            temperature: 24.0,
+            shape: Shape { heat_pumps: 0.1, wallboxes: 0.12, wallboxes_last_branch: 0.12, pv: 0.7, ..WINTER },
+            metered: 0.3,
+            ons: MeteringSetup::Transformer,
+            praeventiv: false,
+            outage: None,
+            lying: false,
+            loss: 0.02,
+            phases: None,
+            dip: Some(13.0),
+            shared_pv: SHARED_PV,
         },
         Day {
             name: "channel-outage",
@@ -430,6 +457,8 @@ pub fn days() -> Vec<Day> {
             lying: false,
             loss: 0.02,
             phases: None,
+            dip: None,
+            shared_pv: SHARED_PV,
         },
         Day {
             name: "lying-sensor",
@@ -445,6 +474,8 @@ pub fn days() -> Vec<Day> {
             lying: true,
             loss: 0.02,
             phases: None,
+            dip: None,
+            shared_pv: SHARED_PV,
         },
         Day {
             name: "beyond-14a",
@@ -460,6 +491,8 @@ pub fn days() -> Vec<Day> {
             lying: false,
             loss: 0.02,
             phases: None,
+            dip: None,
+            shared_pv: SHARED_PV,
         },
         Day {
             name: "dark-station",
@@ -475,6 +508,8 @@ pub fn days() -> Vec<Day> {
             lying: false,
             loss: 0.02,
             phases: None,
+            dip: None,
+            shared_pv: SHARED_PV,
         },
         Day {
             name: "blind-feeder",
@@ -490,6 +525,8 @@ pub fn days() -> Vec<Day> {
             lying: false,
             loss: 0.02,
             phases: None,
+            dip: None,
+            shared_pv: SHARED_PV,
         },
     ]
 }
@@ -694,6 +731,17 @@ fn heat_share(t: f64, h: f64) -> f64 {
     (need * (0.33 + 0.15 * bump(h, 7.0, 1.5) + 0.4 * bump(h, 18.5, 2.0)) + 0.03).min(1.0)
 }
 
+/// Steps an inverter stays away after a dip and steps it then ramps over: disconnected five
+/// minutes, back over ten. ⚠ from memory: VDE-AR-N 4105 asks for the voltage in band for 60 s
+/// before reconnection and at most 10 % of the rating per minute after it.
+const DIP: (f64, f64) = (5.0 / 60.0, 10.0 / 60.0);
+
+/// The share of its power an inverter feeds at `h` after a dip at `dip`.
+fn inverter(dip: Option<f64>, h: f64) -> f64 {
+    let Some(since) = dip.map(|d| h - d).filter(|s| *s >= 0.0) else { return 1.0 };
+    ((since - DIP.0) / DIP.1).clamp(0.0, 1.0)
+}
+
 fn sun(day: Date, h: f64) -> f64 {
     let doy = f64::from(day.day_of_year());
     let season = 0.5 - 0.5 * ((doy + 10.0) / 365.0 * std::f64::consts::TAU).cos();
@@ -823,6 +871,11 @@ pub struct Accuracy {
 /// Phase-to-neutral nominal voltage, V.
 const U_PHASE_V: f64 = 230.0;
 
+/// The 99th percentile of sorted values, 0 of none.
+fn p99(sorted: &[f64]) -> f64 {
+    sorted.get(((sorted.len() as f64) * 0.99).ceil() as usize).or(sorted.last()).copied().unwrap_or(0.0)
+}
+
 /// Run `day` with the FMS under the metering `ons` and the `metered` share of households, with
 /// loads at `power_factor`, and measure the estimator against the AC truth.
 ///
@@ -834,7 +887,7 @@ pub fn accuracy(day: &Day, seed: u64, ons: MeteringSetup, metered: f64, power_fa
     let sim = simulate_at(&day, &feeder, seed, Policy::Fms, Selection::Netzbereich, power_factor, None, None)?;
     let p99 = |mut v: Vec<f64>| {
         v.sort_by(f64::total_cmp);
-        v.get(((v.len() as f64) * 0.99).ceil() as usize).or(v.last()).copied().unwrap_or(0.0)
+        p99(&v)
     };
     let samples = (sim.errors.current.len(), sim.errors.voltage.len());
     let v = &sim.errors.voltage;
@@ -865,7 +918,7 @@ fn simulate_at(
     wiring: Option<&[Membership]>,
 ) -> Result<Sim, SetupError> {
     let fms = policy == Policy::Fms;
-    let mut rules = if day.praeventiv { RuleSet::bk6_22_300_praeventiv(date(2026, 1, 1)) } else { RuleSet::bk6_22_300() };
+    let mut rules = if day.praeventiv { RuleSet::current_praeventiv(date(2026, 1, 1)) } else { RuleSet::current() };
     rules.selection = selection;
     let topo = Topology::new(feeder.grid.clone()).map_err(|_| SetupError::UnknownNode(ConnectionId::from("?"), "?".into()))?;
     let mut vfbr = (policy == Policy::VoltageFeedback).then(|| baseline::Vfbr::new(&topo, &feeder.connections));
@@ -1036,7 +1089,7 @@ fn simulate_at(
                 let ev_nom = nominal_of(c, DeviceKind::ChargingPoint);
                 let q = if ev_nom > 0.0 { (ev / ev_nom).clamp(0.0, 1.0) } else { 0.0 };
                 let sigma = ((0.3 * (base + hp)).powi(2) + (0.2 * pv).powi(2) + ev_nom * ev_nom * q * (1.0 - q) + 0.16).sqrt();
-                Profile { connection: c.id.clone(), total: Kw(total), sigma: Kw(sigma), steuve: Kw(hp + ev + bat) }
+                Profile { connection: c.id.clone(), total: Kw(total), sigma: Kw(sigma), shared: Kw(-day.shared_pv * pv), steuve: Kw(hp + ev + bat) }
             })
             .collect();
         inputs.push(Input::Profiles(profiles));
@@ -1385,6 +1438,8 @@ fn alarm_name(a: &Alarm) -> &'static str {
         Alarm::ShortfallCleared { .. } => "shortfall-cleared",
         Alarm::VoltageShortfall { .. } => "voltage-shortfall",
         Alarm::VoltageShortfallCleared { .. } => "voltage-shortfall-cleared",
+        Alarm::VoltageBand { .. } => "voltage-band",
+        Alarm::VoltageBandCleared { .. } => "voltage-band-cleared",
         Alarm::StaleData => "stale-data",
         Alarm::DataRestored => "data-restored",
         Alarm::NotDeterminable { .. } => "not-determinable",
@@ -1392,8 +1447,10 @@ fn alarm_name(a: &Alarm) -> &'static str {
         Alarm::Deferred { .. } => "deferred",
         Alarm::RuleSetInactive { .. } => "rule-set-inactive",
         Alarm::FeedIn { .. } => "feed-in",
+        Alarm::FeedInCleared { .. } => "feed-in-cleared",
         Alarm::Refused { .. } => "refused",
         Alarm::Inconsistent { .. } => "inconsistent",
+        Alarm::InconsistentCleared { .. } => "inconsistent-cleared",
     }
 }
 
@@ -1462,7 +1519,7 @@ fn household(
     let ev_nom = nominal_of(c, DeviceKind::ChargingPoint).min(phys.ev_cap.get(i).copied().unwrap_or(f64::INFINITY));
     let left = phys.ev_left.get(i).copied().unwrap_or(0.0);
     let ev = if ev_nom > 0.0 && h >= hh.ev_arrival && left > 0.0 { ev_nom.min(left / dt_h) } else { 0.0 };
-    let pv = hh.pv_kwp * sun(day.date, h) * (1.0 + 0.05 * rng.sym());
+    let pv = hh.pv_kwp * sun(day.date, h) * inverter(day.dip, h) * (1.0 + 0.05 * rng.sym());
     let bat = nominal_of(c, DeviceKind::Storage).min((pv - base).max(0.0));
     let demand = hp + ev + bat;
 

@@ -24,8 +24,8 @@ roxmltree = { version = "0.21", optional = true }
 iec60870 = { workspace = true, optional = true }
 tokio = { version = "1", features = ["macros", "sync", "time"], optional = true }
 openadr = { workspace = true, optional = true, features = ["client"] }
-flexibility = { version = "0.8", optional = true }
-rubo4e = { version = "0.15", default-features = false, features = ["identifiers"], optional = true }
+flexibility = { version = "0.9", optional = true }
+rubo4e = { version = "0.16", default-features = false, features = ["identifiers"], optional = true }
 energy-api.workspace = true
 fms-core.workspace = true
 uuid = { workspace = true, features = ["serde", "v5"] }

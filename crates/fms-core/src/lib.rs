@@ -18,7 +18,7 @@
 //!         Device { participates_from:None, operator: String::new(), id: "wb".into(), kind: DeviceKind::ChargingPoint, nominal: Kw(11.0), commissioned: date(2025, 3, 1), opted_in: false, exempt: false },
 //!     ],
 //! };
-//! let floor = RuleSet::bk6_22_300().floor(&c, date(2026, 1, 15)).unwrap();
+//! let floor = RuleSet::current().floor(&c, date(2026, 1, 15)).unwrap();
 //! assert_eq!(floor.total.round_w(), Kw(7.56)); // 4,2 + (2 − 1) · 0,8 · 4,2
 //! ```
 //!
@@ -31,6 +31,7 @@ pub mod command;
 pub mod commission;
 pub mod congestion;
 pub mod curtail;
+pub mod delivery;
 pub mod dispatch;
 pub mod engine;
 pub mod evidence;
@@ -40,6 +41,7 @@ pub mod model;
 pub mod phases;
 pub mod receipt;
 pub mod replay_json;
+pub mod rotation;
 pub mod rules;
 #[cfg(feature = "sim")]
 pub mod sim;

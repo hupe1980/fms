@@ -103,7 +103,7 @@ mod tests {
             failsafe_for: SignedDuration::from_hours(2),
             fuse: Kw(44.0),
         };
-        Engine::new(Topology::new(grid).unwrap(), vec![conn], RuleSet::bk6_22_300()).unwrap()
+        Engine::new(Topology::new(grid).unwrap(), vec![conn], RuleSet::current()).unwrap()
     }
 
     #[test]

@@ -2,6 +2,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
+use factlog::SigningKey;
+use factlog::transparency::{Checkpoint, Tree, Vkey, Witness};
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -322,7 +325,7 @@ fn the_baseline_bench_puts_the_grid_first() {
 }
 
 #[test]
-fn the_phase_bench_proposes_a_rotation_the_truth_confirms_and_fms_rotation_reads_the_station() {
+fn the_phase_bench_plans_a_rotation_the_truth_confirms() {
     let dir = scratch("phases");
     let o = fms(&["bench", "phases", "--seeds", "1", "--json", "--export", dir.to_str().unwrap()]);
     // The FMS leaves the hidden overload alone (§ 14a cannot reach it); the rotation clears it.
@@ -330,26 +333,126 @@ fn the_phase_bench_proposes_a_rotation_the_truth_confirms_and_fms_rotation_reads
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert!(v[0]["with"]["hidden_minutes"].as_f64().unwrap() > 0.0, "{v}");
     assert!(v[0]["membership"].as_array().is_some_and(|m| !m.is_empty()));
-    let rotate = v[0]["station"].as_array().unwrap().iter().find(|p| p["verdict"] == "rotate").expect("a rotation");
-    assert_eq!(rotate["check"]["after"]["verdict"], "within-rating", "{rotate}");
-
-    let csv = dir.join("station-seed1.csv");
-    let o = fms(&["rotation", csv.to_str().unwrap()]);
-    assert_eq!(o.status.code(), Some(1), "an asset needs a measure: {}", text(&o));
-    let t = text(&o);
-    assert!(t.contains(&format!("rotate: move {}", rotate["rotation"]["to"].as_array().unwrap().iter().map(|x| x[1].as_u64().unwrap()).sum::<u64>())), "{t}");
-    assert!(t.contains("16 A") && t.contains("2026 edition is unchecked"), "the assumptions are printed: {t}");
-    let md = text(&fms(&["rotation", csv.to_str().unwrap(), "--format", "markdown"]));
-    assert!(md.contains("Ziff. 7.1 c") && md.contains("Netzoptimierung: Phasentausch"), "{md}");
-    assert!(md.contains("16 A") && md.contains("Ausgabe 2026 ist ungeprüft"), "{md}");
-    let json: serde_json::Value = serde_json::from_slice(&fms(&["rotation", csv.to_str().unwrap(), "--format", "json"]).stdout).unwrap();
-    let assumptions = json["assumptions"].to_string();
-    assert!(assumptions.contains("16 A") && assumptions.contains("2026 edition is unchecked"), "{json}");
+    let after = v[0]["rotation"]["after"].as_array().unwrap();
+    assert!(after.iter().all(|a| a["verdict"] == "within-rating"), "{after:?}");
+    for f in ["station-seed1.csv", "moved-seed1.csv", "chargers-seed1.csv"] {
+        assert!(dir.join(f).is_file(), "{f}");
+    }
+    let shown = text(&fms(&["bench", "phases", "--seeds", "1"]));
+    assert!(shown.contains("L1→") && shown.contains("0 min phase-only ✓"), "{shown}");
 
     let control = fms(&["bench", "phases", "--seeds", "1", "--symmetric"]);
     assert!(control.status.success(), "{}", text(&control));
     assert!(text(&control).contains("negative control"), "{}", text(&control));
     assert!(text(&control).contains("10 Ω"), "{}", text(&control));
+}
+
+const STATION: &str = "timestamp_utc,station,asset,rated_a,i_l1_a,i_l2_a,i_l3_a\n\
+    2026-01-15T17:00:00Z,ONS-7,F2,275,300,120,150\n2026-01-15T17:05:00Z,ONS-7,F2,275,100,100,100\n";
+const REGISTER: &str = "charger,station,assets,conductors,amps,phase,measured_by,measured_on,measured_with\n\
+    C1,ONS-7,F2,3,16,L1,Netzservice <A&B>,2026-01-20,Phasenfinder\nC2,ONS-7,F2,1,16,L1,Netzservice,2026-01-20,Phasenfinder\n\
+    C3,ONS-7,F2,3,16,L1,Netzservice,2026-01-20,Phasenfinder\nC4,ONS-7,F2,3,16,L2,Netzservice,2026-01-20,Phasenfinder\n";
+
+#[test]
+fn fms_rotation_counts_names_measures_and_checks() {
+    let dir = scratch("rotation");
+    let write = |name: &str, s: &str| {
+        let f = dir.join(name);
+        std::fs::write(&f, s).unwrap();
+        f.to_str().unwrap().to_owned()
+    };
+    let (station, register) = (write("station.csv", STATION), write("chargers.csv", REGISTER));
+    let json = |args: &[&str]| -> serde_json::Value { serde_json::from_slice(&fms(&[args, &["--format", "json"]].concat()).stdout).unwrap() };
+
+    // The station's currents alone say how many.
+    let o = fms(&["rotation", &station]);
+    assert_eq!(o.status.code(), Some(1), "something to do: {}", text(&o));
+    let t = text(&o);
+    assert!(t.contains("rotate: move 3 single-phase chargers off L1"), "{t}");
+    assert!(t.contains("16 A") && t.contains("not the text itself"), "the assumptions are printed: {t}");
+    let md = text(&fms(&["rotation", &station, "--format", "markdown"]));
+    assert!(md.contains("Ziff. 7.1 c") && md.contains("Netzoptimierung: Phasentausch von 3") && md.contains("16 A"), "{md}");
+    assert!(json(&["rotation", &station]).get("plan").is_none());
+
+    // With the register: which, and where to.
+    let v = json(&["rotation", &station, "--chargers", &register]);
+    let moves = v["plan"][0]["moves"].as_array().unwrap();
+    assert_eq!(moves.iter().map(|m| m["charger"].as_str().unwrap()).collect::<Vec<_>>(), ["C1", "C2", "C3"], "C4 hangs on L2: {v}");
+    assert!(text(&fms(&["rotation", &station, "--chargers", &register])).contains("terminals L1 ← L"));
+    let md = text(&fms(&["rotation", &station, "--chargers", &register, "--format", "markdown"]));
+    assert!(md.contains("vor Ort gemessen") && !md.contains("C1"), "the documentation names no charger: {md}");
+    let sheet = text(&fms(&["rotation", &station, "--chargers", &register, "--format", "sheet"]));
+    assert!(
+        sheet.starts_with("<!doctype html>")
+            && sheet.contains("fünf Sicherheitsregeln")
+            && sheet.contains("Vorher gemessen")
+            && sheet.contains("Nachher gemessen")
+            && sheet.contains("16 A (3,7 kW")
+            && !sheet.contains("<script")
+            && sheet.contains("<b>C1</b>"),
+        "{sheet}"
+    );
+    assert!(sheet.contains("Netzservice &lt;A&amp;B&gt;") && !sheet.contains("<A&B>"), "escaped: {sheet}");
+    assert!(sheet.contains("der Station") && !sheet.contains("<b>C4</b>"), "{sheet}");
+
+    // Too few measurements: which to measure first.
+    let open = write("open.csv", &REGISTER.replace("L1,Netzservice,2026-01-20,Phasenfinder", ",,,"));
+    let v = json(&["rotation", &station, "--chargers", &open]);
+    assert_eq!((&v["plan"][0]["step"], &v["plan"][0]["found"]), (&serde_json::json!("measure"), &serde_json::json!(1)), "{v}");
+    assert_eq!(v["plan"][0]["next"], serde_json::json!(["C2", "C3"]));
+    let sheet = text(&fms(&["rotation", &station, "--chargers", &open, "--format", "sheet"]));
+    assert!(sheet.contains("Noch nichts umklemmen") && sheet.contains("☐ L1"), "{sheet}");
+
+    // After the move: too early, cleared, not cleared.
+    let since = |row: &str| write("since.csv", &format!("{STATION}2026-02-15T17:00:00Z,ONS-7,F2,275,{row}\n2026-02-15T17:05:00Z,ONS-7,F2,275,90,90,90\n"));
+    let at = "2026-02-01T00:00:00Z";
+    for (row, code, outcome) in [("120,110,115", 1, "too-early"), ("252,152,166", 0, "cleared"), ("290,120,160", 1, "not-cleared")] {
+        let file = since(row);
+        assert_eq!(json(&["rotation", &file, "--moved-at", at])["effect"][0]["outcome"], outcome, "{row}");
+        assert_eq!(fms(&["rotation", &file, "--moved-at", at]).status.code(), Some(code), "{row}");
+    }
+    let md = text(&fms(&["rotation", &since("252,152,166"), "--moved-at", at, "--format", "markdown"]));
+    assert!(md.contains("Wirkung des Phasentauschs vom 01.02.2026, 01:00 Uhr") && md.contains("behoben: 5 min"), "{md}");
+}
+
+#[test]
+fn fms_rotation_refuses_what_it_cannot_answer() {
+    let dir = scratch("rotation-refused");
+    let (station, register) = (dir.join("station.csv"), dir.join("chargers.csv"));
+    std::fs::write(&station, STATION).unwrap();
+    let station = station.to_str().unwrap();
+    let register_arg = register.to_str().unwrap();
+    let refused = |args: &[&str], why: &str| {
+        let o = fms(&[&["rotation", station], args].concat());
+        assert_eq!(o.status.code(), Some(2), "{why}: {}", text(&o));
+        assert!(text(&o).contains(why), "{why}: {}", text(&o));
+    };
+    refused(&["--format", "sheet"], "needs --chargers");
+    refused(&["--moved-at", "2027-01-01T00:00:00Z"], "readings before and after");
+    std::fs::write(&register, REGISTER.replace("C4,ONS-7,F2", "C4,ONS-7,F9")).unwrap();
+    refused(&["--chargers", register_arg], "no asset \"F9\"");
+    std::fs::write(&register, REGISTER.replace("C4,ONS-7,F2,3", "C4,ONS-7,F2,2")).unwrap();
+    refused(&["--chargers", register_arg], "line 5");
+    refused(&["--chargers", register_arg, "--moved-at", "2026-02-01T00:00:00Z"], "cannot be used with");
+    std::fs::File::create(&register).unwrap().set_len(65 * 1024 * 1024).unwrap();
+    refused(&["--chargers", register_arg], "more than 64 MiB");
+}
+
+#[test]
+fn a_household_file_with_a_mistake_is_refused_by_line() {
+    let file = scratch("households-bad").join("w.csv");
+    let head = "timestamp_utc,station_l1,station_l2,station_l3";
+    for (bad, why) in [
+        ("timestamp_utc,M1_l1\n".to_owned(), "station_l1,station_l2,station_l3"),
+        (format!("{head},M1_l1,M1_l2\n2026-01-01T00:00:00Z,1,2,3,4,5\n"), "of the three phases"),
+        (format!("{head},M1_l1,M1_l2,M1_l3\n2026-01-01T00:00:00Z,1,2,3,x,1,1\n"), ":2: \"x\" is not a number"),
+        (format!("{head}\n2026-01-01T00:00:00Z,1,2,3\n2026-01-01T00:15:00Z,1,2,3\n9999-01-01T00:00:00Z,1,2,3\n"), "at most 35136"),
+    ] {
+        std::fs::write(&file, bad).unwrap();
+        let o = fms(&["bench", "households", file.to_str().unwrap(), "--source", "test"]);
+        assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+        assert!(text(&o).contains(why), "{why}: {}", text(&o));
+    }
 }
 
 #[test]
@@ -460,44 +563,110 @@ fn alarm_f1_is_scored_and_says_what_it_left_out() {
     assert!(t.contains("alarm F1") && t.contains("hour windows with a missing quarter hour"), "{t}");
 }
 
-/// Chronos-2's recorded forecasts (no weather): on WIS and at the daily peak the two cannot be
-/// told apart. The bench says fms does not beat it and exits 1, as AI20's "beat it, or say it does
-/// not" asks.
+/// Chronos-3's recorded forecasts are better on WIS, with and without weather. The bench says so
+/// and exits 1, as AI20's "beat it, or say it does not" asks.
 #[test]
-fn fms_does_not_beat_chronos2_on_wis_and_the_bench_says_so() {
-    let (load, open) = (feederbw("F168-15min.csv"), feederbw("F168-chronos2.csv"));
-    let o = fms(&["bench", "forecast", "--load", load.to_str().unwrap(), "--open-model", open.to_str().unwrap(), "--json"]);
-    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
-    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["open_model"]["fms_beats_it"], false);
-    assert_eq!(v["open_model"]["verdict"], "no-significant-difference", "{}", v["open_model"]);
-    assert_eq!(v["open_model"]["peak_verdict"], "no-significant-difference", "{}", v["open_model"]);
-    let peak = &v["open_model"]["relative_peak"];
-    assert!(peak["low"].as_f64().unwrap() < 1.0 && peak["high"].as_f64().unwrap() > 1.0, "{peak}");
+fn chronos3_beats_fms_and_the_bench_says_so() {
+    let (load, weather) = (feederbw("F168-15min.csv"), feederbw("weather-day-ahead.csv"));
+    let bench = |open: &str, more: &[&str]| {
+        let open = feederbw(open);
+        let args = ["bench", "forecast", "--load", load.to_str().unwrap(), "--open-model", open.to_str().unwrap(), "--json"];
+        let o = fms(&[&args[..], more].concat());
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap()
+    };
+    let without = bench("F168-chronos3.csv", &[]);
+    let with = bench("F168-chronos3-weather.csv", &["--weather", weather.to_str().unwrap()]);
+    for v in [&without, &with] {
+        assert_eq!(v["open_model"]["fms_beats_it"], false);
+        assert_eq!(v["open_model"]["verdict"], "loses", "{}", v["open_model"]);
+    }
+    assert_eq!((&without["weather"], &with["weather"]), (&serde_json::json!(false), &serde_json::json!(true)));
+    // The weather as forecast the day before still makes fms better than its own profile, and
+    // Hong's vanilla regression, the weather baseline, forecasts every day despite meter gaps.
+    let row = |m: &str| with["ranking"].as_array().unwrap().iter().find(|r| r["model"] == m).unwrap().clone();
+    assert!(row("fms")["relative"].as_f64() < row("fms-profile")["relative"].as_f64(), "{}", with["ranking"]);
+    assert_eq!(row("pooled-vanilla")["failed"], 0);
 }
 
-/// With FeederBW's weather for both, Chronos-2 is the state of the art (arXiv 2607.01966) and fms
-/// loses on WIS; the weather still makes fms better than its own profile, and the bench says
-/// that the weather is an upper bound.
+/// The 80 % interval holds about 80 % of the quarter hours on every bundled feeder, with and
+/// without weather. The held-out feeders' figure is on the site (docs/benchmark).
 #[test]
-fn with_the_same_weather_chronos2_wins_and_fms_improves_on_its_profile() {
-    let (load, weather, open) = (feederbw("F168-15min.csv"), feederbw("F168-weather.csv"), feederbw("F168-chronos2-weather.csv"));
-    let args = ["bench", "forecast", "--load", load.to_str().unwrap(), "--weather", weather.to_str().unwrap(), "--open-model", open.to_str().unwrap()];
+fn the_forecast_interval_covers_what_it_says() {
+    let weather = feederbw("weather-day-ahead.csv");
+    let loads = ["F168-15min.csv", "F184-15min.csv", "F190-15min.csv"].map(feederbw);
+    let mut args = vec!["bench", "forecast", "--json"];
+    for l in &loads {
+        args.extend(["--load", l.to_str().unwrap()]);
+    }
+    for more in [&[][..], &["--weather", weather.to_str().unwrap()][..]] {
+        let o = fms(&[&args[..], more].concat());
+        assert!(o.status.success(), "{}", text(&o));
+        let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        let c = v["ranking"].as_array().unwrap().iter().find(|r| r["model"] == "fms").unwrap()["coverage_80"].as_f64().unwrap();
+        assert!((c - 0.8).abs() <= 0.02, "{c}");
+    }
+}
+
+fn wpuq() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/wpuq/households.csv")
+}
+
+/// Households somebody measured, under profiles that never saw them: the errors come in volts
+/// with their source.
+#[test]
+fn measured_households_are_estimated_in_volts() {
+    let args = ["bench", "households", wpuq().to_str().unwrap(), "--source", "WPuQ, February 2020"].map(str::to_owned);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let o = fms(&[&args[..], &["--json"]].concat());
-    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(o.status.success(), "{}", text(&o));
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["weather"], true);
-    assert_eq!(v["open_model"]["verdict"], "loses", "{}", v["open_model"]);
-    let relative = |m: &str| v["ranking"].as_array().unwrap().iter().find(|r| r["model"] == m).unwrap()["relative"].as_f64().unwrap();
-    assert!(relative("fms") < relative("fms-profile"), "{}", v["ranking"]);
-    // Hong's vanilla regression is the weather baseline: pooled across months on nine weeks of
-    // history, it forecasts every day, gaps in the meter's history notwithstanding.
-    let hong = v["ranking"].as_array().unwrap().iter().find(|r| r["model"] == "pooled-vanilla").unwrap();
-    assert_eq!(hong["failed"], 0, "{hong}");
+    assert_eq!(v["source"], "WPuQ, February 2020");
+    for run in v["runs"].as_array().unwrap() {
+        let r = &run["report"];
+        assert_eq!(r["steps"], 1344, "every step solved");
+        // FNN Hinweis Netzzustandsermittlung §6: 10 % of the rating, 2 % of 230 V.
+        assert!(r["current_p99"].as_f64().unwrap() < 0.10, "{r}");
+        assert!(r["mean_phase"]["p99_v"].as_f64().unwrap() < 4.6, "{r}");
+        // A single phase is harder than the mean, the customer's meter harder still.
+        let rmse = |k: &str| r[k]["rmse_v"].as_f64().unwrap();
+        assert!(rmse("mean_phase") < rmse("each_phase") && rmse("each_phase") < rmse("at_the_meter"), "{r}");
+    }
     let t = text(&fms(&args));
-    assert!(t.contains("an upper bound"), "{t}");
-    let o = fms(&["bench", "forecast", "--load", load.to_str().unwrap(), "--weather", weather.to_str().unwrap(), "--weather", weather.to_str().unwrap()]);
-    assert_eq!(o.status.code(), Some(2), "one weather file per load: {}", text(&o));
+    assert!(t.contains("WPuQ, February 2020") && t.contains("engineering judgement") && t.contains("4100"), "{t}");
+}
+
+/// Every envelope is safe, the polytope lets more through than the box, and inside either the
+/// rebound after a station's request congests nothing.
+#[test]
+fn envelopes_are_safe_and_the_polytope_gives_more_than_the_box() {
+    let dir = scratch("envelope");
+    let o = fms(&["bench", "envelope", "--seeds", "3", "--json", "--export", dir.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", text(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    for r in v.as_array().unwrap() {
+        assert_eq!((&r["unsafe_box"], &r["unsafe_polytope"]), (&serde_json::json!(0), &serde_json::json!(0)), "seed {}", r["seed"]);
+        assert!(r["served_polytope"].as_f64() > r["served_box"].as_f64(), "seed {}", r["seed"]);
+        for d in r["evening"].as_array().unwrap().iter().filter(|d| d["envelope"] == "box" || d["envelope"] == "polytope") {
+            assert_eq!(d["congested_minutes"], 0.0, "seed {} {}", r["seed"], d["envelope"]);
+            assert!(d["delivery"]["ratio"].as_f64().unwrap() > 0.9, "{d}");
+        }
+    }
+    let handed: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("envelope-seed1.json")).unwrap()).unwrap();
+    assert_eq!(handed["sites"].as_array().unwrap().len(), handed["facets"][0]["per_kw"].as_array().unwrap().len());
+}
+
+/// A fault the fuse leaves standing never reads as congestion, and the bench says that fms is no
+/// protection.
+#[test]
+fn a_weak_fault_is_not_taken_for_load() {
+    let o = fms(&["bench", "faults", "--json"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let rows = v.as_array().unwrap();
+    assert!(rows.iter().any(|r| r["fuse_melts"] == false) && rows.iter().any(|r| r["fuse_melts"] == true), "{v}");
+    assert!(rows.iter().filter(|r| r["fuse_melts"] == false).all(|r| r["balanced_loading"].as_f64().unwrap() < 0.9), "{v}");
+    assert!(text(&fms(&["bench", "faults"])).contains("fms is no protection"));
 }
 
 #[test]
@@ -506,39 +675,89 @@ fn a_signed_checkpoint_proves_one_record_and_refuses_a_rollback() {
     assert!(fms(&["sim", "cold-snap", "--seed", "1", "--out", dir.join("day").to_str().unwrap()]).status.success());
     let log = dir.join("day/evidence.jsonl");
     let (key, state, note) = (dir.join("key"), dir.join("state"), dir.join("checkpoint.note"));
-    let o = fms(&["keygen", "--out", key.to_str().unwrap()]);
-    let public = text(&o).lines().find_map(|l| l.trim().strip_prefix("public key")).unwrap().trim().to_owned();
-    assert!(!fms(&["keygen", "--out", key.to_str().unwrap()]).status.success(), "a key is never overwritten");
+    let origin = "fms.example/evidence";
+    let vkey = dir.join("key.vkey");
+    let keygen = |out: &std::path::Path, origin: &str| fms(&["keygen", "--out", out.to_str().unwrap(), "--origin", origin]);
+    let o = keygen(&key, origin);
+    assert!(o.status.success() && text(&o).contains("ML-DSA-44"), "{}", text(&o));
+    assert!(std::fs::read_to_string(&vkey).unwrap().starts_with("fms.example/evidence+"));
+    assert!(!keygen(&key, origin).status.success(), "a key is never overwritten");
     #[cfg(unix)]
     assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&key).unwrap().permissions()) & 0o777, 0o600);
-    let origin = "fms.example/evidence";
     let o = fms(&["checkpoint", log.to_str().unwrap(), "--origin", origin, "--key", key.to_str().unwrap(), "--state", state.to_str().unwrap()]);
     assert!(o.status.success(), "{}", text(&o));
     std::fs::write(&note, &o.stdout).unwrap();
     assert!(String::from_utf8_lossy(&o.stdout).starts_with(&format!("{origin}\n1351\n")));
 
     let proof = dir.join("proof.json");
-    let o = fms(&["prove", log.to_str().unwrap(), "--record", "1", "--checkpoint", note.to_str().unwrap(), "--origin", origin, "--public-key", &public]);
+    let o = fms(&["prove", log.to_str().unwrap(), "--record", "1", "--checkpoint", note.to_str().unwrap(), "--log-key", vkey.to_str().unwrap()]);
     assert!(o.status.success(), "{}", text(&o));
     std::fs::write(&proof, &o.stdout).unwrap();
-    let o = fms(&["check-proof", proof.to_str().unwrap(), "--origin", origin, "--public-key", &public]);
+    let check = |args: &[&std::path::Path]| {
+        let mut argv = vec!["check-proof", proof.to_str().unwrap(), "--log-key", args[0].to_str().unwrap()];
+        argv.extend(args.get(1).iter().flat_map(|w| ["--witnesses", w.to_str().unwrap()]));
+        fms(&argv)
+    };
+    let o = check(&[&vkey]);
     assert!(o.status.success() && text(&o).contains("record 1 is in fms.example/evidence's log of 1351 records"), "{}", text(&o));
 
     // Another key, another origin, a witness that never cosigned: refused.
-    let stranger = text(&fms(&["keygen", "--out", dir.join("key2").to_str().unwrap()]))
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("public key"))
-        .unwrap()
-        .trim()
-        .to_owned();
-    assert_eq!(fms(&["check-proof", proof.to_str().unwrap(), "--origin", origin, "--public-key", &stranger]).status.code(), Some(1));
-    assert_eq!(fms(&["check-proof", proof.to_str().unwrap(), "--origin", "other.example/log", "--public-key", &public]).status.code(), Some(1));
-    let witness = format!("witness.example={stranger}");
-    assert_eq!(fms(&["check-proof", proof.to_str().unwrap(), "--origin", origin, "--public-key", &public, "--witness", &witness]).status.code(), Some(1));
+    let made = |name: &str, origin: &str| {
+        assert!(keygen(&dir.join(name), origin).status.success());
+        dir.join(format!("{name}.vkey"))
+    };
+    let stranger = made("key2", origin);
+    assert_eq!(check(&[&stranger]).status.code(), Some(1));
+    assert_eq!(check(&[&made("key3", "other.example/log")]).status.code(), Some(1));
+    assert_eq!(check(&[&vkey, &made("key4", "witness.example")]).status.code(), Some(1));
+    // Two witnesses with keys of their own cosign the checkpoint; the quorum counts them.
+    let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(|l| format!("{l}\n")).collect();
+    let mut tree = Tree::default();
+    lines.iter().for_each(|l| tree.append(l.as_bytes()));
+    let log_keys: Vec<Vkey> = vec![std::fs::read_to_string(&vkey).unwrap().trim().parse().unwrap()];
+    let signed = std::fs::read_to_string(&note).unwrap();
+    let request = tree.witness_request(0, &Checkpoint::verify(&signed, &log_keys).unwrap()).unwrap();
+    let mut cosigned = signed.clone();
+    let mut names = String::new();
+    for name in ["agency.example", "auditor.example"] {
+        let mut witness = Witness::create(dir.join(name), name, SigningKey::generate().unwrap(), &log_keys).unwrap();
+        cosigned.push_str(witness.cosign(&request).unwrap().trim_end());
+        cosigned.push('\n');
+        writeln!(names, "{}", witness.vkey()).unwrap();
+        assert!(witness.cosign(&request).is_err(), "a witness remembers what it cosigned and refuses to start over");
+    }
+    let (both, three) = (dir.join("witnesses"), dir.join("three-witnesses"));
+    std::fs::write(&both, &names).unwrap();
+    std::fs::write(&three, names + &std::fs::read_to_string(dir.join("key4.vkey")).unwrap()).unwrap();
+    let cosigned_note = dir.join("cosigned.note");
+    std::fs::write(&cosigned_note, cosigned).unwrap();
+    let o = fms(&["prove", log.to_str().unwrap(), "--record", "1", "--checkpoint", cosigned_note.to_str().unwrap(), "--log-key", vkey.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", text(&o));
+    let witnessed = dir.join("witnessed.json");
+    std::fs::write(&witnessed, &o.stdout).unwrap();
+    let quorum = |keys: &std::path::Path, n: &str| {
+        let argv = ["check-proof", witnessed.to_str().unwrap(), "--log-key", vkey.to_str().unwrap(), "--witnesses", keys.to_str().unwrap(), "--quorum", n];
+        fms(&argv)
+    };
+    let o = quorum(&both, "2");
+    assert!(o.status.success() && text(&o).contains("cosigned by at least 2 of 2 witnesses"), "{}", text(&o));
+    assert!(quorum(&three, "2").status.success());
+    assert_eq!(quorum(&three, "3").status.code(), Some(1), "one of the three never cosigned");
+
+    // A file without a key trusts nobody.
+    let empty = dir.join("empty.vkey");
+    std::fs::write(&empty, "# none yet\n").unwrap();
+    let o = check(&[&empty]);
+    assert!(!o.status.success() && text(&o).contains("no verifier key"), "{}", text(&o));
 
     // A shorter copy of the log is not signed again.
     let short = dir.join("short.jsonl");
     std::fs::write(&short, std::fs::read_to_string(&log).unwrap().lines().take(1000).map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+    let emptied = dir.join("emptied");
+    std::fs::create_dir_all(&emptied).unwrap();
+    let o = fms(&["checkpoint", log.to_str().unwrap(), "--origin", origin, "--key", key.to_str().unwrap(), "--state", emptied.to_str().unwrap()]);
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("is empty; restore"), "an emptied state directory hides a rollback");
     let o = fms(&["checkpoint", short.to_str().unwrap(), "--origin", origin, "--key", key.to_str().unwrap(), "--state", state.to_str().unwrap()]);
     assert!(!o.status.success() && text(&o).contains("a shorter log is refused"), "{}", text(&o));
 }

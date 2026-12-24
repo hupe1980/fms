@@ -23,7 +23,7 @@ fn mixed_feeder() -> Result<MixedFeeder> {
 
 pub(super) fn example_engine() -> Result<Engine> {
     let feeder = mixed_feeder()?;
-    Ok(Engine::commissioned(Topology::new(feeder.grid)?, Commissioning::resolve(&feeder.connections)?, RuleSet::bk6_22_300())?)
+    Ok(Engine::commissioned(Topology::new(feeder.grid)?, Commissioning::resolve(&feeder.connections)?, RuleSet::current())?)
 }
 
 /// Replay the example up to its EMS decision, preserving measurement ages on the lab clock.

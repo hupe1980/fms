@@ -4,8 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { areas, audit, fmsd, reflows } from "./setup";
 
 const scenarios = [
   ["plant-response", "Measured response", "Retrieved"],
@@ -15,8 +15,7 @@ const scenarios = [
 
 for (const [scenario, outcome, retrieval] of scenarios) {
   test(`review the installed ${scenario} test and its original meter records`, async ({ page }) => {
-    const daemon = resolve("../../target/release", process.platform === "win32" ? "fmsd.exe" : "fmsd");
-    const server = spawn(daemon, ["serve", "--demo", scenario, "--port", "0"], {
+    const server = spawn(fmsd, ["serve", "--demo", scenario, "--port", "0"], {
       env: { ...process.env, FMS_REVIEW_TOKEN: "" },
       stdio: ["ignore", "ignore", "pipe"],
     });
@@ -39,7 +38,7 @@ for (const [scenario, outcome, retrieval] of scenarios) {
       const trace = page.getByRole("region", { name: "Plant response" });
       await expect(trace).toContainText("Before dispatch120 kW");
       const selector = trace.getByRole("combobox", { name: "Inspect timeline record" });
-      await selector.selectOption({ label: "10:02:30 · Baseline reading" });
+      await selector.selectOption({ label: "12:02:30 · Baseline reading" });
       await expect(trace.locator("[aria-live]")).toContainText("meter-2");
       await expect(trace.locator("[aria-live]")).toContainText("120 kW");
       const next = trace.getByRole("button", { name: "Next record" });
@@ -62,9 +61,9 @@ for (const [scenario, outcome, retrieval] of scenarios) {
       await scope.focus();
       await page.keyboard.press("Enter");
       await expect(page.locator(".plant-scope")).toContainText("PV-17-POI");
-      expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+      await reflows(page);
       if (scenario === "plant-response") {
-        const cases = page.getByRole("navigation", { name: "Compare demo cases" });
+        const cases = page.getByRole("group", { name: "Compare demo cases" });
         for (const [name, label] of [
           ["No response", "No measured response"],
           ["Missing readings", "Incomplete evidence"],
@@ -80,8 +79,7 @@ for (const [scenario, outcome, retrieval] of scenarios) {
         await expect(page.locator(".plant-result")).toContainText("Incomplete evidence");
         await page.goForward();
         await expect(page.locator(".plant-result")).toContainText("Measured response");
-        const audit = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-        expect(audit.violations.map((v) => v.id)).toEqual([]);
+        await audit(page);
         await page.getByRole("button", { name: "Copy case link" }).click();
         const pinned = await page.evaluate(() => navigator.clipboard.readText());
         expect(pinned).toMatch(/\/plant-check\?plant=PV-17&demo=response&sha256=[0-9a-f]{64}$/);
@@ -102,7 +100,7 @@ for (const [scenario, outcome, retrieval] of scenarios) {
         expect(
           await retrievalText.evaluate((node) => {
             const word = document.createRange();
-            word.selectNodeContents(node);
+            word.selectNodeContents(node.lastChild ?? node);
             return word.getClientRects().length;
           }),
         ).toBe(1);
@@ -122,14 +120,13 @@ for (const [scenario, outcome, retrieval] of scenarios) {
 test("choose a plant from the feeder and hand off a battery check by keyboard", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 820 });
   await page.goto(process.env.FMS_DEMO_URL ?? "");
-  const nav = page.getByRole("navigation", { name: "Operator workspace" });
   const evidenceReads: string[] = [];
   page.on("request", (req) => {
     if (new URL(req.url()).pathname === "/api/v1/plant-check") evidenceReads.push(req.url());
   });
-  await nav.getByRole("link", { name: "Plant reviews" }).press("Enter");
+  await (await areas(page)).getByRole("link", { name: "Plant reviews" }).press("Enter");
   await expect(page).toHaveTitle("Plant reviews · FMS");
-  const list = page.getByRole("navigation", { name: "Available plants" });
+  const list = page.getByRole("region", { name: "Available plants" });
   const search = list.getByRole("searchbox", { name: "Find a plant" });
   await expect(search).toBeFocused();
   await expect(list.getByRole("link")).toHaveCount(2);
@@ -143,9 +140,8 @@ test("choose a plant from the feeder and hand off a battery check by keyboard", 
     await expect(list.getByRole("link")).toHaveCount(1);
     await expect(list.getByRole("link")).toContainText("Hafen battery");
   }
-  const audit = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-  expect(audit.violations.map((v) => v.id)).toEqual([]);
-  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+  await audit(page);
+  await reflows(page);
   await search.fill("BESS-04");
   await expect(list.getByRole("link", { name: /Hafen battery/ })).toBeVisible();
   await page.keyboard.press("Tab");
@@ -153,14 +149,14 @@ test("choose a plant from the feeder and hand off a battery check by keyboard", 
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Hafen battery" })).toBeVisible();
   await expect(page.locator(".plant-summary")).toContainText("Charging setpoint−80 kW");
-  await expect(page.getByRole("navigation", { name: "Compare demo cases" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Compare demo cases" })).toHaveCount(0);
   await page.getByRole("button", { name: "Copy case link" }).click();
   const pinned = await page.evaluate(() => navigator.clipboard.readText());
   expect(pinned).toMatch(/plant=BESS-04&demo=response&sha256=[0-9a-f]{64}$/);
   await page.goBack();
   await expect(search).toHaveValue("BESS-04");
   await expect(list.getByRole("link", { name: /Hafen battery/ })).toBeFocused();
-  await page.getByRole("link", { name: /Network overview · A & B/ }).press("Enter");
+  await (await areas(page)).getByRole("link", { name: "Network overview" }).press("Enter");
   await expect(page).toHaveTitle("Network overview · A & B <Nord> · FMS");
   await page.goto(pinned);
   await expect(page.getByRole("heading", { name: "Hafen battery" })).toBeVisible();
@@ -189,8 +185,7 @@ test("reopen a private plant when two plants share a name", async ({ browser }) 
   evidence.plant.id = id;
   evidence.instruction.plant_id = id;
   await writeFile(copy, JSON.stringify(evidence));
-  const daemon = resolve("../../target/release", process.platform === "win32" ? "fmsd.exe" : "fmsd");
-  const server = spawn(daemon, ["serve", "--plant-check", source, "--plant-check", copy, "--port", "0"], {
+  const server = spawn(fmsd, ["serve", "--plant-check", source, "--plant-check", copy, "--port", "0"], {
     env: { ...process.env, FMS_REVIEW_TOKEN: "chooser-test" },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -205,13 +200,12 @@ test("reopen a private plant when two plants share a name", async ({ browser }) 
     if (!base) throw Error("Private plant desk did not announce its URL");
     const page = await context.newPage();
     await page.goto(base);
-    await page.locator(".plant-directory > summary").click();
-    const plants = page.getByRole("navigation", { name: "Available plants" });
+    const plants = page.getByRole("region", { name: "Available plants" });
     await expect(plants.getByRole("link", { name: /Linden solar park/ })).toHaveCount(2);
     await plants.getByRole("searchbox").fill(id);
     await plants.getByRole("link").click();
     await expect(page.locator(".plant-mast")).toContainText(id);
-    await expect(page.getByRole("navigation", { name: "Compare demo cases" })).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "Compare demo cases" })).toHaveCount(0);
     await page.getByRole("button", { name: "Copy case link" }).click();
     const link = new URL(await page.evaluate(() => navigator.clipboard.readText()));
     expect(link.searchParams.get("plant")).toBe(id);

@@ -78,31 +78,49 @@ fn balanced_days_keep_the_balanced_truth() {
     assert_eq!(unbalanced.with.congested_minutes, p.with.four_wire_minutes, "the day is judged phase by phase");
 }
 
-/// The station's per-phase currents name the asset and the fewest chargers to rotate; carried
-/// out on the four-wire truth without control, the rotation clears the asset.
+/// The plan names chargers that hang on the overloaded phase; carried out on the four-wire truth
+/// without control, it leaves no overload only one conductor sees.
 #[test]
-fn the_station_proposes_a_rotation_that_clears_the_overload_on_the_truth() {
-    use fms_core::phases::{Phase, Verdict};
+fn the_planned_rotation_clears_the_overload_on_the_truth() {
+    use fms_core::phases::{Phase, Verdict, assess, from_csv, to_csv};
+    use fms_core::rotation::{self, Outcome, Step};
     for seed in 1..=2 {
         let r = sim::phases(&day(), seed, None).unwrap();
-        let rotate: Vec<_> = r.station.iter().filter(|p| p.assessment.verdict == Verdict::Rotate).collect();
-        assert!(!rotate.is_empty(), "seed {seed}: no rotation proposed: {:?}", r.station);
-        for p in rotate {
-            let rot = p.assessment.rotation.as_ref().unwrap();
-            assert_eq!(rot.from, Phase::L1, "the installers' phase");
-            let check = p.check.as_ref().unwrap();
-            assert_eq!(check.moved.len(), rot.moved());
-            assert!(check.clears(), "seed {seed} {}: {:?}", p.assessment.asset, check.after);
+        assert!(r.station.iter().any(|a| a.verdict == Verdict::Rotate), "seed {seed}: no rotation needed: {:?}", r.station);
+        let check = r.rotation.as_ref().unwrap();
+        for p in &check.plan {
+            let Step::Move { moves, peak_percent_after } = &p.step else { panic!("seed {seed}: every phase is measured: {p:?}") };
+            assert!(!moves.is_empty() && *peak_percent_after <= 95.0);
+            for m in moves {
+                let c = r.chargers.iter().find(|c| c.id == m.charger).unwrap();
+                assert_eq!((m.from, c.measured.as_ref().unwrap().phase), (Phase::L1, Phase::L1), "the installers' phase");
+                assert!(c.assets.contains(&p.asset), "{c:?}");
+            }
         }
-        // What the station reported reads back as the same assessments.
-        let again: Vec<_> = r.readings.iter().map(|s| fms_core::phases::assess(s, 0.9, 0.05)).collect();
-        assert_eq!(again, r.station.iter().map(|p| p.assessment.clone()).collect::<Vec<_>>());
+        assert!(check.clears(), "seed {seed}: {:?}", check.after);
+        // What the station reported reads back as the same assessments and the same plan.
+        let again: Vec<_> = r.readings.iter().map(|s| assess(s, 0.9, 0.05)).collect();
+        assert_eq!(again, r.station);
+        let read = from_csv(&to_csv(&r.readings)).unwrap();
+        let chargers = rotation::chargers_from_csv(&rotation::chargers_to_csv(&r.chargers)).unwrap();
+        assert_eq!(rotation::plan(&read, &chargers, 0.9, 0.05).unwrap(), check.plan);
+
+        // The same evening a week later, after the move: the check calls it cleared.
+        let week = jiff::SignedDuration::from_hours(7 * 24);
+        for (before, after) in r.readings.iter().zip(&check.readings) {
+            let mut both = before.clone();
+            both.readings.extend(after.readings.iter().map(|x| fms_core::phases::Reading { at: x.at + week, amps: x.amps }));
+            let moved_at = after.readings[0].at + week;
+            let e = rotation::effect(&both, moved_at, 0.9, 0.05).unwrap();
+            let rotated = check.plan.iter().any(|p| p.asset == before.asset);
+            assert_eq!(e.outcome, if rotated { Outcome::Cleared } else { Outcome::NothingToClear }, "seed {seed}: {e:?}");
+        }
     }
 }
 
-/// The negative control proposes nothing: no conductor is above its rating.
+/// The negative control plans nothing: no conductor is above its rating.
 #[test]
-fn the_symmetric_control_proposes_no_rotation() {
+fn the_symmetric_control_plans_no_rotation() {
     let r = sim::phases(&day(), 1, Some(Unbalance::SYMMETRIC)).unwrap();
-    assert!(r.station.iter().all(|p| p.assessment.rotation.is_none() && p.check.is_none()), "{:?}", r.station);
+    assert!(r.rotation.is_none() && r.station.iter().all(|a| a.rotation.is_none()), "{:?}", r.station);
 }

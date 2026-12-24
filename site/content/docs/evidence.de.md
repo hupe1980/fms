@@ -1,9 +1,10 @@
 +++
 title = "Nachweis"
 description = "Das hashverkettete Nachweisprotokoll prüfen, Begrenzungen eines Anschlusses erklären, Maßnahmen nach BK6-22-300 dokumentieren, einen Berichtsmonat prüfen."
-weight = 15
+weight = 16
 
 [extra]
+seo_title = "Nachweisprotokoll und Maßnahmendokumentation nach § 14a EnWG"
 group = "operate"
 +++
 
@@ -48,6 +49,11 @@ nötige Änderung der Spannung in p.u. bei Spannungsentlastung. Bleibt ein Knote
 zulässigen Reduzierungen unter seiner harten Spannungsuntergrenze, hält ein Alarm
 `voltage-shortfall` die verbleibende Lücke als `missing_pu` fest.
 
+Zu jeder Meldung über das Netz oder einen Messwert gibt es eine zweite, die sie beendet, etwa `feed-in` und
+`feed-in-cleared`. So sagt das Protokoll auch, wie lange er dauerte. `voltage-band` trägt die
+zugrunde liegende Schätzung, den Knoten und die Phase; die Meldung stammt aus dem Messwert der
+Sammelschiene, und keine Begrenzung bezieht sich auf sie.
+
 ## Einen Datensatz beweisen {#prove-one-record}
 
 Fragt ein Kunde nach seiner Begrenzung oder die Regulierungsbehörde nach einer Maßnahme, braucht
@@ -89,20 +95,23 @@ Anschluss-IDs von Nachbarn. Geben Sie den Beweis einer Begrenzung weiter wie den
 Einen bloßen Baumkopf hinterlegen Sie auf einem Weg Ihrer Wahl: datierter Brief, Ticket,
 Einschreiben. Ein signierter Checkpoint trägt den Nachweis seiner Herkunft selbst. Er ist ein
 [C2SP-Checkpoint](https://c2sp.org/tlog-checkpoint), das Format der Prüfsummendatenbank von Go
-und von Sigstore, mit Ed25519 signiert über [factlog](https://crates.io/crates/factlog):
+und von Sigstore, signiert über [factlog](https://crates.io/crates/factlog) mit ML-DSA-44, das auch
+Quantencomputern standhält, und mit Ed25519:
 
 ```console
-$ fms keygen --out evidence.key
-✓ wrote the signing key to evidence.key; keep it off the log's backups
-  public key  60dacde5…
+$ fms keygen --out evidence.key --origin fms.example-dso.de/evidence
+✓ signing key   evidence.key  secret; keep it off the log's backups
+✓ verifier key  evidence.key.vkey  ML-DSA-44; publish it
+  For a verifier that cannot check ML-DSA-44 yet, the Ed25519 key of the same log:
+  fms.example-dso.de/evidence+9ac752d9+AbVclUtc…
 $ fms checkpoint evidence.jsonl --origin fms.example-dso.de/evidence --key evidence.key --state checkpoints/ > checkpoint.note
 ✓ signed 1351 records as fms.example-dso.de/evidence (new publisher state)
-$ fms prove evidence.jsonl --record 1 --checkpoint checkpoint.note --origin fms.example-dso.de/evidence --public-key 60dacde5… > limit.json
-$ fms check-proof limit.json --origin fms.example-dso.de/evidence --public-key 60dacde5…
+$ fms prove evidence.jsonl --record 1 --checkpoint checkpoint.note --log-key evidence.key.vkey > limit.proof
+$ fms check-proof limit.proof --log-key evidence.key.vkey
 ✓ record 1 is in fms.example-dso.de/evidence's log of 1351 records, as signed
 ```
 
-Veröffentlichen Sie Origin und öffentlichen Schlüssel einmal, auf Ihrer Website oder im
+Veröffentlichen Sie den Prüfschlüssel einmal, auf Ihrer Website oder im
 Kundenvertrag. Mehr braucht der Empfänger nicht. Der Beweis ist ein standardisierter
 [C2SP-Detached-Proof](https://c2sp.org/tlog-proof), der den Checkpoint enthält.
 
@@ -112,7 +121,7 @@ Kundenvertrag. Mehr braucht der Empfänger nicht. Der Beweis ist ein standardisi
   eines alten Protokolls nicht auch die Erinnerung daran wiederherstellt.
 - **Zeugen.** Unabhängige [Zeugen](https://c2sp.org/tlog-cosignature) zeichnen einen Checkpoint
   nur gegen, wenn er den zuletzt gesehenen fortsetzt; zwei verschiedene Protokolle unter einem
-  Schlüssel fallen so auf. Mit `--witness NAME=PUBLIC_KEY` (wiederholbar, mit `--quorum N`)
+  Schlüssel fallen so auf. Mit `--witnesses DATEI` (je Zeile ein Prüfschlüssel, mit `--quorum N`)
   verlangt `check-proof` ihre Gegenzeichnung.
 
 ## Dokumentation für einen Anschluss {#documentation-for-one-connection}
@@ -164,7 +173,7 @@ fms publish document --manifest day/reporting-month.json --out day/measures.md
 ### M001 · 14.10.2026 18:10 – 14.10.2026 22:45 · netzorientiert · Auslastung von L4-01
 
 Anlass: Schätzwert 177,8 kW (σ 1,8) gegen Grenze 171,0 kW; benötigte Entlastung 15,4 kW.
-Regelwerk bk6-22-300/netzorientiert; 9 Messwerte; Nachweis #1.
+Regelwerk bk6-22-300/netzorientiert/fnn-2025-03; 9 Messwerte; Nachweis #1.
 
 | Steuerbare Ressource | SR-ID | tiefste Grenze | Mindestleistung | installiert | Intensität | von | bis | Dauer |
 | H401a | – | 7,6 kW | 7,6 kW | 19,0 kW | 60,2 % | 14.10.2026 18:10 | 14.10.2026 22:45 | 4,58 h |

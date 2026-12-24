@@ -4,6 +4,7 @@ description = "How FMS turns measurements into a grid state, limits controllable
 weight = 2
 
 [extra]
+seo_title = "How § 14a grid-oriented control works"
 group = "start"
 +++
 

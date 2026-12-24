@@ -2,6 +2,7 @@
 
 mod bench;
 mod forecast;
+mod four_wire;
 mod proof;
 mod publication;
 mod rotation;
@@ -79,14 +80,11 @@ enum Cmd {
         #[arg(long, value_name = "SIZE")]
         extends: Option<u64>,
         /// Prove the record in this signed checkpoint (from `fms checkpoint`): a C2SP proof.
-        #[arg(long, value_name = "NOTE", requires_all = ["origin", "public_key"])]
+        #[arg(long, value_name = "NOTE", requires = "log_key")]
         checkpoint: Option<PathBuf>,
-        /// The checkpoint's origin.
-        #[arg(long)]
-        origin: Option<String>,
-        /// The log's public key (hex), as `fms keygen` printed it.
-        #[arg(long)]
-        public_key: Option<String>,
+        /// The log's verifier key file, as `fms keygen` wrote it (`KEY.vkey`).
+        #[arg(long, value_name = "VKEY_FILE", requires = "checkpoint")]
+        log_key: Option<PathBuf>,
     },
     /// Check a proof from `fms prove` offline, against what you trust from elsewhere; exit 1 if it fails.
     CheckProof {
@@ -98,24 +96,25 @@ enum Cmd {
         /// For a consistency proof: the earlier tree head.
         #[arg(long, value_name = "SIZE:ROOT", requires = "head")]
         old: Option<fms_core::transparency::TreeHead>,
-        /// For a signed proof: the log's origin.
-        #[arg(long, requires = "public_key")]
-        origin: Option<String>,
-        /// For a signed proof: the log's public key (hex).
-        #[arg(long, requires = "origin")]
-        public_key: Option<String>,
-        /// A witness that must have cosigned, `NAME=PUBLIC_KEY`; repeat for several.
-        #[arg(long = "witness", requires = "origin")]
-        witnesses: Vec<String>,
+        /// For a signed proof: the log's verifier keys, one C2SP vkey a line; each must have signed.
+        #[arg(long, value_name = "VKEY_FILE")]
+        log_key: Option<PathBuf>,
+        /// The witnesses' verifier keys, one C2SP vkey a line.
+        #[arg(long, value_name = "VKEY_FILE", requires = "log_key")]
+        witnesses: Option<PathBuf>,
         /// How many of the witnesses must have cosigned (default: all).
         #[arg(long, requires = "witnesses")]
         quorum: Option<usize>,
     },
-    /// Make an Ed25519 signing key for checkpoints; print its public key.
+    /// Make a signing key for checkpoints and, beside it as `KEY.vkey`, the post-quantum
+    /// verifier key (ML-DSA-44) to publish.
     Keygen {
         /// Where to write the secret key (never overwritten; mode 0600).
-        #[arg(long)]
+        #[arg(long, value_name = "KEY")]
         out: PathBuf,
+        /// The log's name in its checkpoints, e.g. `fms.example-dso.de/evidence`.
+        #[arg(long)]
+        origin: String,
     },
     /// Sign the log's tree head as a C2SP checkpoint and print it. The state directory remembers
     /// the last one and refuses a log that is shorter or rewritten.
@@ -157,20 +156,29 @@ enum Cmd {
         #[arg(long)]
         measured_at: Option<String>,
     },
-    /// Propose the phase rotation that clears an overload only one conductor sees, from a
-    /// station's per-phase currents (Ziff. 7.1 c, Netzoptimierung). Exit 1 if an asset needs a
-    /// measure.
+    /// Clear an overload only one conductor sees by moving chargers to another phase (Ziff. 7.1 c,
+    /// Netzoptimierung), from a station's per-phase currents: how many; with --chargers which ones,
+    /// or which to measure first; with --moved-at whether it helped. Exit 1 if there is something
+    /// left to do.
     Rotation {
         /// CSV `timestamp_utc,station,asset,rated_a,i_l1_a,i_l2_a,i_l3_a` (`fms bench phases --export` writes one).
         file: PathBuf,
+        /// The charger register: CSV
+        /// `charger,station,assets,conductors,amps,phase,measured_by,measured_on,measured_with`,
+        /// the last four empty until somebody measured.
+        #[arg(long, conflicts_with = "moved_at")]
+        chargers: Option<PathBuf>,
+        /// When the last charger was moved: compare the currents before and after.
+        #[arg(long, value_name = "TIMESTAMP")]
+        moved_at: Option<jiff::Timestamp>,
         /// Output format.
         #[arg(long, value_enum, default_value_t = rotation::Format::Text)]
         format: rotation::Format,
         /// The share of the rating at which the balanced view acts (FNN Hinweis 2c; BK6-22-300's rule set: 0.9).
-        #[arg(long, default_value_t = RuleSet::bk6_22_300().trigger)]
+        #[arg(long, default_value_t = RuleSet::current().trigger)]
         trigger: f64,
     },
-    /// Measure the estimator against an AC power flow (FNN Hinweis Netzzustandsermittlung §6).
+    /// Measure fms against physics, measured feeders and other methods.
     #[command(subcommand)]
     Bench(bench::Command),
     /// Check an SR-ID (steuerbare Ressource) and its check digit.
@@ -343,7 +351,7 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
                 failsafe_for: jiff::SignedDuration::from_hours(2),
                 fuse: Kw(100.0),
             };
-            let rules = RuleSet::bk6_22_300();
+            let rules = RuleSet::current();
             let steuve = c.steuve(on);
             for s in &steuve {
                 println!("  {} {:<18} {}", st.good("●"), s.id, st.dim(&format!("{} · {:.1} kW", s.kind.label(), s.nominal.0)));
@@ -360,14 +368,11 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Prove { log, record, extends, checkpoint, origin, public_key } => {
-            let signed = checkpoint.as_deref().zip(origin.as_deref()).zip(public_key.as_deref()).map(|((c, o), k)| (c, o, k));
-            proof::prove(&log, record, extends, signed)
+        Cmd::Prove { log, record, extends, checkpoint, log_key } => proof::prove(&log, record, extends, checkpoint.as_deref().zip(log_key.as_deref())),
+        Cmd::CheckProof { proof: file, head, old, log_key, witnesses, quorum } => {
+            proof::check(&file, &proof::Trust { head, old, log_key, witnesses, quorum }, st)
         }
-        Cmd::CheckProof { proof: file, head, old, origin, public_key, witnesses, quorum } => {
-            proof::check(&file, &proof::Trust { head, old, origin, public_key, witnesses, quorum }, st)
-        }
-        Cmd::Keygen { out } => proof::keygen(&out, st),
+        Cmd::Keygen { out, origin } => proof::keygen(&out, &origin, st),
         Cmd::Checkpoint { log, origin, key, state } => proof::checkpoint(&log, &origin, &key, &state, st),
         Cmd::Verify { log, expect_head, anchor } => {
             let text = read(&log)?;
@@ -401,7 +406,7 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
             }
         }
         Cmd::Publish(action) => publication::run(action).map_err(|e| e.to_string()),
-        Cmd::Rotation { file, format, trigger } => rotation::run(&file, format, trigger, st),
+        Cmd::Rotation { file, chargers, moved_at, format, trigger } => rotation::run(&file, chargers.as_deref(), moved_at, format, trigger, st),
         Cmd::Timing { log, json, page, measured_at } => {
             let l = Log::from_jsonl(&read(&log)?).map_err(|b| format!("evidence log broken at {b}"))?;
             let t = timing::timing(&l);

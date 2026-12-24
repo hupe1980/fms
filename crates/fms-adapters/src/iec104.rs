@@ -1,7 +1,8 @@
-//! Receive commissioned IEC 60870-5-104 active-power measurements for a shadow feeder, in
+//! Receive commissioned IEC 60870-5-104 active power and busbar voltage for a shadow feeder, in
 //! plaintext from a protected local forward or over IEC 62351-3 mutual TLS. Receive only: this
 //! module never sends a command to a station.
 use fms_core::{
+    phases::Phase,
     prelude::{Kw, Reading},
     state::Measurement,
 };
@@ -49,11 +50,13 @@ pub struct PointBinding {
     pub target: Target,
     /// Engineering unit reported by the RTU.
     pub unit: Unit,
-    /// Sign convention reported by the RTU.
-    pub direction: Direction,
+    /// Sign convention reported by the RTU: required for a power, refused for a voltage, which
+    /// has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
 }
 
-/// Where the meter observes net active power.
+/// What the point measures: net active power, or for `busbar` a voltage.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum Target {
@@ -61,10 +64,12 @@ pub enum Target {
     Asset(String),
     /// Electrical premises ID.
     Connection(String),
+    /// Phase-to-neutral voltage of this phase at the station's low-voltage busbar.
+    Busbar(Phase),
 }
 
-/// Active-power unit agreed at commissioning.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+/// Unit agreed at commissioning: a power, or volts for a busbar point.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum Unit {
     /// Watts.
     W,
@@ -74,6 +79,8 @@ pub enum Unit {
     /// Megawatts.
     #[serde(rename = "MW")]
     Mw,
+    /// Volts, phase to neutral.
+    V,
 }
 
 /// Positive direction on the wire.
@@ -97,9 +104,16 @@ impl PointMap {
         let mut addresses = BTreeSet::new();
         let mut targets = BTreeSet::new();
         for p in &self.points {
-            let (Target::Asset(name) | Target::Connection(name)) = &p.target;
-            if p.ca == 0 || p.ca == u16::MAX || p.ioa > 0xff_ffff || !valid_name(name) {
+            let named = match &p.target {
+                Target::Asset(name) | Target::Connection(name) => valid_name(name),
+                Target::Busbar(_) => true,
+            };
+            if p.ca == 0 || p.ca == u16::MAX || p.ioa > 0xff_ffff || !named {
                 return Err(format!("invalid commissioned point CA {} IOA {}", p.ca, p.ioa));
+            }
+            let voltage = matches!(p.target, Target::Busbar(_));
+            if voltage != (p.unit == Unit::V) || voltage == p.direction.is_some() {
+                return Err(format!("CA {} IOA {}: a busbar point has unit V and no direction, a power point has W, kW or MW and a direction", p.ca, p.ioa));
             }
             if !addresses.insert((p.ca, p.ioa)) || !targets.insert(&p.target) {
                 return Err(format!("duplicate address or target at CA {} IOA {}", p.ca, p.ioa));
@@ -124,16 +138,16 @@ impl PointMap {
             Value::Float(m) => Some(m),
             _ => None,
         };
-        let kw = binding.zip(measured.as_ref()).and_then(|(p, m)| {
+        let value = binding.zip(measured.as_ref()).and_then(|(p, m)| {
             let factor = match p.unit {
                 Unit::W => 0.001,
-                Unit::Kw => 1.0,
+                Unit::Kw | Unit::V => 1.0,
                 Unit::Mw => 1000.0,
             };
             let v = f64::from(m.value) * factor;
             v.is_finite().then_some(match p.direction {
-                Direction::ImportPositive => v,
-                Direction::ExportPositive => -v,
+                Some(Direction::ExportPositive) => -v,
+                Some(Direction::ImportPositive) | None => v,
             })
         });
         let quality = if binding.is_none() {
@@ -148,7 +162,7 @@ impl PointMap {
             "invalid-time"
         } else if at.is_some_and(|t| t > arrived_at) {
             "future-time"
-        } else if kw.is_none() {
+        } else if value.is_none() {
             "nonfinite-value"
         } else {
             "good"
@@ -159,7 +173,7 @@ impl PointMap {
         {
             quality = format!("bad-quality 0x{:02X} ({})", bad.quality.bits(), bad.quality);
         }
-        Observation { ca, ioa, at, arrived_at, kw, admitted: quality == "good", quality, target: binding.map(|p| p.target.clone()) }
+        Observation { ca, ioa, at, arrived_at, value, admitted: quality == "good", quality, target: binding.map(|p| p.target.clone()) }
     }
 }
 
@@ -174,8 +188,8 @@ pub struct Observation {
     pub at: Option<Timestamp>,
     /// Local time when the receiver read the event.
     pub arrived_at: Timestamp,
-    /// Net import in kW when the value could be mapped and converted.
-    pub kw: Option<f64>,
+    /// Net import in kW, or volts for a busbar point, when the value could be mapped and converted.
+    pub value: Option<f64>,
     /// Wire quality or diagnostic explaining exclusion.
     pub quality: String,
     /// Commissioned destination for this address.
@@ -185,15 +199,16 @@ pub struct Observation {
 }
 
 impl Observation {
-    /// Return a sample of net import suitable for the engine's independent plausibility and freshness checks.
+    /// Return a sample suitable for the engine's independent plausibility and freshness checks.
     pub fn measurement(&self, source: &str) -> Option<Measurement> {
         if !self.admitted {
             return None;
         }
-        let total = Kw(self.kw?);
+        let value = self.value?;
         let reading = match self.target.as_ref()? {
-            Target::Asset(id) => Reading::Asset { asset: id.clone(), total },
-            Target::Connection(id) => Reading::Connection { connection: id.as_str().into(), total, steuve: None },
+            Target::Asset(id) => Reading::Asset { asset: id.clone(), total: Kw(value) },
+            Target::Connection(id) => Reading::Connection { connection: id.as_str().into(), total: Kw(value), steuve: None },
+            Target::Busbar(phase) => Reading::Busbar { phase: *phase, volts: value },
         };
         Some(Measurement { source: source.into(), at: self.at?, reading })
     }
@@ -293,7 +308,7 @@ mod tests {
             topology_revision: "v1".into(),
             source: "rtu-T1".into(),
             time_zone: TimeZone::Utc,
-            points: vec![PointBinding { ca: 1, ioa: 100, target: Target::Asset("T1".into()), unit: Unit::W, direction: Direction::ExportPositive }],
+            points: vec![PointBinding { ca: 1, ioa: 100, target: Target::Asset("T1".into()), unit: Unit::W, direction: Some(Direction::ExportPositive) }],
         }
     }
 
@@ -335,6 +350,27 @@ mod tests {
         assert_eq!(m.source, "rtu-T1");
         assert_eq!(m.at, at);
         assert_eq!(m.reading, Reading::Asset { asset: "T1".into(), total: Kw(7.5) });
+        Ok(())
+    }
+
+    #[test]
+    fn a_busbar_point_is_a_voltage_without_a_direction() -> Result<()> {
+        let read = |unit: &str, direction: &str| -> Result<PointMap> {
+            let point = format!(r#"{{"ca":1,"ioa":100,"target":{{"busbar":"L2"}},"unit":"{unit}"{direction}}}"#);
+            Ok(serde_json::from_str(&format!(r#"{{"feeder":"West","topology_revision":"v1","source":"rtu","points":[{point}]}}"#))?)
+        };
+        let map = read("V", "")?;
+        map.validate()?;
+        let at = "2026-01-15T17:00:00Z".parse()?;
+        let m = map.observe(point(at)?, at).measurement("rtu").ok_or("not admitted")?;
+        assert_eq!(m.reading, Reading::Busbar { phase: Phase::L2, volts: -7500.0 }, "the engine judges the value");
+        assert!(read("kW", "")?.validate().is_err(), "a voltage in kW");
+        assert!(read("V", r#","direction":"import-positive""#)?.validate().is_err(), "a voltage has no direction");
+        let mut power = self::map();
+        for p in &mut power.points {
+            p.direction = None;
+        }
+        assert!(power.validate().is_err(), "a power without its sign convention");
         Ok(())
     }
 

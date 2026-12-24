@@ -38,12 +38,12 @@ fmsd serve --bundle elm.json --port 0
 ```
 
 Öffnen Sie die ausgegebene Adresse und melden Sie sich als `operator` mit dem Wert von
-`FMS_REVIEW_TOKEN` an. Geben Sie unter **Network overview** im Feld **Find a line or node**
+`FMS_REVIEW_TOKEN` an. Geben Sie unter **Netzübersicht** im Feld **Leitung oder Knoten finden**
 **Orchard cable** ein und drücken Sie Enter. **Orchard junction** zeigt die ankommende
 90-kW-Leitung, die ursprünglichen Kennungen von Leitung und Knoten und den Versorgungspfad zum
 Transformator. Die Suche akzeptiert auch eine ursprüngliche mRID; passt ein Name auf mehrere
-Zweige, prüfen Sie die Kennungen und wählen Sie den gemeinten. **Master data** zeigt null
-Anschlussobjekte. **Configuration** nennt die importierte Revision.
+Zweige, prüfen Sie die Kennungen und wählen Sie den gemeinten. **Stammdaten** zeigt null
+Anschlussobjekte. **Konfiguration** nennt die importierte Revision.
 
 ![Orchard junction im importierten Strang Elm ausgewählt. Der geöffnete Versorgungspfad verbindet den Transformator mit Orchard cable, mit dem Bemessungswert von 90 kW und beiden ursprünglichen Betriebsmittelkennungen in den Details.](../../../images/cim-feeder.png)
 
@@ -58,8 +58,8 @@ fmsd example cim-locations --out elm-gl.xml
 fmsd import-cim --model elm.xml --locations elm-gl.xml --bindings bindings.json --out elm-map.json
 ```
 
-Der Bericht ergänzt `"placed": 3` und den `locations_sha256` des Dokuments. Im Desk öffnet sich
-das Feld **Selected node** auf **Map**; **Schematic** schaltet zurück. Der Versorgungspfad des
+Der Bericht ergänzt `"placed": 3` und den `locations_sha256` des Dokuments. Der Desk öffnet die
+Netzübersicht auf **Karte**, neben dem Feld **Ausgewählter Knoten**; **Schema** schaltet zurück. Der Versorgungspfad des
 gewählten Knotens ist in beiden Ansichten hervorgehoben.
 
 | Regel | Warum |

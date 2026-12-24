@@ -4,6 +4,7 @@ description = "Wie das FMS eine Reduzierung nach § 14a mit einer benannten Auft
 weight = 31
 
 [extra]
+seo_title = "Wie eine Reduzierung nach § 14a verteilt und freigegeben wird"
 group = "engine"
 +++
 
@@ -49,7 +50,7 @@ Netzbetreiber, und das Bundle benennt ihn:
 Jeder andere Rückfallpunkt als `mindestleistung` wird beim Laden des Bundles abgewiesen. Bei einer
 anderen als der Standardregel nennt jede Begrenzung sie in ihrer Begründung
 (`kalai-smorodinsky/mindestleistung→demand@2026-12-12`), `fmsd commission` weist sie aus, und
-**Why this limit?** sagt, welche Regel die Reduzierung verteilt hat.
+**Warum diese Begrenzung?** sagt, welche Regel die Reduzierung verteilt hat.
 
 ## Schrittweise zurück {#back-step-by-step}
 
@@ -84,7 +85,7 @@ aufgezeichnet.
 
 Jeder Befehl trägt seine Begründung: die Auslöseschwelle, Schätzung und Grenzwert des
 Betriebsmittels, die benötigte Entlastung, die Eingaben hinter der Schätzung und die
-Mindestleistung mit ihrer Fundstelle. **Why this limit?** im Desk,
+Mindestleistung mit ihrer Fundstelle. **Warum diese Begrenzung?** im Desk,
 `GET /api/v1/incidents/{id}/explanation` und das MCP-Werkzeug `explain_limit` lesen sie auf Deutsch
 und Englisch zurück; sie berechnen sie nie neu.
 [Nachlesen, warum eine Begrenzung gesetzt wurde](@/docs/operator.de.md#read-why-a-limit-was-set)

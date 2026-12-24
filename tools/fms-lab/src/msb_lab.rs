@@ -485,10 +485,12 @@ mod commissioned {
         let order = Order::new(event, &c, at)?;
         let sender = Sender::new(&config)?.with_backoff(Duration::from_millis(200));
         let mut receipts = Vec::new();
-        let stage = sender.send(&order, &Timestamp::now, &mut |r| receipts.push(r)).await;
+        let stage = sender.send(&order, 1, &Timestamp::now, &mut |r| receipts.push(r)).await;
         assert_eq!(stage, Stage::Accepted, "{receipts:?}");
         for expected in ["Preliminary", "Succeeded"] {
-            let answer = tokio::time::timeout(Duration::from_secs(5), answers.recv()).await?.ok_or("callback receiver closed")?;
+            let received = tokio::time::timeout(Duration::from_secs(5), answers.recv()).await?.ok_or("callback receiver closed")?;
+            let answer = received.answer;
+            let _ = received.kept.send(());
             // Signed by the peer's content-signing certificate, and naming the first transaction
             // even when a retry was accepted (API guideline 1.0b § 3.4.1).
             assert_eq!(answer.reference, order.transaction(), "{answer:?}");

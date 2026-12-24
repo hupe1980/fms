@@ -18,6 +18,7 @@ use crate::curtail::{Curtailment, Utopia};
 use crate::dispatch::{Delivery, State, Tracker, Transition};
 use crate::grid::{AssetRef, Topology};
 use crate::model::{Connection, ConnectionId, ControlMode, NodeId};
+use crate::phases::Phase;
 use crate::rules::{Regime, RuleSet};
 use crate::state::{self, Congestion, CongestionKind, Determination, Estimate, Measurement, MeteringSetup, Profile, Quality, Reading, Rejection, Snapshot};
 use crate::time::local_date;
@@ -97,6 +98,24 @@ pub enum Alarm {
         /// Node identified by the original alarm.
         node: NodeId,
     },
+    /// With the busbar as the station measured it, this node leaves the ±10 % customers are owed
+    /// ([`state::VOLTAGE_BAND`]). For the operator: the cause may lie in the medium-voltage grid
+    /// or the transformer tap, and no limit rests on it.
+    VoltageBand {
+        /// Below or above the band.
+        side: BandSide,
+        /// The worst node.
+        node: NodeId,
+        /// The worst phase at the busbar.
+        phase: Phase,
+        /// The voltage there, p.u. of nominal.
+        estimate: Estimate,
+    },
+    /// Every node is back inside the band on this side.
+    VoltageBandCleared {
+        /// The side.
+        side: BandSide,
+    },
     /// No fresh measurement at all. Recorded by fms before 0.10; newer logs record [`Alarm::NotDeterminable`].
     StaleData,
     /// Fresh data again. Recorded by fms before 0.10; newer logs record [`Alarm::Determinable`].
@@ -134,6 +153,11 @@ pub enum Alarm {
         /// Asset.
         asset: String,
     },
+    /// The feed-in on this asset is back below its rating.
+    FeedInCleared {
+        /// Asset.
+        asset: String,
+    },
     /// The Steuerbox refused a command.
     Refused {
         /// Resource.
@@ -146,9 +170,24 @@ pub enum Alarm {
     Inconsistent {
         /// The measurement's source.
         source: String,
-        /// Consecutive cycles it was refused.
+        /// Consecutive cycles with a refused reading, not counting cycles without a new one.
         cycles: u32,
     },
+    /// The station delivers readings that agree with everything else again.
+    InconsistentCleared {
+        /// The measurement's source.
+        source: String,
+    },
+}
+
+/// Which edge of the voltage band.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BandSide {
+    /// Below −10 %.
+    Low,
+    /// Above +10 %.
+    High,
 }
 
 /// What comes out. Every variant is an evidence record.
@@ -252,6 +291,9 @@ pub struct Engine {
     curtailment: Curtailment,
     meters: BTreeMap<ConnectionId, Measurement>,
     assets: BTreeMap<String, Measurement>,
+    busbar: BTreeMap<Phase, Measurement>,
+    /// Sides of the voltage band with an open alarm.
+    off_band: BTreeSet<BandSide>,
     profiles: BTreeMap<ConnectionId, Profile>,
     tracker: Tracker,
     operator_held: BTreeSet<ConnectionId>,
@@ -263,7 +305,10 @@ pub struct Engine {
     inactive: bool,
     shortfall: BTreeSet<ShortfallSite>,
     /// Consecutive bad-data refusals per source.
-    bad_data: BTreeMap<String, u32>,
+    /// Per source: cycles with a refused value, and the assets still without an accepted one.
+    bad_data: BTreeMap<String, (u32, BTreeSet<String>)>,
+    /// Assets whose feed-in is above their rating.
+    feed_in: BTreeSet<String>,
     /// Depth and last restore step per thermal asset. `None` is the feeder-wide voltage controller.
     controllers: BTreeMap<Option<AssetRef>, (f64, Timestamp)>,
     voltage_node: Option<NodeId>,
@@ -298,6 +343,8 @@ impl Engine {
             curtailment: Curtailment::default(),
             meters: BTreeMap::new(),
             assets: BTreeMap::new(),
+            busbar: BTreeMap::new(),
+            off_band: BTreeSet::new(),
             profiles: BTreeMap::new(),
             tracker,
             operator_held: BTreeSet::new(),
@@ -308,6 +355,7 @@ impl Engine {
             inactive: false,
             shortfall: BTreeSet::new(),
             bad_data: BTreeMap::new(),
+            feed_in: BTreeSet::new(),
             controllers: BTreeMap::new(),
             voltage_node: None,
             view: CycleView::default(),
@@ -411,6 +459,9 @@ impl Engine {
             ReadingTarget::Asset(id) if self.assets.get(id).is_some_and(matches) => {
                 self.assets.remove(id);
             }
+            ReadingTarget::Busbar(phase) if self.busbar.get(phase).is_some_and(matches) => {
+                self.busbar.remove(phase);
+            }
             _ => {}
         }
     }
@@ -438,6 +489,14 @@ impl Engine {
                             }
                             if self.assets.get(asset).is_none_or(|old| old.at <= m.at) {
                                 self.assets.insert(asset.clone(), m);
+                            }
+                        }
+                        Reading::Busbar { phase, volts } => {
+                            // Half of nominal is a fault, twice as much a wrong unit or a phase-to-phase value.
+                            if !(0.5..1.5).contains(&(volts / state::nominal_volts(&self.topo))) {
+                                out.push(Output::Rejected { input: InputRef::from_reading(&m.source, m.at, &m.reading), reason: Rejection::Implausible });
+                            } else if self.busbar.get(phase).is_none_or(|old| old.at <= m.at) {
+                                self.busbar.insert(*phase, m);
                             }
                         }
                     }
@@ -613,6 +672,7 @@ impl Engine {
             connections: &self.conns,
             meters: &self.meters,
             assets: &self.assets,
+            busbar: &self.busbar,
             profiles: &self.profiles,
             rules: &self.rules,
         };
@@ -622,16 +682,30 @@ impl Engine {
         for state::RejectedAsset { asset, source, at, reason } in rejected {
             // A refused value is dropped, so it is refused once, not on every cycle it stays fresh.
             self.assets.remove(&asset);
-            if matches!(reason, Rejection::BadData { .. }) && refused_now.insert(source.clone()) {
-                let n = self.bad_data.entry(source.clone()).or_insert(0);
-                *n += 1;
-                if *n == 2 {
-                    out.push(Output::Alarm(Alarm::Inconsistent { source: source.clone(), cycles: *n }));
+            if matches!(reason, Rejection::BadData { .. }) {
+                let (n, without) = self.bad_data.entry(source.clone()).or_default();
+                without.insert(asset.clone());
+                if refused_now.insert(source.clone()) {
+                    *n += 1;
+                    if *n == 2 {
+                        out.push(Output::Alarm(Alarm::Inconsistent { source: source.clone(), cycles: *n }));
+                    }
                 }
             }
             out.push(Output::Rejected { input: InputRef { source, at, target: ReadingTarget::Asset(asset) }, reason });
         }
-        self.bad_data.retain(|s, _| refused_now.contains(s));
+        // A cycle without a new reading says nothing: only an accepted one ends the suspicion.
+        let accepted = &self.assets;
+        self.bad_data.retain(|source, (n, without)| {
+            without.retain(|asset| !accepted.contains_key(asset));
+            let suspect = !without.is_empty();
+            if !suspect && *n >= 2 {
+                out.push(Output::Alarm(Alarm::InconsistentCleared { source: source.clone() }));
+            }
+            suspect
+        });
+
+        self.watch_band(&snap, &mut out);
 
         let determination = self.rules.require_determined.then(|| snap.determination(&self.topo));
         if let Some(d) = determination {
@@ -655,13 +729,31 @@ impl Engine {
         out
     }
 
-    fn reduced(&self) -> usize {
-        self.targets().keys().filter(|c| self.tracker.effective(c).is_some()).count()
+    /// Tell the operator when a node leaves the voltage band, and when all are well inside again.
+    /// Without a fresh busbar reading nothing is known: an open alarm stays open.
+    fn watch_band(&mut self, snap: &Snapshot, out: &mut Vec<Output>) {
+        /// Back inside by this much, p.u., before the alarm clears.
+        const BACK: f64 = 0.01;
+        let z = self.rules.confidence_z;
+        let (topo, conns) = (&self.topo, &self.conns);
+        let seen: Vec<(&NodeId, Phase, Estimate)> =
+            topo.nodes().flat_map(|n| Phase::ALL.map(|p| (n, p))).filter_map(|(n, p)| snap.supply_voltage(topo, conns, n, p).map(|e| (n, p, e))).collect();
+        for (side, sign) in [(BandSide::Low, -1.0), (BandSide::High, 1.0)] {
+            // How far outside the band: positive is outside.
+            let beyond = |e: &Estimate| sign * (e.mean - 1.0) - state::VOLTAGE_BAND;
+            let Some((node, phase, e)) = seen.iter().max_by(|a, b| beyond(&a.2).total_cmp(&beyond(&b.2))) else { continue };
+            // The node furthest out is not always the one most surely out.
+            let sure = seen.iter().any(|(_, _, e)| beyond(e) - z * e.sd > 0.0);
+            if sure && self.off_band.insert(side) {
+                out.push(Output::Alarm(Alarm::VoltageBand { side, node: (*node).clone(), phase: *phase, estimate: *e }));
+            } else if beyond(e) < -BACK && self.off_band.remove(&side) {
+                out.push(Output::Alarm(Alarm::VoltageBandCleared { side }));
+            }
+        }
     }
 
-    /// The voltage at which the trigger share of the permissible drop is used up.
-    fn v_trigger(&self) -> f64 {
-        1.0 - self.rules.trigger * (1.0 - self.rules.v_min.0)
+    fn reduced(&self) -> usize {
+        self.targets().keys().filter(|c| self.tracker.effective(c).is_some()).count()
     }
 
     fn inputs_for(&self, snap: &Snapshot, involved: impl Fn(&NodeId) -> bool) -> Vec<InputRef> {
@@ -762,8 +854,13 @@ impl Engine {
             let limit = r.trigger * rating;
             let determined = !r.require_determined || P99 * e.sd <= r.accuracy_current * rating;
             let congested = determined && e.mean - z * e.sd > limit;
+            let id = self.topo.asset_id(a);
             if determined && -e.mean - z * e.sd > rating {
-                out.push(Output::Alarm(Alarm::FeedIn { asset: self.topo.asset_id(a).to_owned() }));
+                if self.feed_in.insert(id.to_owned()) {
+                    out.push(Output::Alarm(Alarm::FeedIn { asset: id.to_owned() }));
+                }
+            } else if determined && -e.mean < rating && self.feed_in.remove(id) {
+                out.push(Output::Alarm(Alarm::FeedInCleared { asset: id.to_owned() }));
             }
             if !congested && !self.controllers.contains_key(&Some(a)) {
                 continue;
@@ -787,7 +884,7 @@ impl Engine {
         }
 
         // Voltage: one controller, at the worst node — or where it was already acting.
-        let v_trigger = self.v_trigger();
+        let v_trigger = self.rules.v_trigger();
         let mut worst: Option<(NodeId, Estimate)> = self.voltage_node.clone().map(|n| {
             let e = snap.voltage(&self.topo, &self.conns, &n);
             (n, e)

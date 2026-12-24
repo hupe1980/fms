@@ -4,10 +4,10 @@
 //! fms's forecast (`fms`) is built in three layers, each deterministic and readable, as everything on the control path is:
 //! 1. a calendar profile (`fms-profile`): for each quarter hour, the median of the same local time
 //!    on the last four weeks' days of the same kind, widened by those days' deviations;
-//! 2. with `--weather`, a least-squares correction of the profile's own errors on up to the last eight
-//!    weeks: an offset, how the issue day's morning error persists, and per six-hour block kW per K
-//!    and per 100 W/m² of departure from the weather its days had; its quantiles come from what
-//!    the corrected median still missed;
+//! 2. a least-squares correction of the profile's own errors on up to the last eight weeks: an
+//!    offset, how the errors of the issue day's morning, the last complete day and the last week
+//!    persist, and with `--weather`, per six-hour block, kW per K and per 100 W/m² of departure from
+//!    the weather its days had; its quantiles come from what the corrected median still missed;
 //! 3. conformal recalibration (probcast's `Conformal`, tracked) on its own forecasts of the last
 //!    14 fully metered days, each replayed at its own issue, so each level is covered as often as
 //!    it says.
@@ -30,7 +30,7 @@ use std::process::ExitCode;
 const CUTOFF: Cutoff = Cutoff::Metered(10, 0);
 /// Days of history fms's profile looks back.
 const LOOKBACK: i32 = 28;
-/// Days back the weather correction fits on, where metered: two months, within one season.
+/// Days back the correction fits on, where metered: two months, within one season.
 const FIT_DAYS: i32 = 56;
 /// Quarter hours on each side pooled into one quantile.
 const POOL: usize = 4;
@@ -76,16 +76,25 @@ const MIN_OBSERVED: f64 = 0.95;
 /// shift follows how often it was missed day by day, so the intervals follow a drifting season.
 const TRACKING: f64 = 0.05;
 
-/// Hourly weather at a feeder (temperature, global radiation), linear in between.
+/// Hourly weather as forecast (temperature, global radiation), linear in between, and when each
+/// value was available.
 #[derive(Debug)]
 pub(crate) struct Weather {
     start: Timestamp,
-    hours: Vec<[f64; 2]>,
+    hours: Vec<Hour>,
+}
+
+/// One hour's temperature (°C), radiation (W/m²), and when both were available.
+#[derive(Debug, Clone, Copy)]
+struct Hour {
+    values: [f64; 2],
+    available: Timestamp,
 }
 
 impl Weather {
-    /// Temperature (°C) and radiation (W/m²) at `t`; `None` outside the file or across a gap.
-    fn at(&self, t: Timestamp) -> Option<[f64; 2]> {
+    /// Temperature (°C) and radiation (W/m²) at `t`, available once both hours around it are;
+    /// `None` outside the file or across a gap.
+    fn at(&self, t: Timestamp) -> Option<Hour> {
         let h = t.duration_since(self.start).as_secs_f64() / 3600.0;
         if h < 0.0 {
             return None;
@@ -95,40 +104,51 @@ impl Weather {
         let a = self.hours.get(i)?;
         let b = self.hours.get(i + 1).unwrap_or(a);
         let w = h.fract();
-        let v = [a[0] + w * (b[0] - a[0]), a[1] + w * (b[1] - a[1])];
-        v.iter().all(|x| x.is_finite()).then_some(v)
+        // The hour before midnight belongs to the day it starts in: it holds rather than lean on the
+        // next day's value, which comes out a day later.
+        let b = if b.available > a.available { a } else { b };
+        let (x, y) = (a.values, b.values);
+        let v = [x[0] + w * (y[0] - x[0]), x[1] + w * (y[1] - x[1])];
+        v.iter().all(|x| x.is_finite()).then_some(Hour { values: v, available: a.available })
     }
 
     /// The weather as probcast covariates on the 15-minute grid, `temperature` (°C) and
-    /// `radiation` (W/m²). FeederBW's weather carries no publication time: every value counts as
-    /// known from the file's first hour, which is an upper bound for every model that reads it.
+    /// `radiation` (W/m²), each published when it was available: probcast hides a value from any
+    /// forecast issued earlier.
     pub(crate) fn covariates(&self) -> probcast::Result<Covariates> {
         let quarters = (self.hours.len() + 1) * 4;
         let (mut temperature, mut radiation) = (Vec::with_capacity(quarters), Vec::with_capacity(quarters));
         for q in 0..quarters {
             let start = self.start.checked_add(jiff::SignedDuration::from_mins(i64::from(STEP) * q as i64))?;
-            let Some([t, g]) = self.at(start) else { continue };
-            temperature.push(Reading { start, published_at: self.start, value: t });
-            radiation.push(Reading { start, published_at: self.start, value: g });
+            let Some(Hour { values: [t, g], available }) = self.at(start) else { continue };
+            temperature.push(Reading { start, published_at: available, value: t });
+            radiation.push(Reading { start, published_at: available, value: g });
         }
         Covariates::new([("temperature", Publications::new(temperature)?), ("radiation", Publications::new(radiation)?)])
     }
 }
 
 /// The profile corrected for what it cannot know: by least squares over its own median errors on
-/// up to the last `FIT_DAYS` fully metered days, an offset, how the morning's error before the cutoff
-/// persists, and per six-hour block of the day kW per K of temperature departure and kW per
-/// 100 W/m² of radiation departure. The day's quantiles move by the fit. Ten coefficients a
-/// planner can read, refitted every day; no learned weights.
+/// up to the last `FIT_DAYS` metered days, an offset, how the issue day's morning error persists,
+/// how the last complete day's and the last week's errors at the same hour do, and with weather,
+/// per six-hour block of the day, kW per K of temperature departure and kW per 100 W/m² of
+/// radiation departure. The day's quantiles move by the fit. Twelve coefficients a planner can
+/// read, refitted every day; no learned weights.
 #[derive(Default)]
-pub(crate) struct WithWeather {
+pub(crate) struct Corrected {
     /// The profile's medians for a past day depend only on that day's cutoff: computed once. What
     /// was metered depends on the caller's cutoff and is read each time.
     medians: Cache<Option<std::sync::Arc<Medians>>>,
-    /// A day's weather departures, computed once: the bench's weather is all published before the
-    /// first issue (`Weather::covariates`), so what a task may read of it does not depend on the
-    /// issue. A task that reads no weather (a stress run's) bypasses the cache.
+    /// A day's weather departures, computed once: there is one value per hour, available by the gate
+    /// of its own day, so whichever task asks for a day it may read reads the same. A task that
+    /// reads no weather (a stress run's) bypasses the cache.
     departures: Cache<std::sync::Arc<Departures>>,
+    /// A complete day's smoothed errors by local quarter hour, computed once: they are read only from two days on, when
+    /// the day is metered in full whatever the caller's cutoff.
+    errors: Cache<Option<std::sync::Arc<Vec<f64>>>>,
+    /// Whether the weather is read. Without it the departures are zero and so are their
+    /// coefficients.
+    weather: bool,
 }
 
 /// Per date, computed once per series.
@@ -137,12 +157,29 @@ type Cache<T> = std::sync::Mutex<std::collections::BTreeMap<Date, T>>;
 type Medians = (Day, Vec<f64>);
 /// Temperature and radiation departure per quarter hour.
 type Departures = Vec<Option<[f64; 2]>>;
-/// A training quarter hour: its slot, features and the profile's error.
+/// A training quarter hour: its local quarter hour, features and the profile's error.
 type Sample = (usize, [f64; PARAMS], f64);
 
 /// Six-hour blocks of the local day the weather coefficients vary over.
 const BLOCKS: usize = 4;
-const PARAMS: usize = 2 + 2 * BLOCKS;
+const PARAMS: usize = 4 + 2 * BLOCKS;
+/// Quarter hours on each side a recent day's error is averaged over: two hours, so it says how the
+/// day ran and not what one kettle did.
+const SMOOTH: usize = 8;
+
+/// Quarter hours on the clock face. A day of a clock change has 92 or 100 of its own: days are
+/// compared by what the clock showed, not by counting from midnight.
+const CLOCK: usize = 96;
+
+/// The local quarter hour of each step of `day`, `0..`[`CLOCK`].
+fn clock(day: &Day) -> Vec<usize> {
+    day.starts()
+        .map(|t| {
+            let t = day.tz().to_datetime(t);
+            usize::try_from(i32::from(t.hour()) * 4 + i32::from(t.minute()) / 15).unwrap_or(0)
+        })
+        .collect()
+}
 
 /// A day's profile medians and what was metered.
 struct Seen {
@@ -150,7 +187,7 @@ struct Seen {
     observed: Vec<f64>,
 }
 
-impl WithWeather {
+impl Corrected {
     fn seen(&self, task: &Task<'_>, date: Date) -> Option<(Day, Seen)> {
         let cached = {
             let mut cache = self.medians.lock().ok()?;
@@ -178,10 +215,48 @@ impl WithWeather {
         (errors.len() >= 8).then(|| errors.iter().sum::<f64>() / errors.len() as f64)
     }
 
+    /// The profile's error per local quarter hour of `date`, averaged over [`SMOOTH`] on each side; NaN
+    /// where nothing was metered around it.
+    fn smoothed(&self, task: &Task<'_>, date: Date) -> Option<std::sync::Arc<Vec<f64>>> {
+        if let Some(known) = self.errors.lock().ok()?.get(&date) {
+            return known.clone();
+        }
+        let smooth = self.seen(task, date).map(|(day, seen)| {
+            let e: Vec<f64> = seen.observed.iter().zip(&seen.medians).map(|(y, m)| y - m).collect();
+            let around = |i: usize| {
+                let near = e.get(i.saturating_sub(SMOOTH)..(i + SMOOTH + 1).min(e.len())).unwrap_or(&[]);
+                mean(near.iter().copied())
+            };
+            let on = clock(&day);
+            std::sync::Arc::new((0..CLOCK).map(|c| mean(on.iter().enumerate().filter(|(_, o)| **o == c).map(|(i, _)| around(i)))).collect())
+        });
+        self.errors.lock().ok()?.insert(date, smooth.clone());
+        smooth
+    }
+
+    /// How the profile has been missing lately, as the issuer at 10:00 the day before `date` knows
+    /// it: per quarter hour the error of the last complete day, and the mean of the week up to it.
+    fn lately(&self, task: &Task<'_>, date: Date, clock: &[usize]) -> Vec<[f64; 2]> {
+        let days: Vec<_> = (2..=8).map(|k| date.checked_sub(jiff::Span::new().days(k)).ok().and_then(|d| self.smoothed(task, d))).collect();
+        let at = |d: &Option<std::sync::Arc<Vec<f64>>>, i: usize| d.as_ref().and_then(|e| e.get(i).copied()).unwrap_or(f64::NAN);
+        clock
+            .iter()
+            .map(|&i| {
+                let week = mean(days.iter().map(|d| at(d, i)));
+                let last = days.first().map_or(f64::NAN, |d| at(d, i));
+                let week = if week.is_finite() { week } else { 0.0 };
+                [if last.is_finite() { last } else { week }, week]
+            })
+            .collect()
+    }
+
     /// How the weather at each quarter hour of `day` differs from its mean at the same local time
     /// on the days the profile reads for `day`: what the profile, built from those days, cannot
     /// know. Only weather available at the task's issue is read.
     fn departures(&self, task: &Task<'_>, day: &Day) -> std::sync::Arc<Departures> {
+        if !self.weather {
+            return std::sync::Arc::new(vec![Some([0.0; 2]); day.len()]);
+        }
         if !task.covariates {
             return std::sync::Arc::new(Self::depart(task, day));
         }
@@ -191,19 +266,20 @@ impl WithWeather {
 
     fn depart(task: &Task<'_>, day: &Day) -> Departures {
         let at = |t: Timestamp| Some([task.covariate("temperature", t)?, task.covariate("radiation", t)?]);
-        let lag_days: Vec<Vec<Timestamp>> = lags(day.date())
+        let lag_days: Vec<std::collections::BTreeMap<usize, Timestamp>> = lags(day.date())
             .into_iter()
             .filter_map(|k| {
                 let d = day.date().checked_sub(jiff::Span::new().days(k)).ok()?;
                 let lag = Day::range(d, d, day.tz(), STEP).ok()?.into_iter().next()?;
-                (lag.len() == day.len()).then(|| lag.starts().collect())
+                Some(clock(&lag).into_iter().zip(lag.starts()).collect())
             })
             .collect();
-        day.starts()
-            .enumerate()
-            .map(|(i, t)| {
+        clock(day)
+            .iter()
+            .zip(day.starts())
+            .map(|(on, t)| {
                 let now = at(t)?;
-                let seen: Vec<[f64; 2]> = lag_days.iter().filter_map(|l| at(*l.get(i)?)).collect();
+                let seen: Vec<[f64; 2]> = lag_days.iter().filter_map(|l| at(*l.get(on)?)).collect();
                 let n = seen.len() as f64;
                 (n > 0.0).then(|| {
                     let [t, g] = seen.iter().fold([0.0, 0.0], |[t, g], [a, b]| [t + a, g + b]);
@@ -213,13 +289,14 @@ impl WithWeather {
             .collect()
     }
 
-    fn row(departures: &[Option<[f64; 2]>], len: usize, i: usize, morning: f64) -> Option<[f64; PARAMS]> {
+    fn row(departures: &[Option<[f64; 2]>], lately: &[[f64; 2]], i: usize, on: usize, morning: f64) -> Option<[f64; PARAMS]> {
         let [dt, dg] = (*departures.get(i)?)?;
-        let block = (i * BLOCKS / len.max(1)).min(BLOCKS - 1);
+        let block = (on * BLOCKS / CLOCK).min(BLOCKS - 1);
         let mut x = [0.0; PARAMS];
         x[0] = 1.0;
         x[1] = morning;
-        if let Some([t, g]) = x.get_mut(2 + 2 * block..4 + 2 * block).and_then(|s| <&mut [f64; 2]>::try_from(s).ok()) {
+        [x[2], x[3]] = *lately.get(i)?;
+        if let Some([t, g]) = x.get_mut(4 + 2 * block..6 + 2 * block).and_then(|s| <&mut [f64; 2]>::try_from(s).ok()) {
             *t = dt;
             *g = dg / 100.0;
         }
@@ -240,8 +317,10 @@ impl WithWeather {
             let ((day, seen), (before, seen_before)) = (&now, &before);
             let Some(morning) = Self::morning(before, seen_before) else { continue };
             let departures = self.departures(task, day);
-            for (i, (y, m)) in seen.observed.iter().zip(&seen.medians).enumerate() {
-                let Some(x) = Self::row(&departures, day.len(), i, morning) else { continue };
+            let clock = clock(day);
+            let lately = self.lately(task, d, &clock);
+            for (i, ((y, m), on)) in seen.observed.iter().zip(&seen.medians).zip(&clock).enumerate() {
+                let Some(x) = Self::row(&departures, &lately, i, *on, morning) else { continue };
                 if !(y - m).is_finite() {
                     continue;
                 }
@@ -253,23 +332,23 @@ impl WithWeather {
                 for (t, xr) in xty.iter_mut().zip(x) {
                     *t += xr * (y - m);
                 }
-                rows.push((i, x, y - m));
+                rows.push((*on, x, y - m));
             }
         }
         solve(xtx, xty).map(|b| (b, rows))
     }
 }
 
-impl Forecaster for WithWeather {
+impl Forecaster for Corrected {
     fn name(&self) -> &str {
-        "fms-weather"
+        "fms-corrected"
     }
 
     fn forecast(&self, task: &Task<'_>) -> probcast::Result<Quantiles> {
         let none = |why: String| probcast::Error::no_forecast(self.name(), task.day, why);
         let base = Profile.forecast(task)?;
         let mid = task.levels.iter().position(|l| (l - 0.5).abs() < 1e-9).ok_or_else(|| none("no median level".into()))?;
-        let (beta, training) = self.fit(task).ok_or_else(|| none("too little weather and load to fit".into()))?;
+        let (beta, training) = self.fit(task).ok_or_else(|| none("too little load, or weather, to fit".into()))?;
         // What the corrected median still missed, by slot: its spread is the forecast's.
         let residual = |x: &[f64; PARAMS], e: f64| e - x.iter().zip(beta).map(|(x, b)| x * b).sum::<f64>();
         let levels: Vec<f64> = task.levels.iter().collect();
@@ -277,13 +356,15 @@ impl Forecaster for WithWeather {
         let morning =
             self.seen(task, yesterday).and_then(|(day, seen)| Self::morning(&day, &seen)).ok_or_else(|| none("nothing metered on the issue day".into()))?;
         let departures = self.departures(task, task.day);
+        let clock = clock(task.day);
+        let lately = self.lately(task, task.day.date(), &clock);
         let mut rows = Vec::with_capacity(task.day.len());
-        for (i, row) in base.rows().enumerate() {
-            let x = Self::row(&departures, task.day.len(), i, morning).ok_or_else(|| none(format!("no weather for quarter hour {i}")))?;
+        for (i, (row, on)) in base.rows().zip(&clock).enumerate() {
+            let x = Self::row(&departures, &lately, i, *on, morning).ok_or_else(|| none(format!("no weather for quarter hour {i}")))?;
             let shift: f64 = x.iter().zip(beta).map(|(x, b)| x * b).sum();
             let center = row.get(mid).copied().unwrap_or(f64::NAN) + shift;
             let mut near: Vec<f64> =
-                training.iter().filter(|(j, _, _)| j.abs_diff(i) <= POOL).map(|(_, x, e)| residual(x, *e)).filter(|r| r.is_finite()).collect();
+                training.iter().filter(|(j, _, _)| j.abs_diff(*on) <= POOL).map(|(_, x, e)| residual(x, *e)).filter(|r| r.is_finite()).collect();
             near.sort_by(f64::total_cmp);
             rows.push(levels.iter().map(|l| center + quantile7(&near, *l)).collect::<Vec<f64>>());
         }
@@ -322,20 +403,27 @@ fn solve<const N: usize>(mut m: [[f64; N]; N], mut y: [f64; N]) -> Option<[f64; 
     x.iter().all(|v| v.is_finite()).then_some(x)
 }
 
-/// Reads `timestamp_utc,temperature_c,radiation_w_m2`, hourly and increasing.
+/// The weather file's header, as `scripts/day-ahead-weather.py` writes it.
+const WEATHER_HEADER: &str = "timestamp_utc,available_at,temperature_c,radiation_w_m2";
+
+/// Reads [`WEATHER_HEADER`]: hourly, increasing, each value with the time it was available.
 pub(crate) fn read_weather(path: &Path) -> Result<Weather, String> {
     let text = crate::bench::read_bounded(path)?;
     let mut lines = text.lines().enumerate();
-    if lines.next().map(|(_, l)| l.trim()) != Some("timestamp_utc,temperature_c,radiation_w_m2") {
-        return Err(format!("{}:1: expected the header timestamp_utc,temperature_c,radiation_w_m2", path.display()));
+    if lines.next().map(|(_, l)| l.trim()) != Some(WEATHER_HEADER) {
+        return Err(format!(
+            "{}:1: expected the header {WEATHER_HEADER}: weather without the time it was available cannot be scored day-ahead",
+            path.display()
+        ));
     }
     let mut start: Option<Timestamp> = None;
-    let mut hours: Vec<[f64; 2]> = Vec::new();
+    let mut hours: Vec<Hour> = Vec::new();
     for (i, line) in lines.filter(|(_, l)| !l.trim().is_empty()) {
         let at = |what: &str| format!("{}:{}: {what}", path.display(), i + 1);
         let f: Vec<&str> = line.trim().split(',').collect();
-        let [t, temp, rad] = f.as_slice() else { return Err(at("expected three fields")) };
+        let [t, available, temp, rad] = f.as_slice() else { return Err(at("expected four fields")) };
         let t: Timestamp = t.parse().map_err(|e| at(&format!("timestamp: {e}")))?;
+        let available: Timestamp = available.parse().map_err(|e| at(&format!("available_at: {e}")))?;
         let v = [temp.parse::<f64>().map_err(|_| at("temperature_c is not a number"))?, rad.parse::<f64>().map_err(|_| at("radiation_w_m2 is not a number"))?];
         if !v.iter().all(|x| x.is_finite()) || !(-60.0..=60.0).contains(&v[0]) || !(0.0..=1500.0).contains(&v[1]) {
             return Err(at("temperature must lie in −60…60 °C and radiation in 0…1500 W/m²"));
@@ -352,17 +440,30 @@ pub(crate) fn read_weather(path: &Path) -> Result<Weather, String> {
         if idx >= MAX_SLOTS / 4 {
             return Err(at("more than four years after the first row"));
         }
-        hours.resize(idx, [f64::NAN, f64::NAN]);
-        hours.push(v);
+        hours.resize(idx, Hour { values: [f64::NAN; 2], available });
+        hours.push(Hour { values: v, available });
     }
     let start = start.ok_or_else(|| format!("{}: no rows", path.display()))?;
     Ok(Weather { start, hours })
 }
 
-/// Public holidays in Baden-Württemberg (FeederBW is Netze BW's) within the benchmark's reach;
-/// they load a feeder like a Sunday.
+/// Public holidays in Baden-Württemberg (FeederBW is Netze BW's; Feiertagsgesetz § 1): they load a
+/// feeder like a Sunday.
 fn holiday(d: Date) -> bool {
-    [(1, 1), (1, 6), (12, 25), (12, 26)].contains(&(d.month(), d.day()))
+    // Days from Easter Sunday: Good Friday, Easter Monday, Ascension, Whit Monday, Corpus Christi.
+    let from_easter = easter(d.year()).and_then(|e| e.until(d).ok()).map(|s| s.get_days());
+    [(1, 1), (1, 6), (5, 1), (10, 3), (11, 1), (12, 25), (12, 26)].contains(&(d.month(), d.day()))
+        || from_easter.is_some_and(|k| [-2, 1, 39, 50, 60].contains(&k))
+}
+
+/// Easter Sunday in the Gregorian calendar (Anonymous Gregorian algorithm).
+fn easter(year: i16) -> Option<Date> {
+    let y = i32::from(year);
+    let (a, b, c) = (y % 19, y / 100, y % 100);
+    let h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30;
+    let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7;
+    let n = h + l - 7 * ((a + 11 * h + 22 * l) / 451) + 114;
+    Date::new(year, i8::try_from(n / 31).ok()?, i8::try_from(n % 31 + 1).ok()?).ok()
 }
 
 fn kind(d: Date) -> u8 {
@@ -425,6 +526,12 @@ impl Forecaster for Profile {
         }
         Quantiles::from_rows(task.levels.clone(), rows)
     }
+}
+
+/// The mean of the finite values; NaN of none.
+fn mean(values: impl Iterator<Item = f64>) -> f64 {
+    let (sum, n) = values.filter(|x| x.is_finite()).fold((0.0, 0.0), |(s, n), x| (s + x, n + 1.0));
+    sum / n
 }
 
 /// Hyndman & Fan type 7 on sorted values; NaN when empty.
@@ -550,26 +657,18 @@ fn f1((tp, fp, missed): Alarms) -> Option<f64> {
     (d > 0).then(|| (2 * tp) as f64 / d as f64)
 }
 
-pub(crate) fn run(
-    loads: &[std::path::PathBuf],
-    open_model: &[std::path::PathBuf],
-    weather: &[std::path::PathBuf],
-    json: bool,
-    st: &Style,
-) -> Result<ExitCode, String> {
+pub(crate) fn run(loads: &[std::path::PathBuf], open_model: &[std::path::PathBuf], weather: Option<&Path>, json: bool, st: &Style) -> Result<ExitCode, String> {
     if !open_model.is_empty() && open_model.len() != loads.len() {
         return Err("give one --open-model file per --load file, in the same order".into());
-    }
-    if !weather.is_empty() && weather.len() != loads.len() {
-        return Err("give one --weather file per --load file, in the same order".into());
     }
     let levels = Levels::deciles();
     let tz = berlin();
     // With an open model, it is the reference: fms's relative score and its interval say whether
     // fms beats it, loses to it, or cannot be told apart from it on these days.
     let alarm = PeakClassification::new(ALARM.0, ALARM.1).and_then(|m| m.with_tails(0.1, 0.9)).map_err(|e| e.to_string())?;
-    let board = Board::new().with_peak_classification(alarm);
-    let mut board = if open_model.is_empty() { board } else { board.with_reference("open-model") };
+    let board = Board::new(CUTOFF).with_peak_classification(alarm).map_err(|e| e.to_string())?;
+    // Without one, the last week's same day: every scored day counts, none is spent choosing.
+    let mut board = board.with_reference(if open_model.is_empty() { "naive-week" } else { "open-model" });
     let mut span: Option<(Date, Date)> = None;
     let mut uncalibrated = 0usize;
     let loaded: Vec<(String, Timestamp, Vec<f64>)> = loads
@@ -579,6 +678,7 @@ pub(crate) fn run(
             read_load(p).map(|(s, v)| (name, s, v))
         })
         .collect::<Result<_, _>>()?;
+    let covariates = weather.map(|p| read_weather(p)?.covariates().map_err(|e| e.to_string())).transpose()?;
     for (k, (name, start, values)) in loaded.iter().enumerate() {
         let history = Series::new(*start, STEP, values).map_err(|e| e.to_string())?;
         let first = tz.to_datetime(*start).date().checked_add(jiff::Span::new().days(WARMUP)).map_err(|e| e.to_string())?;
@@ -596,9 +696,8 @@ pub(crate) fn run(
         // The window every model has: the warm-up. Five weeks hold five Saturdays and at least five
         // Sundays or holidays, so the calendar baseline forecasts every scored day.
         let calendar = CalendarClimatology::new(kind).with_window(WARMUP as i32, CALENDAR_MIN).map_err(|e| e.to_string())?;
-        let covariates = weather.get(k).map(|p| read_weather(p)?.covariates().map_err(|e| e.to_string())).transpose()?;
-        let with_weather = WithWeather::default();
-        let inner: &dyn Forecaster = if covariates.is_some() { &with_weather } else { &Profile };
+        let corrected = Corrected { weather: covariates.is_some(), ..Corrected::default() };
+        let inner: &dyn Forecaster = &corrected;
         // fms's forecast: the profile, corrected for the weather when it is given, recalibrated.
         let conformal = Conformal::new(inner, CALIBRATION.0)
             .and_then(|c| c.within(CALIBRATION.1))
@@ -620,7 +719,7 @@ pub(crate) fn run(
         if let Some(o) = &open {
             models.push(o);
         }
-        board.run(name, &models, history, &days, &levels, CUTOFF).map_err(|e| e.to_string())?;
+        board.run(name, &models, history, &days, &levels).map_err(|e| e.to_string())?;
         uncalibrated += named.fell_back.get();
     }
     let ranking = board.rank(Metric::Wis).map_err(|e| e.to_string())?;
@@ -653,7 +752,7 @@ pub(crate) fn run(
             "span": span.map(|(a, b)| format!("{a}/{b}")),
             "ranking": ranking.rows.iter().map(|r| serde_json::json!({
                 "model": r.model, "days": r.days, "failed": r.failed,
-                "relative": r.relative.as_ref().map(|e| e.value), "skill": r.skill, "calibration": r.calibration,
+                "relative": r.relative.as_ref().map(|e| e.value), "skill": r.skill.as_ref().map(|e| e.value), "calibration": r.calibration,
                 "coverage_80": coverage_80(r),
             })).collect::<Vec<_>>(),
             "failures": ranking.failures.iter().map(|f| serde_json::json!({
@@ -678,7 +777,7 @@ pub(crate) fn run(
             } else {
                 serde_json::json!({"given": false})
             },
-            "weather": !weather.is_empty(),
+            "weather": weather.is_some(),
         });
         println!("{}", serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?);
     } else {
@@ -688,7 +787,7 @@ pub(crate) fn run(
             "{}",
             st.dim(&format!(
                 "Loss relative to {} (lower is better; 95 % interval from {} paired day resamples). WIS over deciles; peak: the median's error at the observed daily maximum.{}",
-                ranking.reference,
+                if open_given { "open-model" } else { "naive-week" },
                 ranking.resamples,
                 " Alarm F1: hours above 40 % of the feeder's maximum, alarmed by the median / the 90 % quantile (higher is better)."
             ))
@@ -731,7 +830,7 @@ pub(crate) fn run(
             println!(
                 "{}",
                 st.dim(&format!(
-                    "  fms forecast {uncalibrated} feeder-days without recalibration: fewer than {} complete days in the last {}.",
+                    "  fms forecast {uncalibrated} feeder-days without recalibration: fewer than {} of the last {} days could be replayed.",
                     CALIBRATION.0, CALIBRATION.1
                 ))
             );
@@ -768,16 +867,16 @@ pub(crate) fn run(
             println!(
                 "{}",
                 st.dim(
-                    "No open model's forecasts given (--open-model): the baseline to beat is not run. scripts/chronos-baseline.py writes them for Chronos-2."
+                    "No open model's forecasts given (--open-model): the baseline to beat is not run. scripts/chronos-baseline.py writes them for Chronos-3."
                 )
             );
         }
         println!(
             "{}",
-            st.dim(&if weather.is_empty() {
+            st.dim(&if weather.is_none() {
                 "No weather (--weather): AI20 names forecast weather as the input that decides. Holidays: Baden-Württemberg's.".to_owned()
             } else {
-                "Weather: FeederBW's DWD ICON at 1–3 h lead, better than a day-ahead forecast would be; an upper bound for every model that reads it. vanilla: Hong's weather regression (pooled-vanilla, without month terms, on less than a year). Holidays: Baden-Württemberg's.".to_owned()
+                "Weather: as forecast, each value hidden until it was available; every model reads the same. vanilla: Hong's weather regression (pooled-vanilla, without month terms, on less than a year). Holidays: Baden-Württemberg's.".to_owned()
             })
         );
         if !fms_first {
@@ -850,25 +949,30 @@ mod tests {
     }
 
     #[test]
-    fn weather_is_read_hourly_interpolated_and_refused_out_of_range() {
+    fn weather_is_read_hourly_interpolated_and_refused_without_its_time() {
         let dir = std::env::temp_dir().join(format!("fms-weather-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("w.csv");
-        std::fs::write(&file, "timestamp_utc,temperature_c,radiation_w_m2\n2025-01-01T00:00:00Z,0,0\n2025-01-01T01:00:00Z,4,100\n").unwrap();
+        let write = |rows: &str| std::fs::write(&file, format!("{WEATHER_HEADER}\n{rows}\n")).unwrap();
+        write("2025-01-01T21:00:00Z,2024-12-31T09:00:00Z,0,0\n2025-01-01T22:00:00Z,2024-12-31T09:00:00Z,4,100\n2025-01-01T23:00:00Z,2025-01-01T09:00:00Z,8,0");
         let w = read_weather(&file).unwrap();
-        let t: Timestamp = "2025-01-01T00:15:00Z".parse().unwrap();
-        assert_eq!(w.at(t), Some([1.0, 25.0]));
+        let at = |t: &str| w.at(t.parse().unwrap()).map(|h| (h.values, h.available.to_string()));
+        assert_eq!(at("2025-01-01T21:15:00Z"), Some(([1.0, 25.0], "2024-12-31T09:00:00Z".into())));
+        // The day's last hour does not lean on the next day's value, which was not out yet.
+        assert_eq!(at("2025-01-01T22:45:00Z"), Some(([4.0, 100.0], "2024-12-31T09:00:00Z".into())));
         // The last hour holds for the hour after it, and no longer.
-        assert_eq!(w.at("2025-01-01T01:45:00Z".parse().unwrap()), Some([4.0, 100.0]));
-        assert_eq!(w.at("2025-01-01T02:00:00Z".parse().unwrap()), None);
-        std::fs::write(&file, "timestamp_utc,temperature_c,radiation_w_m2\n2025-01-01T00:00:00Z,80,0\n").unwrap();
+        assert_eq!(at("2025-01-01T23:45:00Z"), Some(([8.0, 0.0], "2025-01-01T09:00:00Z".into())));
+        assert_eq!(at("2025-01-02T00:00:00Z"), None);
+        write("2025-01-01T00:00:00Z,2024-12-31T09:00:00Z,80,0");
         assert!(read_weather(&file).unwrap_err().contains(":2: temperature must lie"));
-        std::fs::write(&file, "timestamp_utc,temperature_c,radiation_w_m2\n2025-01-01T00:00:00Z,0,0\n2025-01-01T00:30:00Z,0,0\n").unwrap();
+        write("2025-01-01T00:00:00Z,2024-12-31T09:00:00Z,0,0\n2025-01-01T00:30:00Z,2024-12-31T09:00:00Z,0,0");
         assert!(read_weather(&file).unwrap_err().contains(":3: not on the hourly grid"));
+        std::fs::write(&file, "timestamp_utc,temperature_c,radiation_w_m2\n2025-01-01T00:00:00Z,0,0\n").unwrap();
+        assert!(read_weather(&file).unwrap_err().contains("without the time it was available"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// fms's weather correction reads only weather published by its issue: the same values
+    /// fms's correction reads only weather published by its issue: the same values
     /// published at the delivery day's midnight, after the 10:00 cutoff, give no forecast.
     #[test]
     fn the_weather_correction_reads_only_weather_published_by_its_issue() {
@@ -896,9 +1000,56 @@ mod tests {
             .unwrap()
         };
         let (early, late) = (weather(false), weather(true));
-        assert!(WithWeather::default().forecast(&task.with_covariates(&early)).is_ok());
-        let err = WithWeather::default().forecast(&task.with_covariates(&late)).unwrap_err().to_string();
+        let weathered = || Corrected { weather: true, ..Corrected::default() };
+        assert!(weathered().forecast(&task.with_covariates(&early)).is_ok());
+        let err = weathered().forecast(&task.with_covariates(&late)).map(|_| ()).unwrap_err().to_string();
         assert!(err.contains("no weather for quarter hour"), "{err}");
+    }
+
+    #[test]
+    fn baden_wuerttemberg_s_holidays_move_with_easter() {
+        assert_eq!([2024, 2025, 2026, 2038].map(|y| easter(y).unwrap()), [date(2024, 3, 31), date(2025, 4, 20), date(2026, 4, 5), date(2038, 4, 25)]);
+        let in_2025 = [(1, 1), (1, 6), (4, 18), (4, 21), (5, 1), (5, 29), (6, 9), (6, 19), (10, 3), (11, 1), (12, 25), (12, 26)];
+        let mut found = Vec::new();
+        let mut d = date(2025, 1, 1);
+        while d.year() == 2025 {
+            if holiday(d) {
+                found.push((d.month(), d.day()));
+            }
+            d = d.tomorrow().unwrap();
+        }
+        assert_eq!(found, in_2025);
+    }
+
+    #[test]
+    fn a_clock_change_day_is_forecast_with_weather_and_calibrates() {
+        for (target, len) in [(date(2025, 3, 30), 92), (date(2025, 10, 26), 100)] {
+            let tz = berlin();
+            let first = Day::new(target.checked_sub(jiff::Span::new().days(60)).unwrap(), tz.clone(), STEP).unwrap();
+            // The load follows the clock on the wall; so must the forecast.
+            let shape = |t: Timestamp| f64::from(berlin().to_datetime(t).hour());
+            let start = |i: usize| first.start().checked_add(jiff::SignedDuration::from_mins(15 * i as i64)).unwrap();
+            let n = 75 * 96;
+            let values: Vec<f64> = (0..n).map(|i| shape(start(i))).collect();
+            let readings = |v: fn(usize) -> f64| {
+                Publications::new((0..n).map(|i| Reading { start: start(i), published_at: first.start(), value: v(i) }).collect::<Vec<_>>()).unwrap()
+            };
+            let weather = Covariates::new([("temperature", readings(|i| (i % 7) as f64)), ("radiation", readings(|i| (i % 5) as f64))]).unwrap();
+            let history = Series::new(first.start(), STEP, &values).unwrap();
+            let levels = Levels::deciles();
+            let corrected = Corrected { weather: true, ..Corrected::default() };
+            let conformal = Conformal::new(&corrected, CALIBRATION.0).and_then(|c| c.within(CALIBRATION.1)).unwrap();
+            let day = Day::new(target, tz.clone(), STEP).unwrap();
+            assert_eq!(day.len(), len);
+            let next = Day::new(target.checked_add(jiff::Span::new().days(3)).unwrap(), tz, STEP).unwrap();
+            for day in [day, next] {
+                let task = CUTOFF.task(history, &day, &levels).unwrap().with_covariates(&weather);
+                let q = conformal.forecast(&task).unwrap();
+                for (row, t) in q.rows().zip(day.starts()) {
+                    assert!((row[4] - shape(t)).abs() < 0.2, "{} {t}: {row:?}", day.date());
+                }
+            }
+        }
     }
 
     #[test]

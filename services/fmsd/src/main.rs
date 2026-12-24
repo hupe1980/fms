@@ -1,6 +1,7 @@
 //! Feeder commissioning, shadow telemetry and the FMS operator service.
 
 mod cim;
+mod cluster;
 mod coverage;
 mod dispatch;
 mod erasure;
@@ -198,7 +199,8 @@ fn run(args: Args) -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
         Command::ImportCim(options) => return cim::run(&options),
         Command::Monitor(options) => {
-            tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(monitor::run(options))?;
+            // The group's heartbeats run beside the decisions, never behind them.
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?.block_on(monitor::run(options))?;
             return Ok(ExitCode::SUCCESS);
         }
         Command::ReconcileIngress(options) => return Ok(ingress::run(options)),

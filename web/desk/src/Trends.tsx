@@ -1,79 +1,55 @@
-import { useState, useSyncExternalStore } from "react";
+// The measured load or busbar voltage of one channel. A gap stays a gap: nothing is drawn across a withdrawn,
+// rejected or missing value, nor across a silence longer than a reading may be old.
+import { useState } from "react";
+import { reading as amount, instant, number, quantity } from "./format";
+import { setParams, whole } from "./navigation";
 import { type Schema, useRead } from "./read";
+import { Disclosure, Empty, Failure, FIELD, Head, Loading, Panel, Partial, Status, Time } from "./ui";
+import { t } from "./words";
 
 type Channel = Schema["TrendChannel"];
 type Series = Schema["TrendSeries"];
 type Sample = Schema["TrendSample"];
 type Context = { feeder: string; head: string; digest: string | null; liveAt?: string };
 
-const number = new Intl.NumberFormat("en-GB", { maximumSignificantDigits: 6 });
-const clock = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "UTC",
-  day: "2-digit",
-  month: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-});
-const states = { observed: "Observed", rejected: "Rejected", withdrawn: "Withdrawn", missing: "Missing" };
+export const channelKey = ({ source, kind, target }: Channel) =>
+  new URLSearchParams({ source, kind, target }).toString();
 
-export function channelKey({ source, kind, target }: Channel) {
-  return new URLSearchParams({ source, kind, target }).toString();
-}
-
-function matchesContext(
+const matchesContext = (
   context: Context,
   response: { feeder: string; evidence_head: string; input_sha256: string | null },
-) {
-  return (
-    context.feeder === response.feeder &&
-    (context.liveAt
-      ? response.input_sha256 === null
-      : response.evidence_head === context.head && response.input_sha256 === context.digest)
-  );
-}
+) =>
+  context.feeder === response.feeder &&
+  (context.liveAt
+    ? response.input_sha256 === null
+    : response.evidence_head === context.head && response.input_sha256 === context.digest);
 
-type ReplayCursor = {
-  feeder: string;
-  evidence_head: string;
-  input_sha256: string | null;
-  channel: string;
-  row?: string;
+/**
+ * Which recording a selection in the address belongs to. Another recording can reuse the same
+ * channel and row names, so a selection made on it is ignored.
+ */
+const recordingOf = ({ feeder, head, digest }: Context) =>
+  `${head.slice(0, 16)}-${digest?.slice(0, 16) ?? "log"}-${feeder}`;
+
+const measured = (sample: Sample) => (sample.status === "observed" ? sample.value : null);
+type Unit = Series["unit"];
+const reading = (sample: Sample, unit: Unit) => {
+  const value = measured(sample);
+  return value === null ? t.trends.status[sample.status] : amount(value, unit);
 };
-
-function subscribeCursor(update: () => void) {
-  window.addEventListener("popstate", update);
-  return () => window.removeEventListener("popstate", update);
-}
-
-function readCursor(): ReplayCursor | null {
-  return window.history.state?.replayTrend ?? null;
-}
-
-function rememberCursor(context: Context, channel: string, row?: string) {
-  const cursor: ReplayCursor = {
-    feeder: context.feeder,
-    evidence_head: context.head,
-    input_sha256: context.digest,
-    channel,
-    row,
-  };
-  window.history.replaceState({ ...window.history.state, replayTrend: cursor }, "");
-  window.dispatchEvent(new PopStateEvent("popstate"));
-}
-
-function measured(sample: Sample) {
-  return sample.status === "observed" ? sample.kw : null;
-}
+/** EN 50160: the voltage customers are owed. A voltage is read against it, not against zero. */
+const BAND = { low: 207, nominal: 230, high: 253 };
 
 function Chart({
   samples,
+  unit,
   selected,
   inspect,
   maxAgeSeconds,
   liveAt,
 }: {
   samples: Sample[];
+  unit: Unit;
   selected: number;
   inspect: (index: number) => void;
   maxAgeSeconds: number;
@@ -89,14 +65,16 @@ function Chart({
     const value = measured(s);
     return value === null ? [] : [value];
   });
-  const low = Math.min(0, ...values);
-  const maximum = Math.max(0, ...values);
+  const volts = unit === "V";
+  const low = Math.min(volts ? BAND.low - 5 : 0, ...values);
+  const maximum = Math.max(volts ? BAND.high + 5 : 0, ...values);
   const high = maximum === low ? low + 1 : maximum;
-  const position = (at: number) => (start === end ? 50 : 3 + (94 * (at - start)) / (end - start));
+  const position = (at: number) => (start === end ? 50 : 1 + (98 * (at - start)) / (end - start));
   const x = (i: number) => position(times[i]);
-  const y = (v: number) => 90 - (80 * (v - low)) / (high - low);
+  const y = (v: number) => 93 - (86 * (v - low)) / (high - low);
   const middle = low < 0 && high > 0 ? 0 : (high + low) / 2;
-  const ticks = [high, middle, low];
+  const crowded = y(middle) - y(high) < 12 || y(low) - y(middle) < 12;
+  const ticks = volts ? [BAND.high, BAND.nominal, BAND.low] : crowded ? [high, low] : [high, middle, low];
   const gaps = samples.some((s) => measured(s) === null);
   const ordered = [...new Set([...times, end])].sort((a, b) => a - b);
   const silent = ordered.flatMap((at, i) => {
@@ -111,48 +89,50 @@ function Chart({
     return newer;
   });
   const selectedValue = measured(samples[selected]);
+  const legend = "inline-flex items-center gap-1.5";
   return (
-    <figure className="trend-figure">
-      <div className="trend-axis-title">Active power (kW) · import + / export −</div>
-      <div className="trend-chart">
-        <div className="trend-ticks" aria-hidden="true">
-          {ticks.map((tick, index) => (
-            <span
-              key={tick}
-              className="trend-tick"
-              style={{
-                top: `${y(tick)}%`,
-                visibility:
-                  index === 1 && (y(tick) - y(high) < 12 || y(low) - y(tick) < 12) ? "hidden" : "visible",
-              }}
-            >
-              {number.format(tick)}
+    <figure className="min-w-0">
+      <p className="mb-2 text-callout text-text-2">{t.trends.axis[unit]}</p>
+      <div className="flex h-56 gap-2">
+        <div className="num relative w-12 shrink-0 text-caption text-text-2" aria-hidden="true">
+          {ticks.map((tick) => (
+            <span key={tick} className="absolute right-0 -translate-y-1/2" style={{ top: `${y(tick)}%` }}>
+              {number(tick, 2)}
             </span>
           ))}
         </div>
         <svg
-          className="trend-svg"
+          className="plot min-w-0 flex-1"
           role="img"
-          aria-label={`Active power over time, ${values.length} measured values. Exact readings follow the chart.`}
+          aria-label={
+            values.length
+              ? t.trends.summary(
+                  t.trends.quantity[unit],
+                  number(values.length),
+                  amount(Math.max(...values), unit),
+                  amount(Math.min(...values), unit),
+                )
+              : t.trends.summaryEmpty(t.trends.quantity[unit])
+          }
           onPointerDown={(event) => {
             const bounds = event.currentTarget.getBoundingClientRect();
             const at = ((event.clientX - bounds.left) / bounds.width) * 100;
-            const nearest = times.reduce(
-              (best, _, index) => (Math.abs(x(index) - at) < Math.abs(x(best) - at) ? index : best),
-              0,
+            inspect(
+              times.reduce(
+                (best, _, index) => (Math.abs(x(index) - at) < Math.abs(x(best) - at) ? index : best),
+                0,
+              ),
             );
-            inspect(nearest);
           }}
         >
-          <title>Active power observations by event time</title>
           {silent.map((gap) => (
             <rect
               key={gap.from}
               className="trend-silence"
               x={`${gap.from}%`}
-              y="7%"
+              y="0%"
               width={`${gap.until - gap.from}%`}
-              height="86%"
+              height="100%"
             />
           ))}
           {ticks.map((v) => (
@@ -162,18 +142,18 @@ function Chart({
               x2="100%"
               y1={`${y(v)}%`}
               y2={`${y(v)}%`}
-              className={v === 0 ? "trend-zero" : "trend-grid"}
+              className={v === 0 ? "trend-zero" : volts && v !== BAND.nominal ? "trend-band" : "trend-grid"}
             />
           ))}
+          <line className="trend-cursor" x1={`${x(selected)}%`} x2={`${x(selected)}%`} y1="0%" y2="100%" />
           {samples.slice(1).map((s, i) => {
             const previous = measured(samples[i]);
             const current = measured(s);
-            const elapsed = times[i + 1] - times[i];
             return previous !== null &&
               current !== null &&
               inOrder[i] &&
               inOrder[i + 1] &&
-              elapsed <= ageLimit ? (
+              times[i + 1] - times[i] <= ageLimit ? (
               <line
                 key={s.row_id}
                 className="trend-guide"
@@ -187,34 +167,35 @@ function Chart({
           {samples.map((s, i) => {
             const value = measured(s);
             return value === null ? (
-              <line key={s.row_id} className="trend-gap" x1={`${x(i)}%`} x2={`${x(i)}%`} y1="7%" y2="93%" />
+              <line key={s.row_id} className="trend-gap" x1={`${x(i)}%`} x2={`${x(i)}%`} y1="0%" y2="100%" />
             ) : (
-              <circle key={s.row_id} className="trend-dot" cx={`${x(i)}%`} cy={`${y(value)}%`} r="3.8" />
+              <circle key={s.row_id} className="trend-dot" cx={`${x(i)}%`} cy={`${y(value)}%`} r="3.5" />
             );
           })}
-          <line className="trend-cursor" x1={`${x(selected)}%`} x2={`${x(selected)}%`} y1="2%" y2="98%" />
           {selectedValue !== null && (
             <circle className="trend-ring" cx={`${x(selected)}%`} cy={`${y(selectedValue)}%`} r="7" />
           )}
         </svg>
       </div>
-      <div className="trend-time-axis">
-        <time dateTime={new Date(start).toISOString()}>{clock.format(start)}</time>
-        {end !== start && <time dateTime={new Date(end).toISOString()}>{clock.format(end)}</time>}
+      <div className="trend-time-axis num mt-1 flex justify-between gap-4 pl-14 text-caption text-text-2">
+        <time dateTime={new Date(start).toISOString()}>{instant(start)}</time>
+        {end !== start && <time dateTime={new Date(end).toISOString()}>{instant(end)}</time>}
       </div>
-      <figcaption>
-        <span className="trend-legend-dot" /> Measurement
+      <figcaption className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-callout text-text-2">
+        <span className={legend}>
+          <i className="size-2 rounded-full bg-chart-1" /> {t.trends.measurement}
+        </span>
         {gaps && (
-          <>
-            <span className="trend-legend-gap" /> Unavailable
-          </>
+          <span className={legend}>
+            <i className="h-3 border-l-2 border-dashed border-critical" /> {t.trends.unavailable}
+          </span>
         )}
         {silent.length > 0 && (
-          <>
-            <span className="trend-legend-silence" /> No events for over {maxAgeSeconds / 60} min
-          </>
+          <span className={legend}>
+            <i className="h-3 w-4 bg-fill-strong" /> {t.trends.silence(quantity(maxAgeSeconds / 60, "min"))}
+          </span>
         )}
-        <span className="trend-zone">Event time · UTC</span>
+        <span>{t.trends.zone}</span>
       </figcaption>
     </figure>
   );
@@ -223,113 +204,129 @@ function Chart({
 function Observations({
   series,
   liveAt,
-  replayRow,
+  row,
   remember,
 }: {
   series: Series;
   liveAt?: string;
-  replayRow?: string;
+  row?: string;
   remember: (row?: string) => void;
 }) {
   const [liveRow, setLiveRow] = useState<string>();
-  const pinned = liveAt ? liveRow : replayRow;
-  const { samples } = series;
-  if (!samples.length) return <p>No observations recorded for this channel yet.</p>;
+  const pinned = liveAt ? liveRow : row;
+  const { samples, unit } = series;
+  if (!samples.length) return <p className="py-6 text-text-2">{t.trends.empty}</p>;
   const last = samples.length - 1;
   const found = samples.findIndex((s) => s.row_id === pinned);
   const index = found < 0 ? last : found;
   const sample = samples[index];
-  const value = measured(sample);
   const inspect = (i: number) => {
-    const row = i === last ? undefined : samples[i].row_id;
-    if (liveAt) setLiveRow(row);
-    else remember(row);
+    const chosen = i === last ? undefined : samples[i].row_id;
+    if (liveAt) setLiveRow(chosen);
+    else remember(chosen);
   };
   return (
-    <>
-      <div className="trend-panel">
+    <div className="grid gap-4">
+      <div className="grid gap-x-6 gap-y-4 lg:grid-cols-[minmax(0,1fr)_14rem]">
         <Chart
           samples={samples}
+          unit={unit}
           selected={index}
           inspect={inspect}
           maxAgeSeconds={series.max_age_seconds}
           liveAt={liveAt}
         />
-        <div className="trend-inspector">
-          <span className="trend-selection">{index === last ? "Last admitted event" : "Selected event"}</span>
-          <strong className="trend-value">
-            {value === null ? (
-              states[sample.status]
-            ) : (
-              <>
-                {number.format(value)} <small className="trend-unit">kW</small>
-              </>
-            )}
-          </strong>
-          <time className="trend-instant" dateTime={sample.at}>
-            {sample.at}
-          </time>
-          {!liveAt && <small>Source row · {sample.row_id}</small>}
+        <div className="trend-inspector grid content-start gap-1">
+          <span className="text-callout text-text-2">
+            {index === last ? t.trends.last : t.trends.selected}
+          </span>
+          <strong className="trend-value num text-large-title font-semibold">{reading(sample, unit)}</strong>
+          <span className="text-callout text-text-2">
+            <Time at={sample.at} />
+          </span>
+          {!liveAt && <span className="text-callout text-text-2">{t.trends.sourceRow(sample.row_id)}</span>}
           {samples.length > 1 && (
-            <label className="trend-scrubber">
-              Inspect event{" "}
-              <span>
-                {index + 1} / {samples.length}
+            <label className="mt-2 grid gap-1 text-callout text-text-2">
+              <span className="flex justify-between">
+                <span>{t.trends.inspect}</span>
+                <span className="num">
+                  {number(index + 1)} / {number(samples.length)}
+                </span>
               </span>
               <input
                 type="range"
                 min={1}
                 max={samples.length}
                 value={index + 1}
-                aria-label="Inspect event"
-                aria-valuetext={`Event ${index + 1}, ${sample.at}, ${value === null ? states[sample.status] : `${value} kW`}`}
-                onChange={(e) => inspect(Number(e.currentTarget.value) - 1)}
+                aria-label={t.trends.inspect}
+                aria-valuetext={t.trends.eventText(
+                  number(index + 1),
+                  instant(sample.at),
+                  reading(sample, unit),
+                )}
+                onChange={(e) => inspect(whole(e.currentTarget.value, 1) - 1)}
+                className="min-h-6 w-full"
               />
             </label>
           )}
         </div>
       </div>
-      <details className="trend-details">
-        <summary>
-          Exact readings{" "}
-          <span>
-            {samples.length === series.total ? samples.length : `Latest ${samples.length} of ${series.total}`}
-          </span>
-        </summary>
-        <ul aria-label="Readings in admission order">
-          {samples
-            .slice()
-            .reverse()
-            .map((s) => (
-              <li key={s.row_id}>
-                <div>
-                  <strong>{measured(s) === null ? states[s.status] : `${s.kw} kW`}</strong>
-                  <small>{s.row_id}</small>
-                </div>
-                <dl>
-                  <dt>Event time</dt>
-                  <dd>
-                    <time dateTime={s.at}>{s.at}</time>
-                  </dd>
-                  <dt>Admitted</dt>
-                  <dd>
-                    <time dateTime={s.arrived_at}>{s.arrived_at}</time>
-                  </dd>
-                </dl>
-              </li>
-            ))}
-        </ul>
-      </details>
-    </>
+      <Disclosure summary={t.trends.exact}>
+        <div className="grid gap-2">
+          {samples.length < series.total && (
+            <Partial>{t.trends.latestOf(number(samples.length), number(series.total))}</Partial>
+          )}
+          {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The list scrolls inside its own box by keyboard. */}
+          <ul aria-label={t.trends.order} tabIndex={0} className="max-h-96 overflow-y-auto">
+            {samples
+              .slice()
+              .reverse()
+              .map((s) => (
+                <li
+                  key={s.row_id}
+                  className="grid gap-x-4 border-t border-separator py-1.5 sm:grid-cols-[8rem_minmax(0,1fr)]"
+                >
+                  <div>
+                    {measured(s) === null ? (
+                      <Status tone={s.status === "rejected" ? "critical" : undefined}>
+                        {reading(s, unit)}
+                      </Status>
+                    ) : (
+                      <strong className="num font-semibold">{reading(s, unit)}</strong>
+                    )}
+                    <span className="block text-caption text-text-2">{s.row_id}</span>
+                  </div>
+                  <div className="text-callout text-text-2">
+                    <div>
+                      {t.trends.eventTime} <Time at={s.at} />
+                    </div>
+                    <div>
+                      {t.trends.admitted} <Time at={s.arrived_at} />
+                    </div>
+                  </div>
+                </li>
+              ))}
+          </ul>
+        </div>
+      </Disclosure>
+    </div>
   );
 }
 
-export function Trends({ selection, ...context }: Context & { selection?: [string, (key: string) => void] }) {
-  const localSelection = useState("");
-  const [liveChoice, setLiveChoice] = selection ?? localSelection;
-  const cursor = useSyncExternalStore(subscribeCursor, readCursor);
-  const replay = !context.liveAt && cursor && matchesContext(context, cursor) ? cursor : null;
-  const choice = context.liveAt ? liveChoice : (replay?.channel ?? "");
+const KIND: Record<Channel["kind"], () => string> = {
+  asset: () => t.trends.asset,
+  connection: () => t.trends.premises,
+  busbar: () => t.trends.busbar,
+};
+
+/** The channel and reading on show live in the address, scoped to the recording they name. */
+export function Trends({ url, ...context }: Context & { url: URL }) {
+  const params = url.searchParams;
+  const mine = context.liveAt || params.get("of") === recordingOf(context);
+  const choice = (mine && params.get("channel")) || "";
+  const row = (mine && params.get("row")) || undefined;
+  const remember = (channel: string, chosen?: string) =>
+    setParams({ channel, row: chosen, of: context.liveAt ? undefined : recordingOf(context) });
   const directory = useRead<Schema["TrendDirectory"]>("/api/v1/trends");
   const valid = directory.data && matchesContext(context, directory.data);
   const channels = (valid && directory.data?.channels) || [];
@@ -341,72 +338,52 @@ export function Trends({ selection, ...context }: Context & { selection?: [strin
   const mismatch =
     (directory.data && !valid) ||
     (series.data && (!matchesContext(context, series.data) || channelKey(series.data.channel) !== key));
+  const failed = directory.problem ? directory : series.problem ? series : undefined;
   return (
-    <section className="trends" aria-labelledby="trend-title">
-      <div className="trend-heading">
-        <h2 id="trend-title" tabIndex={-1}>
-          Active power trend
-        </h2>
+    <Panel className="trends" aria-labelledby="trend-title">
+      <Head id="trend-title" title={t.trends.title} focusable>
         {channels.length > 0 && (
-          <label>
-            Measurement channel
-            <select
-              value={key ?? ""}
-              onChange={(e) => {
-                if (context.liveAt) setLiveChoice(e.currentTarget.value);
-                else rememberCursor(context, e.currentTarget.value);
-              }}
-            >
+          <label className="flex max-w-full flex-wrap items-center gap-2 text-callout text-text-2">
+            {t.trends.channel}
+            <select className={FIELD} value={key ?? ""} onChange={(e) => remember(e.currentTarget.value)}>
               {!selected && (
                 <option value="" disabled>
-                  Channel unavailable
+                  {t.trends.channelGone}
                 </option>
               )}
               {channels.map((channel) => (
                 <option key={channelKey(channel)} value={channelKey(channel)}>
-                  {channel.target} · {channel.kind === "asset" ? "Grid asset" : "Premises"} · {channel.source}
+                  {channel.target} · {KIND[channel.kind]()} · {channel.source}
                 </option>
               ))}
             </select>
           </label>
         )}
-      </div>
+      </Head>
       {mismatch ? (
-        <p role="alert">
-          Trend data belongs to a different feeder, channel or replay. Reload this workspace to verify the
-          source.
-        </p>
-      ) : directory.status === 404 ? (
-        <p>
-          This recording has no measurement series. Open a feeder export or run{" "}
-          <code>fmsd serve --demo feeder-trends</code> to explore a measured load curve.
-        </p>
-      ) : directory.error || series.error ? (
-        <p>
-          {directory.error ?? series.error}{" "}
-          <button type="button" onClick={directory.error ? directory.retry : series.retry}>
-            Retry trend
-          </button>
-        </p>
-      ) : !directory.data ? (
-        <p>Loading measurement channels…</p>
-      ) : !selected ? (
-        <p>
-          {choice ? "The selected measurement channel is unavailable." : "No measurement channels recorded."}
-        </p>
+        <Failure what={t.trends.mismatch} />
+      ) : directory.problem?.status === 404 ? (
+        <Empty title={t.trends.none}>
+          <p>{t.trends.noneNext}</p>
+          <p>
+            <code>fmsd serve --demo feeder-trends</code>
+          </p>
+        </Empty>
+      ) : failed ? (
+        <Failure what={t.states.trendFailed} problem={failed.problem} onRetry={failed.retry} />
+      ) : directory.data && !selected ? (
+        <p className="py-6 text-text-2">{choice ? t.trends.channelUnavailable : t.trends.noChannels}</p>
       ) : !series.data ? (
-        <p>Loading readings…</p>
+        <Loading rows={6} />
       ) : (
         <Observations
           key={key}
           series={series.data}
           liveAt={context.liveAt}
-          replayRow={replay?.channel === key ? replay?.row : undefined}
-          remember={(row) => {
-            if (key) rememberCursor(context, key, row);
-          }}
+          row={row}
+          remember={(chosen) => key && remember(key, chosen)}
         />
       )}
-    </section>
+    </Panel>
   );
 }

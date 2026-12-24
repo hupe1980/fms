@@ -1,7 +1,7 @@
 +++
 title = "Steuerbarkeitscheck für Erzeugungsanlagen und Speicher"
 description = "Einen synthetischen Steuerbarkeitscheck prüfen: Sollwert, Zählerwerte und Istwertabruf einer Anlage, mit datierten Wiederholungsprüfungen je Anlage."
-weight = 14
+weight = 15
 
 [extra]
 group = "operate"
@@ -13,7 +13,7 @@ Originaldaten: die Anweisung, die Messwerte des Anlagenzählers und den separate
 
 ## Anlage auswählen {#choose-a-plant}
 
-Öffnen Sie in einem mitgelieferten Strang-Desk **Plant reviews** und suchen Sie nach Name,
+Öffnen Sie in einem mitgelieferten Strang-Desk **Anlagenprüfungen** und suchen Sie nach Name,
 Anlagen-ID oder Typ. Jeder Treffer zeigt die ID neben dem Namen, sodass zwei gleichnamige Anlagen
 unterscheidbar bleiben. Die Auswahl öffnet Anweisung, Zählerwerte und Istwertabruf der Anlage.
 
@@ -31,13 +31,13 @@ fmsd serve --demo plant-battery --port 0
 
 ## Den Test am Solarpark Linden lesen {#read-the-linden-solar-park-test}
 
-Um 10:03 UTC weist der Netzbetreiber den Solarpark Linden an, die Einspeisung von gemessenen
+Um 12:03 (Berliner Zeit, wie im Desk) weist der Netzbetreiber den Solarpark Linden an, die Einspeisung von gemessenen
 120 kW auf 60 kW zu senken. Die Anlage bestätigt drei Sekunden später. Das synthetische Profil
 lässt zwei Minuten Einschwingzeit und eine Toleranz von ±3 kW zu. Prüfen Sie die Messwerte um
-10:05 und 10:07 Uhr am Einspeisepunkt der Anlage, danach die separate Anfrage nach dem Istwert
-von 10:07 Uhr. Positive kW bedeuten Einspeisung.
+12:05 und 12:07 Uhr am Einspeisepunkt der Anlage, danach die separate Anfrage nach dem Istwert
+von 12:07 Uhr. Positive kW bedeuten Einspeisung.
 
-![Anlagenauswahl und Prüfansicht des Netzbetreibers für die gewählte Anlage.](../../../images/plant-check.png)
+![Die Liste der Anlagen neben der Prüfansicht des Netzbetreibers für die gewählte Anlage.](../../../images/plant-check.png)
 
 | Öffnen mit `fmsd serve --demo` | Was der Zähler belegt | Istwertabruf der Einspeisung |
 |---|---|---|
@@ -45,7 +45,7 @@ von 10:07 Uhr. Positive kW bedeuten Einspeisung.
 | `plant-no-response` | Die Anlage bestätigt dieselbe Anweisung. Die eingeschwungenen Messwerte von 119,5 und 120,4 kW bleiben nahe der Ausgangslage. | Die Antwort verweist auf den Messwert 120,4 kW. |
 | `plant-missing` | Ausgangslage und Rückkehr sind aufgezeichnet, aber das Intervall, das über die Reaktion entscheidet, enthält keine verwertbaren Messwerte. | Zur Anfrage ist keine Antwort aufgezeichnet. |
 
-**Compare demo cases** wechselt das Szenario im laufenden Desk; die Zurück-Taste des Browsers
+**Demofälle vergleichen** wechselt das Szenario im laufenden Desk; die Zurück-Taste des Browsers
 führt zum vorigen Fall. Jeder Fall zeigt die ursprünglichen Kennungen der Aufzeichnungen und die
 aufgezeichnete Feststellung des Netzbetreibers neben den Zählerdaten. Alle drei verwenden dieselbe
 Anlage, Anweisung, Reaktionszeit und Vorzeichenkonvention. Zeitfenster und Toleranz sind Annahmen
@@ -65,7 +65,7 @@ fmsd serve --plant-check linden.json --plant-check hafen.json --port 0
 
 `--plant-check FILE...` nimmt bis zu 128 Dateien mit je einem Prüfversuch. Die erste Datei
 bestimmt die Startanlage; hat diese mehrere Prüfversuche, öffnet der Desk das Anlagenverzeichnis.
-**Copy case link** teilt Anlage, Prüfversuch und Prüfsumme mit einer anderen prüfenden Person am
+**Fall-Link kopieren** teilt Anlage, Prüfversuch und Prüfsumme mit einer anderen prüfenden Person am
 selben Dienst.
 
 Für eine größere Sammlung verwenden Sie `fmsd serve --plant-check-dir ./checks --port 0`. Der
@@ -161,7 +161,7 @@ fmsd example plant-retest --out linden-checks/retest.json
 fmsd serve --plant-check-dir linden-checks --port 0
 ```
 
-1. Fügen Sie **WO-2026-017** in **Find a plant** ein. Wählen Sie **PV-17 · Linden solar park**
+1. Fügen Sie **WO-2026-017** in **Anlage finden** ein. Wählen Sie **PV-17 · Linden solar park**
    und prüfen Sie die Referenz an beiden datierten Prüfversuchen. Eine Anlage öffnet sich mit
    ihrer vollständigen Historie, einschließlich Prüfversuchen unter anderen Aufträgen.
 2. Öffnen Sie den Jahrescheck vom **16. Juli**. Die Anlage hat die Anweisung bestätigt, ihre
@@ -181,7 +181,7 @@ Prüfversuch-ID. Jeder Prüfversuch hat eigene Anweisung, Messgrenze, Beobachtun
 SHA-256-Prüfsumme. Bewahren Sie beide Eingabedateien auf, damit beide Prüfversuche einen Neustart
 überdauern. Eine erneut verwendete Prüfversuch-ID bei derselben Anlage oder zwei widersprüchliche
 Aufzeichnungen derselben Anweisung zum selben Zeitpunkt werden beim Start abgewiesen. Die
-Szenarien unter **Compare demo cases** sind alternative Ausgänge eines einzigen Abrufs, keine
+Szenarien unter **Demofälle vergleichen** sind alternative Ausgänge eines einzigen Abrufs, keine
 Historie; für die Übung einer Nachprüfung verwenden Sie die datierte Wiederholungsdatei.
 
 ## Vom Einzelfall zur Jahresmeldung {#from-one-case-to-an-annual-return}

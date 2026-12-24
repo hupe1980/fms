@@ -4,14 +4,24 @@ description = "BNetzA BK6-22-300 und die VDE-FNN-Hinweise, wie FMS sie ausführt
 weight = 32
 
 [extra]
+seo_title = "BNetzA BK6-22-300 und VDE-FNN-Hinweise, Ziffer für Ziffer"
 group = "engine"
 +++
 
 Jede Zahl auf dieser Seite ist ein Feld eines `RuleSet` und durch einen Test abgedeckt. Ein
-Regelwerk sind datierte Daten: `bk6-22-300/netzorientiert` gilt ab dem 1. Januar 2024, und jeder
-Befehl hält fest, unter welchem Regelwerk er entstanden ist. Weil ein Regelwerk Konfiguration ist
-und Konfiguration geändert werden kann, weist `RuleSet::validate` jeden Wert außerhalb der
-rechtlichen Grenzen zurück.
+Regelwerk sind datierte Daten: Jeder Befehl hält fest, unter welcher Fassung er entstanden ist, und
+eine Aufzeichnung wird unter dieser Fassung nachgerechnet. Weil ein Regelwerk Konfiguration ist und
+Konfiguration geändert werden kann, weist `RuleSet::validate` jeden Wert außerhalb der rechtlichen
+Grenzen zurück.
+
+| Fassung | Gültig ab | Spannungssteuerung greift unter |
+|---|---|---|
+| `bk6-22-300/netzorientiert/fnn-2025-03` (aktuell) | 1. März 2025 | 0,91 p.u. (−9 %) |
+| `bk6-22-300/netzorientiert` | 1. Januar 2024 | 0,928 p.u. (−7,2 %) |
+
+Die erste Fassung hielt die −8 % aus FNN-Hinweis 2c für die gesamte zulässige Spannungseinsenkung.
+Sie sind 80 % der 10 %, die DIN EN 50160 zulässt. Die aktuelle Fassung berichtigt das; neue
+Entscheidungen fallen unter ihr.
 
 ## Wer steuerbar ist {#who-is-controllable}
 
@@ -59,9 +69,11 @@ der Mindestleistung wird auf sie angehoben, und der Befehl hält fest, dass das 
   prüft den ursprünglichen Entscheidungszeitpunkt unmittelbar vor dem Senden gegen die Uhr; eine
   ältere Begrenzung braucht eine neue Entscheidung. `fms timing` liest die Verzögerungen aus dem
   Nachweisprotokoll. [Ausführbare Zeitübung](@/docs/protocol-lab.de.md#rehearse-a-delayed-grid-result)
-- **Auslöseschwelle** (FNN-Hinweis 2c). Der Netzbetreiber darf ab 80 % der zulässigen Auslastung
-  bzw. des zulässigen Spannungsfalls eingreifen. FMS greift standardmäßig bei 90 % ein und zielt
-  5 % darunter.
+- **Auslöseschwelle** (FNN-Hinweis 2c). Der Netzbetreiber darf ab 80 % der zulässigen
+  (temperaturabhängigen) Auslastung eingreifen oder ab 80 % der zulässigen Spannungseinsenkung, das
+  sind −8 % der Nennspannung. FMS greift standardmäßig bei 90 % ein, bei der Spannung also bei −9 %,
+  und weist ein Regelwerk zurück, das vor −8 % eingreift. Bei der Auslastung zielt es 5 % unter die
+  Schwelle.
 - **Präventiv** (Ziff. 10.5). Planungsdaten sind nur zulässig, wo netzorientierte Steuerung noch
   nicht möglich ist:
   - höchstens zwei Stunden am Tag;

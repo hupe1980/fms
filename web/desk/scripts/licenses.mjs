@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 
-const packages = ["react", "react-dom", "scheduler", "tailwindcss", "@fontsource-variable/geist"];
+const packages = ["react", "react-dom", "scheduler", "tailwindcss"];
 const notices = await Promise.all(
   packages.map(async (name) => [name, await readFile(`node_modules/${name}/LICENSE`, "utf8")].join("\n")),
 );

@@ -22,7 +22,7 @@ fn layout(v: &Value) -> Result<Commissioning, String> {
 }
 fn engine(v: &Value) -> Engine {
     let topo = Topology::new(serde_json::from_value(v["grid"].clone()).unwrap()).unwrap();
-    Engine::commissioned(topo, layout(v).unwrap(), RuleSet::bk6_22_300()).unwrap()
+    Engine::commissioned(topo, layout(v).unwrap(), RuleSet::current()).unwrap()
 }
 fn cli(command: &str, v: &Value, args: &[&str], dir: &Path) -> ProcessOutput {
     let path = dir.join("export.json");
@@ -31,7 +31,7 @@ fn cli(command: &str, v: &Value, args: &[&str], dir: &Path) -> ProcessOutput {
 }
 fn report(v: &Value, on: jiff::civil::Date) -> Value {
     let l = layout(v).unwrap();
-    serde_json::to_value(l.preview(&RuleSet::bk6_22_300(), on)).unwrap()
+    serde_json::to_value(l.preview(&RuleSet::current(), on)).unwrap()
 }
 
 #[test]

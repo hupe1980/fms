@@ -4,6 +4,7 @@ description = "Embed the fms-core decision engine in Rust: supply topology, meas
 weight = 41
 
 [extra]
+seo_title = "fms-core, a § 14a decision engine in Rust"
 group = "reference"
 +++
 
@@ -49,6 +50,8 @@ Deserialize a feeder's inventory to `Vec<fms_core::commission::Premises>` and pa
 
 `Engine::tick_with_snapshot(now, observe)` returns the same outputs as a tick and passes the observer a borrowed estimator snapshot, or `None` when the rule set is inactive. Each physical load has a `Quality`: `Measured`, `Reconciled` or `Pseudo`. The estimator reports excluded asset observations as `RejectedAsset` with asset, source, measurement time and reason. A rejected engine event carries the original `InputRef` and its rejection reason. [Observation coverage](@/docs/feeder-replay.md#review-observation-coverage)
 
+A station's busbar voltage enters as `Reading::Busbar { phase, volts }`. `Snapshot::supply_voltage` then estimates the voltage a customer sees at a node and phase; `Snapshot::voltage` stays the drop from a nominal busbar, and only that decides. `Profile::shared` names the part of a forecast's error that every connection has in common. [Grid state](@/docs/grid-state.md#voltage-band)
+
 A commissioned `Release` carries the original command's `assignment`; its parent connection is `assignment.premises`. The Control Measures adapter checks the recorded SR-ID and control mode against the supplied registration before it encodes a limit or a release.
 
 `EvidenceHead` hashes engine output incrementally, with the same sequence and encoding as `Log`. `fmsd compare` uses it to compare two evidence heads while keeping only the first detailed difference. `publication` over a static register is a simulation preview; field reporting uses the dated register and reviewer approval. [Monthly review](@/docs/evidence.md#review-a-reporting-month)
@@ -57,4 +60,8 @@ A commissioned `Release` carries the original command's `assignment`; its parent
 
 ## Per-unit values and phase assessment
 
-`Topology::new` takes the feeder in volts, ohms and kilowatts and holds it in per-unit values on the transformer's base (`s_base`, `z_pu`). The decision reads nothing else, so one rule set fits every voltage level. `fms_core::phases::assess(&series, trigger, margin)` reads a station's per-phase currents for one asset and returns a `Verdict` (`within-rating`, `controlled`, `rotate`, `reinforce`) with the fewest single-phase chargers to move and where. `phases::from_csv` reads the format `fms rotation` takes; `phases::ASSUMPTIONS` names the engineering judgement behind a proposal. [Rotation](@/docs/benchmark.md#on-an-operators-station-data)
+`Topology::new` takes the feeder in volts, ohms and kilowatts and holds it in per-unit values on the transformer's base (`s_base`, `z_pu`). The decision reads nothing else, so one rule set fits every voltage level. `fms_core::phases::assess(&series, trigger, margin)` reads a station's per-phase currents for one asset and returns a `Verdict` (`within-rating`, `controlled`, `rotate`, `reinforce`) with the fewest single-phase chargers to move and where. `phases::from_csv` reads the format `fms rotation` takes; `phases::ASSUMPTIONS` names the engineering judgement behind a proposal.
+
+`fms_core::rotation::plan(&series, &chargers, trigger, margin)` names the chargers to move, or to measure first, from a register of measured phases (`rotation::chargers_from_csv`). `rotation::effect(&series, moved_at, trigger, margin)` compares the station before and after. [Rotate the phases](@/docs/phase-rotation.md)
+
+`fms_core::delivery::judge(&baseline, &metered, &requested, window, step_h)` gives the energy delivered, the intervals that fell short and the rebound after the window; it returns `None` for a series with a gap. [Envelopes](@/docs/benchmark.md#operating-envelopes)

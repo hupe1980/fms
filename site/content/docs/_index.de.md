@@ -18,7 +18,7 @@ sort_by = "weight"
 
 ## Erproben und messen {#run-a-rehearsal}
 
-- [Simulator](@/docs/simulator.de.md) — die neun Referenztage und einen simulierten Haushalt rechnen.
+- [Simulator](@/docs/simulator.de.md) — die zehn Referenztage und einen simulierten Haushalt rechnen.
 - [Protokolllabor](@/docs/protocol-lab.de.md) — Control Measures und OpenADR mit lokalen Gegenstellen üben.
 - [Chronix](@/docs/chronix.de.md) — die exportierten Zeitreihen abfragen.
 - [Schichtübergabe](@/docs/desk-pilot.de.md) — die Übergabe von Nachweisen proben und Suchzeiten im Bestand messen.

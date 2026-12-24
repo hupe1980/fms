@@ -17,7 +17,7 @@ include = ["/src/**", "/schemas/**", "/README.md"]
 envelope = ["dep:cloudevents-kit", "dep:serde_json", "dep:jiff"]
 
 [dependencies]
-cloudevents-kit = { version = "0.2", default-features = false, features = ["json", "jiff"], optional = true }
+cloudevents-kit = { version = "0.3", default-features = false, features = ["json", "jiff"], optional = true }
 serde_json = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
 

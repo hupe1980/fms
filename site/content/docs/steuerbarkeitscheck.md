@@ -1,7 +1,7 @@
 +++
 title = "Steuerbarkeitscheck for generation and storage"
 description = "Review a synthetic Steuerbarkeitscheck: a plant's setpoint, its meter readings and the actual feed-in retrieval, with dated retests per plant."
-weight = 14
+weight = 15
 
 [extra]
 group = "operate"
@@ -31,12 +31,12 @@ fmsd serve --demo plant-battery --port 0
 
 ## Read the Linden solar park test
 
-At 10:03 UTC the operator asks Linden solar park to reduce feed-in from a measured 120 kW to
+At 12:03 (Berlin time, as the desk shows it) the operator asks Linden solar park to reduce feed-in from a measured 120 kW to
 60 kW. The plant acknowledges three seconds later. The synthetic profile allows two minutes to
-settle and a tolerance of ±3 kW. Inspect the 10:05 and 10:07 readings at the plant's point of
-injection, then the separate request for the 10:07 actual value. Positive kW is feed-in.
+settle and a tolerance of ±3 kW. Inspect the 12:05 and 12:07 readings at the plant's point of
+injection, then the separate request for the 12:07 actual value. Positive kW is feed-in.
 
-![Plant chooser and operator review for the selected installation.](../../images/plant-check.png)
+![The list of plants beside the operator review for the selected installation.](../../images/plant-check.png)
 
 | Open with `fmsd serve --demo` | What the meter establishes | Actual feed-in retrieval |
 |---|---|---|

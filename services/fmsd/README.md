@@ -13,6 +13,7 @@ Open the printed URL to inspect signed meter readings and gaps. From a source ch
 | Import a radial feeder | `fmsd import-cim --help` |
 | Validate equipment and assignments | `fmsd commission --help` |
 | Observe a station | `fmsd monitor --help` |
+| Survive the loss of a machine | `--cluster FILE` on `monitor`, three nodes ([guide](https://hupe1980.github.io/fms/docs/failover/)) |
 | Reproduce decisions | `fmsd replay-input --help` |
 | Inspect a private model or log | Set `FMS_REVIEW_TOKEN`, then use `fmsd serve --bundle FILE` or `--log FILE`. |
 | Name the person behind the proxy | `--identity-header X-Forwarded-User` on `serve` ([guide](https://hupe1980.github.io/fms/docs/operator/#name-the-operator)) |

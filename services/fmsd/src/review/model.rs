@@ -28,6 +28,64 @@ pub struct Incident {
     rehearsal: Option<usize>,
 }
 
+/// What an alarm does to the condition it names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Change {
+    Opened,
+    Closed,
+    /// Something that happened and does not last.
+    Noted,
+}
+
+/// The condition an alarm opens, closes or notes, in the words of the desk.
+#[derive(Clone)]
+pub(crate) struct Condition {
+    pub key: String,
+    pub title: &'static str,
+    pub subject: String,
+    pub outcome: &'static str,
+    pub change: Change,
+}
+
+impl Condition {
+    /// None for a refusal by a Steuerbox: it belongs to its limit.
+    pub fn of(alarm: &Alarm, feeder: &str) -> Option<Self> {
+        use Change::{Closed, Noted, Opened};
+        use fms_core::engine::BandSide;
+        const NOTICE: &str = "Operator notice";
+        let band = |side: &BandSide| match side {
+            BandSide::Low => ("band/low", "Voltage below the band"),
+            BandSide::High => ("band/high", "Voltage above the band"),
+        };
+        let of = |key: String, title, subject: &str, outcome, change| Some(Self { key, title, subject: subject.to_owned(), outcome, change });
+        match alarm {
+            Alarm::StaleData => of("stale".into(), "Missing observations", feeder, "Stale", Opened),
+            Alarm::DataRestored => of("stale".into(), "Missing observations", feeder, "Data restored", Closed),
+            Alarm::NotDeterminable { .. } => of("determinable".into(), "Grid state not determinable", feeder, "Not determinable", Opened),
+            Alarm::Determinable { .. } => of("determinable".into(), "Grid state not determinable", feeder, "Determinable", Closed),
+            Alarm::Shortfall { asset, .. } => of(format!("shortfall/asset/{asset}"), "Capacity shortfall", asset, "Shortfall", Opened),
+            Alarm::ShortfallCleared { asset } => of(format!("shortfall/asset/{asset}"), "Capacity shortfall", asset, "Cleared", Closed),
+            Alarm::VoltageShortfall { node, .. } => of(format!("shortfall/node/{node}"), "Voltage shortfall", &node.0, "Shortfall", Opened),
+            Alarm::VoltageShortfallCleared { node } => of(format!("shortfall/node/{node}"), "Voltage shortfall", &node.0, "Cleared", Closed),
+            Alarm::VoltageBand { side, node, phase, .. } => {
+                let (key, title) = band(side);
+                of(key.into(), title, &format!("{node} · {phase}"), "Out of band", Opened)
+            }
+            Alarm::VoltageBandCleared { side } => {
+                let (key, title) = band(side);
+                of(key.into(), title, feeder, "Cleared", Closed)
+            }
+            Alarm::FeedIn { asset } => of(format!("feed-in/{asset}"), NOTICE, asset, "Feed-in", Opened),
+            Alarm::FeedInCleared { asset } => of(format!("feed-in/{asset}"), NOTICE, asset, "Cleared", Closed),
+            Alarm::Inconsistent { source, .. } => of(format!("source/{source}"), NOTICE, source, "Inconsistent", Opened),
+            Alarm::InconsistentCleared { source } => of(format!("source/{source}"), NOTICE, source, "Cleared", Closed),
+            Alarm::RuleSetInactive { rule_set } => of("rule-set".into(), NOTICE, rule_set, "Inactive rule set", Opened),
+            Alarm::Deferred { .. } => of("deferred".into(), NOTICE, feeder, "Deferred", Noted),
+            Alarm::Refused { .. } => None,
+        }
+    }
+}
+
 pub struct Review {
     pub log: Log,
     pub input_sha256: Option<String>,
@@ -77,7 +135,7 @@ impl Review {
         let mut last_command = BTreeMap::new();
         let mut events = Vec::new();
         let mut feeder_ticks = Vec::new();
-        let mut trends = crate::trends::Store::new(fms_core::rules::RuleSet::bk6_22_300().max_data_age);
+        let mut trends = crate::trends::Store::new(fms_core::rules::RuleSet::current().max_data_age);
         let mut peer_records = BTreeMap::new();
         for r in log.records() {
             // A single recovery record can end both the channel outage and the last limit.
@@ -91,20 +149,9 @@ impl Review {
                 i.history.push(r.seq);
                 events.push((r.seq, idx, "resolved"));
             }
+            let mut lasts = matches!(r.event, Output::Command(_) | Output::Transition(_));
             let (key, title, subject, outcome, close) = match &r.event {
                 Output::Command(c) if c.attempt == 1 => (format!("order/{}", c.connection), "Power limit", c.connection.to_string(), "Unconfirmed", false),
-                Output::Alarm(Alarm::StaleData) => ("stale".into(), "Missing observations", feeder.clone(), "Stale", false),
-                Output::Alarm(Alarm::DataRestored) => ("stale".into(), "", feeder.clone(), "Data restored", true),
-                Output::Alarm(Alarm::NotDeterminable { .. }) => {
-                    ("determinable".into(), "Grid state not determinable", feeder.clone(), "Not determinable", false)
-                }
-                Output::Alarm(Alarm::Determinable { .. }) => ("determinable".into(), "", feeder.clone(), "Determinable", true),
-                Output::Alarm(Alarm::Shortfall { asset, .. }) => (format!("shortfall/asset/{asset}"), "Capacity shortfall", asset.clone(), "Shortfall", false),
-                Output::Alarm(Alarm::ShortfallCleared { asset }) => (format!("shortfall/asset/{asset}"), "", asset.clone(), "Cleared", true),
-                Output::Alarm(Alarm::VoltageShortfall { node, .. }) => {
-                    (format!("shortfall/node/{node}"), "Voltage shortfall", node.to_string(), "Shortfall", false)
-                }
-                Output::Alarm(Alarm::VoltageShortfallCleared { node }) => (format!("shortfall/node/{node}"), "", node.to_string(), "Cleared", true),
                 Output::Transition(t) if t.to == State::Failsafe || t.from == State::Failsafe => (
                     format!("channel/{}", t.connection),
                     "Channel outage",
@@ -137,18 +184,11 @@ impl Review {
                     continue;
                 }
                 Output::Rejected { input, .. } => (format!("sample/{}", r.seq), "Rejected observation", input.source.clone(), "Recorded", false),
-                Output::Alarm(a) => (
-                    format!("alarm/{}", r.seq),
-                    "Operator notice",
-                    feeder.clone(),
-                    match a {
-                        Alarm::Inconsistent { .. } => "Inconsistent",
-                        Alarm::Deferred { .. } => "Deferred",
-                        Alarm::FeedIn { .. } => "Feed-in",
-                        _ => "Inactive rule set",
-                    },
-                    false,
-                ),
+                Output::Alarm(alarm) => {
+                    let Some(c) = Condition::of(alarm, &feeder) else { continue };
+                    lasts = c.change != Change::Noted;
+                    (c.key, c.title, c.subject, c.outcome, c.change == Change::Closed)
+                }
                 Output::DevelopmentFeederTick(tick) => {
                     trends.development_tick(tick, r.seq, r.at);
                     feeder_ticks.push((r.seq, tick));
@@ -229,7 +269,7 @@ impl Review {
                 messages.insert((c.connection.clone(), c.msg), idx);
                 last_command.insert(c.connection.clone(), idx);
             }
-            if command || key == "stale" || key == "determinable" || key.starts_with("shortfall/") || key.starts_with("channel/") {
+            if lasts {
                 active.insert(key, idx);
             }
             incidents.push(Incident {
@@ -280,6 +320,7 @@ impl Review {
                         "Failsafe"
                             | "Stale"
                             | "Shortfall"
+                            | "Out of band"
                             | "Unknown"
                             | "Refused"
                             | "Release refused"

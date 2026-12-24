@@ -26,7 +26,7 @@ pub(super) fn engine(scenario: Scenario) -> Result<Engine> {
     }
     let rating = Kw(if scenario == Scenario::TwoTarget { 26.0 } else { 18.0 });
     let grid = GridSpec { v_nom_kv: 0.4, transformer: Transformer { id: "T1".into(), node: "bus".into(), rating }, lines: vec![] };
-    let mut rules = RuleSet::bk6_22_300();
+    let mut rules = RuleSet::current();
     rules.name = "development/accelerated-feeder-loop".into();
     if scenario == Scenario::TwoTarget {
         // Exercise one batch across both resources in this two-load laboratory feeder.

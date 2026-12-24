@@ -4,7 +4,7 @@
   "topology_revision": "west-v1",
   "assignments_revision": "west-ems-v1",
   "power_unit": "kW",
-  "rule_set": "bk6-22-300/netzorientiert",
+  "rule_set": "bk6-22-300/netzorientiert/fnn-2025-03",
   "grid": {
     "v_nom_kv": 0.4,
     "transformer": {"id": "T1", "node": "bus", "rating": 160},

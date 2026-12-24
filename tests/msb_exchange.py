@@ -617,7 +617,7 @@ def check_closed_loop(directory, scenario):
         series = json.loads(fetch(base + "/api/v1/trends/series?" + urlencode(channel))[1])
         assert channel == {"source": "lab-transformer-meter", "kind": "asset", "target": "T1"}
         assert series["evidence_head"] == rows[-1]["hash"] and series["input_sha256"] is None
-        assert [sample["kw"] for sample in series["samples"]] == values
+        assert [sample["value"] for sample in series["samples"]] == values
         for sample, record in zip(series["samples"], ticks, strict=True):
             assert sample["status"] == ("missing" if record["event"]["total_kw"] is None else "observed")
             assert (sample["row_id"], sample["at"]) == (f"record-{record['seq']}", record["event"]["tick_at"])

@@ -19,11 +19,11 @@
       "sender": "agr.example",
       "recipient": "dso.example",
       "message_id": "5b1f0c2e-8a4d-4e6f-9b3a-1c2d3e4f5a6b",
-      "conversation_id": "c3de3c6e-66bd-5ff2-ae35-9232914f7f62"
+      "conversation_id": "543bd751-80ce-5cf3-b796-0819ddec83ce"
     },
     "expiration": "2026-11-30T14:00:00Z",
     "unsolicited": false,
-    "flex_request": "c3de3c6e-66bd-5ff2-ae35-9232914f7f62",
+    "flex_request": "543bd751-80ce-5cf3-b796-0819ddec83ce",
     "baseline": {
       "d_prognosis": "9e8d7c6b-5a49-4382-b1a0-f9e8d7c6b5a4"
     },

@@ -46,6 +46,7 @@ cold-snap = "Kältewelle im Januar: Wärmepumpen überlasten den Trafo"
 wallbox-evening = "Oktoberabend: ein Neubaugebiet steckt seine Autos ein"
 single-phase-evening = "Oktoberabend: die Autos des Gebiets laden auf einer Phase"
 pv-noon = "Mittsommer, Mittag: viel PV, kein Grund zu handeln"
+voltage-dip = "Mittsommer, Mittag: ein Spannungseinbruch trennt alle Wechselrichter"
 channel-outage = "Kältewelle mit ausgefallenem CLS-Kanal an Zweig 2"
 lying-sensor = "Ein milder Abend und ein Sensor, der lügt"
 beyond-14a = "Strenger Frost in dichter Bebauung: mehr, als § 14a geben kann"
@@ -73,12 +74,16 @@ q = "Wie erreicht eine Begrenzung das Gerät?"
 a = "Als Control-Measures-Auftrag an den Messstellenbetreiber, über gegenseitiges TLS mit einer Inhaltssignatur nach TR-03116-3, binnen fünf Minuten nach dem Netzergebnis. Eine Begrenzung, die später ankäme, wird zurückgehalten und protokolliert. Für das Labor gibt es zusätzlich OpenADR 3.1 und EEBUS."
 
 [[extra.faq]]
+q = "Was, wenn einphasig ladende Autos eine Phase überlasten?"
+a = "Ein Auto an einer Phase bezieht 3,7 kW, weniger als die 4,2 kW, die § 14a garantiert; keine Begrenzung erreicht es. fms rotation liest die Ströme der Ortsnetzstation je Phase, nennt die Ladeeinrichtungen, die auf eine andere Phase gehören, oder die, die zuerst zu messen sind, druckt das Arbeitsblatt und prüft danach die Wirkung."
+
+[[extra.faq]]
 q = "Wie prüft ein Kunde eine Begrenzung, ohne die anderer zu sehen?"
 a = "Mit fms prove gibt der Netzbetreiber genau diesen Datensatz heraus, mit einem Inklusionsbeweis nach RFC 9162 gegen einen signierten C2SP-Checkpoint. fms check-proof prüft ihn offline mit dem veröffentlichten Schlüssel des Netzbetreibers; kein anderer Datensatz wird offengelegt."
 
 [[extra.faq]]
 q = "Wie gut ist die Day-ahead-Lastprognose von FMS?"
-a = "Auf FeederBW-Strängen, auf die sie nicht abgestimmt wurde, liegt die deterministische Prognose von FMS mit demselben Wetter beim WIS gleichauf mit dem Foundation-Modell Chronos-2 und schlägt es an der Tagesspitze. fms bench forecast wiederholt den Vergleich."
+a = "Auf 37 FeederBW-Strängen, auf die sie nicht abgestimmt wurde, deckt ihr 80-%-Intervall 80 % der Viertelstunden ab. Mit demselben Day-ahead-Wetter ist das Foundation-Modell Chronos-3 beim WIS 13 % besser und an der Tagesspitze gleichauf. fms bench forecast rechnet den Vergleich auf drei der Stränge nach."
 
 [[extra.faq]]
 q = "Ist FMS im Feld im Einsatz?"

@@ -33,6 +33,15 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Create three nodes for `fmsd monitor --cluster` on loopback, with short-lived identities.
+    ClusterIdentities {
+        /// New private directory.
+        #[arg(long)]
+        out: std::path::PathBuf,
+        /// The first node's port; the others follow.
+        #[arg(long, default_value_t = 9441)]
+        first_port: u16,
+    },
     /// Create short-lived IEC 62351-3 identities for the IEC 104 master (fmsd) and station.
     Iec104Identities {
         /// New private directory for the master and station role directories.
@@ -54,7 +63,8 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         }
         Command::MsbIdentities { out } => msb_lab::identities::generate(&out),
-        Command::Iec104Identities { out } => msb_lab::identities::issue(&out, ["master", "station"]),
+        Command::ClusterIdentities { out, first_port } => msb_lab::identities::cluster(&out, first_port),
+        Command::Iec104Identities { out } => msb_lab::identities::issue(&out, &["master", "station"]),
         Command::MsbPeer(peer) => tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(msb_lab::peer(peer)),
         Command::DispatchDemo(options) => tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(msb_lab::dispatch(options)),
     }

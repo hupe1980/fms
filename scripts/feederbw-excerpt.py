@@ -8,17 +8,12 @@ and writes, per feeder, `F<n>.csv` with `timestamp_utc,p_kw`, plus the feeders' 
 
     uv run --with pyarrow python -I scripts/feederbw-excerpt.py crates/fms/tests/data/feederbw
 
-With `--quarter-hours`, it writes `F<n>-15min.csv` instead: nine winter weeks of 15-minute means
+With `--quarter-hours`, it writes `F<n>-15min.csv` instead: nine weeks of 15-minute means
 (the ISP), what `fms bench forecast` backtests on (28 days of window, a week of lag, four weeks
 scored). A quarter hour with fewer than 15 minutes is left out.
 
 `--feeders=161,175` picks other test-split feeders (161–200) than the three the tests use, e.g.
-to check the forecast on feeders it was not tuned on.
-
-With `--weather`, it writes `F<n>-weather.csv` for the same nine weeks: FeederBW's hourly DWD
-DWD ICON weather per feeder, `timestamp_utc,temperature_c,radiation_w_m2` (direct plus diffuse).
-The dataset's weather is a 1–3 h forecast (Kaas et al., arXiv 2607.01966, Sec. 4.1), close to
-what happened: for a day-ahead model it is an upper bound on what a real forecast gives.
+to check the forecast on feeders it was not tuned on. Weather: `scripts/day-ahead-weather.py`.
 """
 
 import csv
@@ -36,11 +31,10 @@ import pyarrow.parquet as pq
 RECORD = "https://zenodo.org/api/records/19550073/files"
 ARCHIVE = f"{RECORD}/feeder_measurement_data_161-200.zip/content"
 METADATA = f"{RECORD}/feeder_metadata.csv/content"
-WEATHER = f"{RECORD}/weather_data.parquet/content"
 FEEDERS = (168, 184, 190)  # the test-split feeders with the most heat-pump and charging capacity
 FIRST, LAST = "2025-01-12 23:00:00", "2025-01-19 22:59:00"  # a winter week, Berlin 13–19 January
-# Nine winter weeks, Berlin 18 November 2024 – 19 January 2025.
-QH_FIRST, QH_LAST = "2024-11-17 23:00:00", "2025-01-19 22:59:00"
+# Nine weeks, Berlin 20 January – 23 March 2025: all after Chronos-3's training cutoff (2025-01-15).
+QH_FIRST, QH_LAST = "2025-01-19 23:00:00", "2025-03-23 22:59:00"
 
 
 def fetch(request, timeout: int):
@@ -110,23 +104,6 @@ def main(out: Path, quarter_hours: bool) -> None:
         print(f"F{feeder}: {table.num_rows} minutes", file=sys.stderr)
 
 
-def write_weather(out: Path) -> None:
-    columns = ["feeder", "timestamp_UTC", "air_temperature_C", "direct_radiation_W/m2", "diffuse_radiation_W/m2"]
-    table = pq.read_table(io.BufferedReader(Remote(WEATHER), buffer_size=1 << 22), columns=columns)
-    for feeder in FEEDERS:
-        ts = table["timestamp_UTC"]
-        mine = table.filter(
-            pc.and_(pc.equal(table["feeder"], feeder), pc.and_(pc.greater_equal(ts, QH_FIRST), pc.less_equal(ts, QH_LAST)))
-        ).sort_by("timestamp_UTC")
-        path = out / f"F{feeder}-weather.csv"
-        with path.open("w", newline="", encoding="utf-8") as f:
-            f.write("timestamp_utc,temperature_c,radiation_w_m2\n")
-            for t, temp, direct, diffuse in zip(*(mine[c].to_pylist() for c in columns[1:])):
-                if None not in (temp, direct, diffuse):
-                    f.write(f"{t.replace(' ', 'T')}Z,{temp:.2f},{direct + diffuse:.1f}\n")
-        print(f"{path.name}: {mine.num_rows} hours", file=sys.stderr)
-
-
 def write_quarter_hours(path: Path, table) -> None:
     ts = table["timestamp_UTC"]
     table = table.filter(pc.and_(pc.greater_equal(ts, QH_FIRST), pc.less_equal(ts, QH_LAST))).sort_by("timestamp_UTC")
@@ -155,7 +132,4 @@ if __name__ == "__main__":
             FEEDERS = tuple(int(n) for n in a.removeprefix("--feeders=").split(","))
             if not all(161 <= n <= 200 for n in FEEDERS):
                 sys.exit("--feeders: the test split holds feeders 161 to 200")
-    if "--weather" in sys.argv[1:]:
-        write_weather(Path(args[0]))
-    else:
-        main(Path(args[0]), "--quarter-hours" in sys.argv[1:])
+    main(Path(args[0]), "--quarter-hours" in sys.argv[1:])

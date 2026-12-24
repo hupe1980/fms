@@ -9,13 +9,12 @@
     "dev": "vite",
     "generate": "openapi-typescript ../../services/fmsd/openapi.json -o src/schema.ts",
     "build": "vite build && node scripts/licenses.mjs",
-    "check": "tsc && biome ci .",
+    "check": "tsc && biome ci . && node scripts/design-lint.mjs",
     "test": "playwright test",
     "pretest": "cargo build --release --locked -p fmsd && cargo build --release --locked -p fms-lab",
     "screenshots": "node scripts/screenshots.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "5.3.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

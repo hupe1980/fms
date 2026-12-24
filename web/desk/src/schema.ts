@@ -314,7 +314,7 @@ export interface paths {
             parameters: {
                 query: {
                     source: string;
-                    kind: "asset" | "connection";
+                    kind: "asset" | "connection" | "busbar";
                     target: string;
                 };
                 header?: never;
@@ -632,6 +632,12 @@ export interface components {
                 kind: "asset";
                 asset: string;
                 total: number;
+            } | {
+                /** @constant */
+                kind: "busbar";
+                /** @enum {string} */
+                phase: "L1" | "L2" | "L3";
+                volts: number;
             };
         };
         FeederModel: {
@@ -789,16 +795,23 @@ export interface components {
             }[];
         };
         TelemetryPoint: {
+            /** @description Identifier in the feeder model; for `busbar` the phase, `L1`, `L2` or `L3`. */
             target: string;
             /** @enum {string} */
-            kind: "asset" | "connection";
+            kind: "asset" | "connection" | "busbar";
             ca: number;
             ioa: number;
             /** Format: date-time */
             measured_at: string | null;
             /** Format: date-time */
             arrived_at: string | null;
-            kw: number | null;
+            /** @description Net active power (import positive), or the phase-to-neutral voltage of a busbar phase. */
+            value: number | null;
+            /**
+             * @description kW for `asset` and `connection`, V for `busbar`.
+             * @enum {string}
+             */
+            unit: "kW" | "V";
             quality: string;
             /** @enum {string} */
             freshness: "waiting" | "fresh" | "stale" | "rejected";
@@ -822,11 +835,16 @@ export interface components {
         TelemetryProposalInput: {
             source: string;
             /** @enum {string} */
-            kind: "asset" | "connection";
+            kind: "asset" | "connection" | "busbar";
             target: string;
             /** Format: date-time */
             measured_at: string;
-            kw: number | null;
+            value: number | null;
+            /**
+             * @description kW for `asset` and `connection`, V for `busbar`.
+             * @enum {string}
+             */
+            unit: "kW" | "V";
             /** Format: date-time */
             arrived_at: string | null;
             ca: number | null;
@@ -863,8 +881,11 @@ export interface components {
             topology_revision: string;
             /** Format: date-time */
             updated_at: string;
-            /** @enum {string} */
-            connection: "connecting" | "connected" | "disconnected";
+            /**
+             * @description How this node stands to the station. `standby`: another node of the group reads it, or none may.
+             * @enum {string}
+             */
+            connection: "connecting" | "connected" | "disconnected" | "standby";
             /** @description How the station is reached: `plain IEC 104 on loopback`, or `IEC 62351-3` with the negotiated TLS version, cipher suite and the station certificate's subject, or the named refusal of the last handshake. */
             transport: string;
             /** @enum {string} */
@@ -877,6 +898,8 @@ export interface components {
             proposal_count: number;
             /** @description First-delivery limit proposals in chronological order, oldest first. */
             proposals: components["schemas"]["TelemetryProposal"][];
+            /** @description Open alarms, oldest first. */
+            alarms: components["schemas"]["TelemetryAlarm"][];
             head: string;
             /** @description The commissioned MSB of `fmsd monitor --msb FILE`; null when nothing is sent. */
             msb: {
@@ -891,11 +914,22 @@ export interface components {
                 /** @description Grid decision to first issue of the latest limit; at most 300 (Ziff. 4.2). */
                 last_issue_seconds: number | null;
             } | null;
+            /** @description The group of `fmsd monitor --cluster FILE`; null for a single node. */
+            cluster: {
+                /** @description This node's number. */
+                node: number;
+                /** @description How many nodes the group has. */
+                members: number;
+                /** @description The node that reads, decides and sends; null while there is none. */
+                leader: number | null;
+                /** @description How many more nodes may fail before nothing is decided. Known to the leader only. */
+                spare: number | null;
+            } | null;
         };
         TrendChannel: {
             source: string;
             /** @enum {string} */
-            kind: "asset" | "connection";
+            kind: "asset" | "connection" | "busbar";
             target: string;
         };
         TrendSample: {
@@ -909,8 +943,8 @@ export interface components {
              * @description Capture admission or evidence record instant.
              */
             arrived_at: string;
-            /** @description Signed net active power. Import is positive; export is negative. Only observed readings have a value. */
-            kw: number | null;
+            /** @description Signed net active power, import positive and export negative, or a busbar voltage; the series names the unit. Only observed readings have a value. */
+            value: number | null;
             /** @enum {string} */
             status: "observed" | "withdrawn" | "rejected" | "missing";
             row_id: string;
@@ -926,6 +960,11 @@ export interface components {
             evidence_head: string;
             input_sha256: string | null;
             channel: components["schemas"]["TrendChannel"];
+            /**
+             * @description kW for `asset` and `connection`, V for `busbar`.
+             * @enum {string}
+             */
+            unit: "kW" | "V";
             total: number;
             max_age_seconds: number;
             samples: components["schemas"]["TrendSample"][];
@@ -1149,6 +1188,16 @@ export interface components {
             de: string[];
             /** @description The explanation as English sentences. */
             en: string[];
+        };
+        /** @description An alarm of the decision core that is still open, in the words of the incident with the same record. */
+        TelemetryAlarm: {
+            title: string;
+            subject: string;
+            outcome: string;
+            /** Format: date-time */
+            since: string;
+            /** @description The latest record of this alarm in the replayed capture. */
+            evidence_seq: number;
         };
     };
     responses: never;

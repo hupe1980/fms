@@ -14,7 +14,7 @@
   "day": "cold-snap",
   "estimator_mae_kw": 0.4,
   "floor_violations": 0,
-  "head": "9a193cb78d6b1c181262d06a0023badece33d80d655c5abe10df5c84fd1b041a",
+  "head": "671786d572a78b2c528a5d1a7b8350103a2e92b8051bcf92bace28231201078e",
   "households": 96,
   "households_reduced": 54,
   "metered_share": 0.3,
@@ -39,7 +39,7 @@
   "releases": 54,
   "required_share": 0.3,
   "retries": 12,
-  "rule_set": "bk6-22-300/netzorientiert",
+  "rule_set": "bk6-22-300/netzorientiert/fnn-2025-03",
   "seed": 1,
   "series": [
     {

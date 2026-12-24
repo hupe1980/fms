@@ -81,9 +81,16 @@ fn agree_with(oracle: &str, module: &str, script: &str) {
                 )
             })
             .collect();
-        let rules = RuleSet::bk6_22_300();
-        let inputs =
-            state::Inputs { topology: &topo, connections: &conns, meters: &meters, assets: &BTreeMap::new(), profiles: &BTreeMap::new(), rules: &rules };
+        let rules = RuleSet::current();
+        let inputs = state::Inputs {
+            topology: &topo,
+            connections: &conns,
+            meters: &meters,
+            assets: &BTreeMap::new(),
+            busbar: &BTreeMap::new(),
+            profiles: &BTreeMap::new(),
+            rules: &rules,
+        };
         let (snap, rejected) = state::estimate(&inputs, at);
         assert!(rejected.is_empty());
 

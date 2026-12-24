@@ -1,8 +1,17 @@
+// A local rehearsal file: read in this tab, checked field by field, never sent anywhere. The
+// outcome compares the recorded meter with the recorded cap; a receipt alone earns nothing.
 import { useRef, useState } from "react";
-import { DeskHeader } from "./DeskHeader";
-import { Link } from "./navigation";
-import { time } from "./read";
-import { useDeskTitle } from "./replay-navigation";
+import { kw } from "./format";
+import { feederAreas, Shell, useSource } from "./Shell";
+import { Disclosure, Facts, Failure, Head, Panel, Status, Time } from "./ui";
+import { t } from "./words";
+
+type Refusal = keyof typeof t.profile.errors;
+class Refused extends Error {
+  constructor(readonly why: Refusal) {
+    super(why);
+  }
+}
 
 const maxFileBytes = 64 * 1024;
 type Reading = { at: string; target_kw: number; comparison_kw: number };
@@ -68,8 +77,7 @@ function reading(value: unknown): value is Reading {
 }
 
 function parseRecording(value: unknown): Recording {
-  if (!object(value) || value.schema !== "fms.openadr-site-cap.v1")
-    throw Error("Choose an FMS OpenADR site-cap recording in JSON format.");
+  if (!object(value) || value.schema !== "fms.openadr-site-cap.v1") throw new Refused("schema");
   if (
     Object.keys(value).length !== 18 ||
     !release("openadr", value.publisher_version) ||
@@ -89,7 +97,7 @@ function parseRecording(value: unknown): Recording {
     BigInt(value.message_id) > 18446744073709551615n ||
     value.peer_status !== "EVENT_RECEIVED"
   )
-    throw Error("The recording contains an invalid identity, protocol version or peer receipt.");
+    throw new Refused("identity");
   if (
     !second(value.start) ||
     !second(value.end) ||
@@ -97,7 +105,7 @@ function parseRecording(value: unknown): Recording {
     !power(value.cap_kw) ||
     value.cap_kw === 0
   )
-    throw Error("The recording needs a positive import cap and an ordered UTC control window.");
+    throw new Refused("window");
   const samples = value.samples;
   if (
     !Array.isArray(samples) ||
@@ -107,7 +115,7 @@ function parseRecording(value: unknown): Recording {
     samples[1].at !== value.start ||
     samples[2].at !== value.end
   )
-    throw Error("Expected paired meter readings before the cap, at its start and at expiry.");
+    throw new Refused("samples");
   return {
     schema: value.schema,
     publisher_version: value.publisher_version,
@@ -130,147 +138,140 @@ function parseRecording(value: unknown): Recording {
   };
 }
 
-const kw = (value: number) => `${value} kW`;
 function Review({ run }: { run: Recording }) {
   const [before, active, expiry] = run.samples;
   const withinCap = active.target_kw <= run.cap_kw;
-  const response = withinCap ? "Within cap" : "Missed response";
+  const words = t.profile;
   return (
-    <section className="profile-review" aria-label="Control profile evidence">
-      <div className="profile-outcome">
-        <div>
-          <p className="eyebrow">
-            {run.transformer} · {run.target}
-          </p>
-          <h2>{response}</h2>
-          <p>
-            At the start of the window, the site drew <strong>{kw(active.target_kw)}</strong> against a{" "}
-            <strong>{kw(run.cap_kw)}</strong> import cap.
-          </p>
-        </div>
-        <dl>
-          <dt>Peer receipt</dt>
-          <dd>Event received</dd>
-          <dt>Lift</dt>
-          <dd>{run.lifted ? "Withdrawn; the VEN no longer lists it" : "Not lifted"}</dd>
-          <dt>Comparison site</dt>
-          <dd>{run.comparison_target}</dd>
-        </dl>
-      </div>
-      <h3>Control timeline</h3>
-      <ol className="timeline profile-timeline">
-        {run.samples.map((sample, i) => (
-          <li key={sample.at}>
-            <div>
-              <strong>{["Before the cap", "Cap in effect", "Cap expired"][i]}</strong>
-              <time dateTime={sample.at}>{time(sample.at)}</time>
-            </div>
-            <p>
-              {run.target} · {kw(sample.target_kw)} <span> / </span> {run.comparison_target} ·{" "}
-              {kw(sample.comparison_kw)}
-            </p>
-            {i === 1 && <small>Requested ceiling · {kw(run.cap_kw)}</small>}
-            {i === 2 && (
-              <small>
-                {expiry.target_kw === before.target_kw
-                  ? "Target draw matches its baseline."
-                  : "Target draw differs from its baseline."}
-              </small>
-            )}
-          </li>
-        ))}
-      </ol>
-      <p>
-        {run.samples.every((s) => s.comparison_kw === before.comparison_kw)
-          ? `${run.comparison_target} stayed at ${kw(before.comparison_kw)} across all three readings.`
-          : `${run.comparison_target} also changed during this rehearsal.`}
-      </p>
-      <details className="profile-trace">
-        <summary>Protocol identifiers and versions</summary>
-        <dl>
-          {[
-            ["Engine message", run.message_id],
-            ["Program", run.program_id],
-            ["Event", run.event_id],
-            ["Event name", run.event_name],
-            ["Report", run.report_id],
-            ["Reported status", run.peer_status],
-            ["Publisher", run.publisher_version],
-            ["Receiver", run.peer_version],
-            ["Receiver cap decoder", run.peer_decoder],
-          ].map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{value}</dd>
-            </div>
+    <section aria-label={words.review} className="grid gap-4">
+      <Panel>
+        <p className="text-callout text-text-2">
+          {run.transformer} · {run.target}
+        </p>
+        <h2 className="my-1">
+          <Status tone={withinCap ? "done" : "critical"}>{withinCap ? words.within : words.missed}</Status>
+        </h2>
+        <p className="mb-4 text-title3">{words.drew(kw(active.target_kw), kw(run.cap_kw))}</p>
+        <Facts
+          rows={[
+            [words.receipt, words.received],
+            [words.lift, run.lifted ? words.withdrawn : words.notLifted],
+            [words.comparison, run.comparison_target],
+          ]}
+        />
+      </Panel>
+      <Panel>
+        <Head title={words.timeline} />
+        <ol className="timeline">
+          {run.samples.map((sample, i) => (
+            <li key={sample.at}>
+              <div className="flex flex-wrap justify-between gap-x-4">
+                <strong className="font-semibold">{words.phases[i]}</strong>
+                <span className="text-callout text-text-2">
+                  <Time at={sample.at} />
+                </span>
+              </div>
+              <p>
+                {run.target} · {kw(sample.target_kw)}{" "}
+                <span className="block text-text-2 sm:ml-4 sm:inline">
+                  {run.comparison_target} · {kw(sample.comparison_kw)}
+                </span>
+              </p>
+              {i > 0 && (
+                <p className="text-callout text-text-2">
+                  {i === 1
+                    ? words.ceiling(kw(run.cap_kw))
+                    : expiry.target_kw === before.target_kw
+                      ? words.matches
+                      : words.differs}
+                </p>
+              )}
+            </li>
           ))}
-        </dl>
-      </details>
+        </ol>
+        <p>
+          {run.samples.every((s) => s.comparison_kw === before.comparison_kw)
+            ? words.steady(run.comparison_target, kw(before.comparison_kw))
+            : words.changed(run.comparison_target)}
+        </p>
+      </Panel>
+      <Panel>
+        <Disclosure summary={words.trace}>
+          <Facts
+            rows={[
+              [words.ids.message, run.message_id],
+              [words.ids.program, run.program_id],
+              [words.ids.event, run.event_id],
+              [words.ids.name, run.event_name],
+              [words.ids.report, run.report_id],
+              [words.ids.status, run.peer_status],
+              [words.ids.publisher, run.publisher_version],
+              [words.ids.peer, run.peer_version],
+              [words.ids.decoder, run.peer_decoder],
+            ]}
+          />
+        </Disclosure>
+      </Panel>
     </section>
   );
 }
 
 export function ControlProfile() {
-  useDeskTitle("OpenADR rehearsal");
+  const source = useSource(true);
   const [recording, setRecording] = useState<Recording>();
-  const [error, setError] = useState("");
+  const [refusal, setRefusal] = useState<Refusal>();
   const latest = useRef(0);
   async function open(file: File | undefined) {
     const selection = ++latest.current;
     setRecording(undefined);
-    setError("");
+    setRefusal(undefined);
     if (!file) return;
     try {
-      if (file.size > maxFileBytes) throw Error("Choose a recording of 64 KiB or less.");
+      if (file.size > maxFileBytes) throw new Refused("size");
       const recording = parseRecording(JSON.parse(await file.text()));
       if (selection === latest.current) setRecording(recording);
     } catch (error) {
       if (selection === latest.current)
-        setError(
-          error instanceof SyntaxError
-            ? "This file contains invalid JSON."
-            : error instanceof Error
-              ? error.message
-              : "Could not read the file.",
+        setRefusal(
+          error instanceof SyntaxError ? "json" : error instanceof Refused ? error.why : "unreadable",
         );
     }
   }
   return (
-    <>
-      <a className="skip" href="#workspace">
-        Skip to OpenADR rehearsal
-      </a>
-      <DeskHeader mode="Local rehearsal" />
-      <main id="workspace" tabIndex={-1} className="profile-page">
-        <Link href="/">← Network overview</Link>
-        <div className="overview">
-          <div>
-            <p className="eyebrow">OpenADR · synthetic site meters</p>
-            <h1>OpenADR rehearsal</h1>
-            <p>Review a time-limited site import cap and the response at two meters.</p>
-          </div>
-        </div>
-        <div className="my-6 grid min-w-0 grid-cols-1 justify-items-start gap-1 print:hidden">
-          <label htmlFor="recording">Open a rehearsal recording</label>
+    <Shell
+      area="profile"
+      areas={feederAreas(source, "profile")}
+      title={t.areas.profile}
+      band={
+        <>
+          <span className="font-semibold text-text">{t.profile.mode}</span>
+          <span>{t.profile.intro}</span>
+        </>
+      }
+    >
+      <div className="grid max-w-4xl gap-4 px-4 py-4 md:px-(--page-gutter)">
+        <Panel className="no-print">
+          <label htmlFor="recording" className="mb-1 block text-headline">
+            {t.profile.open}
+          </label>
           <input
-            className="block w-full max-w-md min-w-0 rounded-lg border border-solid border-line bg-white p-1 text-sm file:mr-2 file:cursor-pointer file:rounded-md file:border-0 file:bg-wash file:px-3 file:py-2 file:font-semibold file:text-accent"
+            className="block w-full max-w-md min-w-0 rounded-control border border-separator p-1 file:mr-2 file:min-h-7 file:cursor-pointer file:rounded-[8px] file:border-0 file:bg-fill-strong file:px-3 file:font-semibold file:text-text"
             id="recording"
             type="file"
             accept=".json,application/json"
             aria-describedby="recording-help"
             onChange={(e) => void open(e.target.files?.[0])}
           />
-          <small className="mt-1" id="recording-help">
-            Choose the JSON written by <code>fms-lab openadr-site-cap</code>. The file stays in this browser
-            tab.
-          </small>
-        </div>
-        {error && <p role="alert">{error}</p>}
+          <p id="recording-help" className="mt-1 text-callout text-text-2">
+            {t.profile.help}
+          </p>
+        </Panel>
+        {refusal && <Failure what={t.profile.errors[refusal]} />}
         <p className="sr-only" role="status">
-          {recording ? "Recording loaded." : ""}
+          {recording ? t.profile.loaded : ""}
         </p>
         {recording && <Review key={recording.event_id} run={recording} />}
-      </main>
-    </>
+      </div>
+    </Shell>
   );
 }

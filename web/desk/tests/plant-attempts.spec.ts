@@ -4,8 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { audit, fmsd, reflows } from "./setup";
 
 test("open the original annual check and hand off a dated retest", async ({ browser }) => {
   const directory = await mkdtemp(resolve(tmpdir(), "fms-attempts-"));
@@ -20,8 +20,7 @@ test("open the original annual check and hand off a dated retest", async ({ brow
   neighbor.plant.id = neighbor.instruction.plant_id = "PV-18";
   neighbor.work_order = "WO-2026-018";
   await writeFile(resolve(directory, "neighbor.json"), JSON.stringify(neighbor));
-  const daemon = resolve("../../target/release", process.platform === "win32" ? "fmsd.exe" : "fmsd");
-  const server = spawn(daemon, ["serve", "--plant-check-dir", directory, "--port", "0"], {
+  const server = spawn(fmsd, ["serve", "--plant-check-dir", directory, "--port", "0"], {
     env: { ...process.env, FMS_REVIEW_TOKEN: "history-browser" },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -43,7 +42,7 @@ test("open the original annual check and hand off a dated retest", async ({ brow
       if (new URL(req.url()).pathname === "/api/v1/plant-check") evidenceReads.push(req.url());
     });
     await page.goto(base);
-    const fleet = page.getByRole("navigation", { name: "Available plants" });
+    const fleet = page.getByRole("region", { name: "Available plants" });
     await expect(fleet.getByRole("link")).toHaveCount(2);
     await fleet.getByRole("searchbox").fill("WO-2026-017");
     await expect(fleet.getByRole("link")).toHaveCount(1);
@@ -58,9 +57,8 @@ test("open the original annual check and hand off a dated retest", async ({ brow
     await expect(links.last()).toContainText("No measured response");
     await expect(links.last()).toContainText("Feed-in retrieval · Retrieved");
     expect(evidenceReads).toHaveLength(0);
-    expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
-    const audit = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-    expect(audit.violations.map((issue) => issue.id)).toEqual([]);
+    await reflows(page);
+    await audit(page);
 
     await links.last().press("Enter");
     await expect(page.locator(".plant-result")).toContainText("No measured response");

@@ -69,10 +69,11 @@ pub(super) struct Run {
     pub catalog: crate::feeder_view::Catalog,
 }
 
-fn validate(b: &Bundle, rules: &RuleSet) -> Result<()> {
-    if b.rule_set != rules.name || b.power_unit != "kW" {
-        return Err(format!("expected power_unit kW and rule_set {}", rules.name).into());
+fn validate(b: &Bundle) -> Result<()> {
+    if b.power_unit != "kW" {
+        return Err("expected power_unit kW".into());
     }
+    b.rules()?;
     if [&b.feeder, &b.assignments_revision, &b.topology_revision].iter().any(|s| s.trim().is_empty()) {
         return Err("feeder, topology_revision and assignments_revision must be named".into());
     }
@@ -141,6 +142,7 @@ fn validate_event(row: &Row, b: &Bundle, sources: &mut Sources) -> std::result::
     let known = match &key.target {
         ReadingTarget::Connection(id) => b.connections.iter().any(|c| &c.id == id),
         ReadingTarget::Asset(id) => id == &b.grid.transformer.id || b.grid.lines.iter().any(|l| &l.id == id),
+        ReadingTarget::Busbar(_) => true,
     };
     if !known {
         return Err("unknown reading target".into());
@@ -228,7 +230,7 @@ fn decode(bytes: &[u8]) -> Result<Bundle> {
     let mut de = serde_json::Deserializer::from_slice(bytes);
     let bundle: Bundle = serde_path_to_error::deserialize(&mut de)?;
     de.end()?;
-    validate(&bundle, &RuleSet::bk6_22_300())?;
+    validate(&bundle)?;
     Ok(bundle)
 }
 
@@ -236,8 +238,9 @@ fn model_engine(bundle: Bundle) -> Result<Engine> {
     if !bundle.rows.is_empty() {
         return Err("the commissioning model must have empty or omitted rows".into());
     }
+    let rules = bundle.rules()?;
     let curtailment = bundle.curtailment.unwrap_or_default();
-    Ok(Engine::commissioned(Topology::new(bundle.grid)?, Commissioning::resolve(&bundle.connections)?, RuleSet::bk6_22_300())?.with_curtailment(curtailment)?)
+    Ok(Engine::commissioned(Topology::new(bundle.grid)?, Commissioning::resolve(&bundle.connections)?, rules)?.with_curtailment(curtailment)?)
 }
 
 pub(super) fn validate_commissioning_model(bytes: &[u8]) -> Result<()> {
@@ -251,11 +254,15 @@ pub(super) fn monitor_model(path: &Path, map: &fms_adapters::iec104::PointMap) -
     if b.feeder != map.feeder || b.topology_revision != map.topology_revision {
         return Err("point map does not match the feeder and topology revision".into());
     }
+    if b.rule_set != RuleSet::current().name {
+        return Err(format!("rule_set {} is superseded; new decisions are made under {}", b.rule_set, RuleSet::current().name).into());
+    }
     let e = model_engine(b)?;
     for point in &map.points {
         let known = match &point.target {
             Target::Asset(id) => e.topology().assets().any(|asset| e.topology().asset_id(asset) == id),
             Target::Connection(id) => e.connections().contains_key(&ConnectionId(id.clone())),
+            Target::Busbar(_) => true,
         };
         if !known {
             return Err(format!("unknown feeder target for CA {} IOA {}", point.ca, point.ioa).into());
@@ -305,7 +312,7 @@ pub(super) fn identities(path: &Path) -> Result<BTreeMap<String, String>> {
 pub(super) fn commission(path: &Path, on: jiff::civil::Date) -> Result<Value> {
     let (bundle, digest) = read(&read_bytes(path)?, None)?;
     let layout = Commissioning::resolve(&bundle.connections)?;
-    let rules = RuleSet::bk6_22_300();
+    let rules = bundle.rules()?;
     let curtailment = bundle.curtailment.clone().unwrap_or_default();
     let report = json!({"status":"ready","input_sha256":digest,"feeder":bundle.feeder,"assignments_revision":bundle.assignments_revision,"rule_set":rules.name,
         "curtailment":{"label":curtailment.label(),"rule":curtailment.sentence_de()},"commissioning":layout.preview(&rules,on)});
@@ -328,6 +335,11 @@ fn prepare(bundle: Bundle, digest: String) -> Result<Prepared> {
 }
 
 impl Bundle {
+    /// The edition the export declares: a recording replays under the rules it was made with.
+    pub(super) fn rules(&self) -> Result<RuleSet> {
+        RuleSet::named(&self.rule_set).ok_or_else(|| format!("unknown rule_set {:?}; the current edition is {}", self.rule_set, RuleSet::current().name).into())
+    }
+
     fn catalog(&mut self, rules: &RuleSet, layout: &Commissioning) -> crate::feeder_view::Catalog {
         let mut catalog =
             crate::feeder_view::Catalog::commissioned(&self.grid, rules, &self.topology_revision, &self.assignments_revision, &self.connections, layout);
@@ -342,7 +354,7 @@ pub(super) fn review_bundle(path: &Path, expected: Option<&str>) -> Result<crate
     if !bundle.rows.is_empty() {
         return Ok(crate::review::Review::from_run(replay_prepared(prepare(bundle, digest)?)?));
     }
-    let rules = RuleSet::bk6_22_300();
+    let rules = bundle.rules()?;
     let layout = Commissioning::resolve(&bundle.connections)?;
     let catalog = bundle.catalog(&rules, &layout);
     Engine::commissioned(Topology::new(bundle.grid)?, layout, rules)?.with_curtailment(bundle.curtailment.unwrap_or_default())?;
@@ -370,7 +382,7 @@ pub(super) fn replay_bytes(bytes: &[u8], expected: Option<&str>) -> Result<Run> 
 
 fn replay_prepared(prepared: Prepared) -> Result<Run> {
     let Prepared { mut bundle, digest, layout, ordered, sources } = prepared;
-    let rules = RuleSet::bk6_22_300();
+    let rules = bundle.rules()?;
     let catalog = bundle.catalog(&rules, &layout);
     let mut engine = Engine::commissioned(Topology::new(bundle.grid)?, layout, rules)?.with_curtailment(bundle.curtailment.take().unwrap_or_default())?;
     let mut log = Log::new();

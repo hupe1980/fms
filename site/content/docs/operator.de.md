@@ -4,10 +4,27 @@ description = "Der Leitstand-Desk von fmsd: Strangtopologie, Messverläufe, Vorf
 weight = 10
 
 [extra]
+seo_title = "Leitstand-Desk für Engpässe im Niederspannungsnetz"
 group = "operate"
 +++
 
 Der Leitstand-Desk (`fmsd serve`) ist ein schreibgeschützter Arbeitsplatz auf Loopback. Er zeigt die Topologie und die Betriebsmittel eines Strangs, seine Messwerte und jeden Vorfall mit dem zugehörigen Nachweisdatensatz. Beginnen Sie mit einer mitgelieferten Aufzeichnung oder öffnen Sie Ihren eigenen Strang. [Strang importieren](@/docs/feeder-import.de.md) · [In Betrieb nehmen und wiedergeben](@/docs/feeder-replay.de.md) · [Eine Ortsnetzstation live beobachten](@/docs/telemetry.de.md) · [Einen Protokollaustausch proben](@/docs/protocol-lab.de.md)
+
+## Zurechtfinden {#find-your-way}
+
+| Taste | Wirkung |
+|---|---|
+| <kbd>⌘ K</kbd> oder <kbd>Strg K</kbd> | Vorfälle, Netzanschlüsse, Stationen und Anlagen suchen oder in einen Bereich springen |
+| <kbd>g</kbd>, dann ein Buchstabe | In einen Bereich wechseln; <kbd>?</kbd> nennt die Buchstaben |
+| <kbd>/</kbd> | In dieser Ansicht suchen |
+| <kbd>?</kbd> | Die Tasten dieser Ansicht zeigen |
+| <kbd>Esc</kbd> | Schließen oder einen Schritt zurück |
+
+Der Desk spricht Deutsch, und Englisch, wenn der Browser es verlangt. `?lang=de` oder `?lang=en` in der
+Adresse legt es fest. Er folgt den Systemeinstellungen für hell, dunkel und hohen Kontrast. Was der
+Dienst aufgezeichnet hat, etwa Gründe und Diagnosen, steht dort, wie es geschrieben wurde.
+
+![Die Netzübersicht Riverside im dunklen Design: Netzzustand ermittelbar, das Schema des Strangs und der Messverlauf des Transformators.](../../../images/operator-desk-dark.png)
 
 ## Messverlauf prüfen {#inspect-a-measurement-trend}
 
@@ -15,17 +32,17 @@ Der Leitstand-Desk (`fmsd serve`) ist ein schreibgeschützter Arbeitsplatz auf L
 fmsd serve --demo feeder-trends --port 0
 ```
 
-Öffnen Sie in der Netzübersicht **View active power trend**. Wählen Sie unter **Measurement channel** den Kanal **H1 · Premises · premises-meter**. Um 11:06 UTC hat der Zähler null gemessen. Um 11:14 hat er 11 kW eingespeist, angezeigt als **−11 kW**. Die Beobachtung wurde um 11:18 zurückgezogen, der nächste Messwert von H1 kam um 11:26. Wählen Sie **T1 · Grid asset · station-meter**, um zu sehen, was der Transformator im selben Zeitraum gemeldet hat.
+Öffnen Sie in der Netzübersicht **Messverlauf ansehen**. Wählen Sie unter **Messkanal** den Kanal **H1 · Premises · premises-meter**. Der Desk zeigt Berliner Zeit. Um 13:06 hat der Zähler null gemessen. Um 13:14 hat er 11 kW eingespeist, angezeigt als **−11 kW**. Die Beobachtung wurde um 13:18 zurückgezogen, der nächste Messwert von H1 kam um 13:26. Wählen Sie **T1 · Grid asset · station-meter**, um zu sehen, was der Transformator im selben Zeitraum gemeldet hat.
 
-![Riverside H1 um 11:14 UTC. Die ausgewählte Beobachtung beträgt −11 kW. Eine gestrichelte Rückzugsmarke und eine Lücke erscheinen, bevor der Zähler wieder positive Leistung meldet.](../../../images/measurement-trend.png)
+![Riverside H1 um 13:14. Die ausgewählte Beobachtung beträgt −11 kW. Eine gestrichelte Rückzugsmarke und eine Lücke erscheinen, bevor der Zähler wieder positive Leistung meldet.](../../../images/measurement-trend.png)
 
-Wählen Sie einen Punkt im Diagramm aus oder nutzen Sie die Pfeiltasten auf **Inspect event**. **Exact readings** zeigt die vorzeichenbehafteten kW, den Ereigniszeitpunkt, den Zeitpunkt der Annahme und den Quelldatensatz. Der Desk hält die letzten 120 Ereignisse je Kanal vor und zeigt deren Anzahl an. Eine Qualitätslücke hat keinen Zahlenwert. Leistungsbegrenzungen und Quittungen erscheinen im Nachweis des Vorfalls.
+Wählen Sie einen Punkt im Diagramm aus oder nutzen Sie die Pfeiltasten auf **Ereignis untersuchen**. **Genaue Messwerte** zeigt die vorzeichenbehafteten kW, den Ereigniszeitpunkt, den Zeitpunkt der Annahme und den Quelldatensatz. Der Desk hält die letzten 120 Ereignisse je Kanal vor und zeigt deren Anzahl an. Eine Qualitätslücke hat keinen Zahlenwert. Leistungsbegrenzungen und Quittungen erscheinen im Nachweis des Vorfalls.
 
 `fmsd example feeder-trends --out riverside.json` schreibt dieselben Messwerte als portable Eingabe. Ein Protokoll, das nur Befehle enthält, kann Entscheidungen erklären, hat aber keine Messwerte zum Darstellen.
 
 ## Steuerbarkeit einer Anlage prüfen {#review-a-plant-s-controllability}
 
-Wählen Sie **Plant reviews** in einem mitgelieferten Strang-Desk oder starten Sie direkt mit dem Solartest: `fmsd serve --demo plant-response --port 0`. Im Anlagenverzeichnis finden Sie den Solarpark Linden unter `PV-17` und den Batteriespeicher Hafen unter `BESS-04`. Jede Prüfung zeigt die angeforderte Einspeisung, den Zähler an der Anlagengrenze und die Istwertabfrage. Wählen Sie **Missing readings** unter **Compare demo cases**, um zu sehen, was sich allein aus einer Quittung und einem Messwert nach der Wiederherstellung belegen lässt. [Prüfung einer einzelnen Anlage](@/docs/steuerbarkeitscheck.de.md)
+Wählen Sie **Anlagenprüfungen** in einem mitgelieferten Strang-Desk oder starten Sie direkt mit dem Solartest: `fmsd serve --demo plant-response --port 0`. Im Anlagenverzeichnis finden Sie den Solarpark Linden unter `PV-17` und den Batteriespeicher Hafen unter `BESS-04`. Jede Prüfung zeigt die angeforderte Einspeisung, den Zähler an der Anlagengrenze und die Istwertabfrage. Wählen Sie **Fehlende Messwerte** unter **Demofälle vergleichen**, um zu sehen, was sich allein aus einer Quittung und einem Messwert nach der Wiederherstellung belegen lässt. [Prüfung einer einzelnen Anlage](@/docs/steuerbarkeitscheck.de.md)
 
 ## Aufgezeichnete Teilzustellung untersuchen {#inspect-a-recorded-partial-delivery}
 
@@ -33,11 +50,11 @@ Wählen Sie **Plant reviews** in einem mitgelieferten Strang-Desk oder starten S
 fmsd serve --demo partial-delivery --port 0
 ```
 
-In einem Checkout ohne installierten Dienst führen Sie `cargo run --locked --release -p fmsd -- serve --demo partial-delivery --port 0` aus. Öffnen Sie die ausgegebene Untersuchungs-URL oder wählen Sie in der Netzübersicht **Investigate partial delivery**. Öffnen Sie unter **Feeder response** die Originalantwort jedes Ziels. Der Entwicklungs-MSB hat die Begrenzung auf 7,56 kW für **ems-1** mit `unable` beantwortet und für **ems-2** die Begrenzung auf 4,2 kW als erfolgreich gemeldet. Der nächste synthetische Messwert von T1 beträgt 30,2 kW: weniger als 35 kW, aber weiterhin über dem Bemessungswert von 26 kW. Das anfängliche HTTP 202 belegt nur die technische Annahme; jeder spätere Callback meldet das Ergebnis eines Auftrags. [Control Measures v1 – Schnittstellenvertrag](https://github.com/EDI-Energy/api-electricity/blob/1.0.0/api/controlMeasures/controlMeasuresV1.yaml)
+In einem Checkout ohne installierten Dienst führen Sie `cargo run --locked --release -p fmsd -- serve --demo partial-delivery --port 0` aus. Öffnen Sie die ausgegebene Untersuchungs-URL oder wählen Sie in der Netzübersicht **Teillieferung untersuchen**. Öffnen Sie unter **Reaktion des Strangs** die Originalantwort jedes Ziels. Der Entwicklungs-MSB hat die Begrenzung auf 7,56 kW für **ems-1** mit `unable` beantwortet und für **ems-2** die Begrenzung auf 4,2 kW als erfolgreich gemeldet. Der nächste synthetische Messwert von T1 beträgt 30,2 kW: weniger als 35 kW, aber weiterhin über dem Bemessungswert von 26 kW. Das anfängliche HTTP 202 belegt nur die technische Annahme; jeder spätere Callback meldet das Ergebnis eines Auftrags. [Control Measures v1 – Schnittstellenvertrag](https://github.com/EDI-Energy/api-electricity/blob/1.0.0/api/controlMeasures/controlMeasuresV1.yaml)
 
 ![Feeder response in der mitgelieferten Wiedergabe. Datensatz 9 enthält die Ablehnung, Datensatz 15 die erfolgreiche Antwort. Datensatz 17 ist der nächste Messwert von T1.](../../../images/partial-delivery.png)
 
-Öffnen Sie den zweiten EMS-Vorfall und wählen Sie unter **Command evidence** den Eintrag **Inspect premises H2**. Der registrierte Netzanschluss öffnet sich mit seiner EMS-Zuordnung und der SR-ID **C1137355949**. **Configuration** zeigt das Regelwerk und die Grenze für gleichzeitige Schaltungen dieses Laufs. Der Dienst prüft den mitgelieferten Nachweis und das Strangmodell, bevor er die Aufzeichnung öffnet. Um neue Protokollnachrichten zu senden, führen Sie die Übung mit zwei Prozessen aus. [Steuerung und MSB ausführen](@/docs/protocol-lab.de.md#rehearse-partial-delivery-to-two-ems-targets)
+Öffnen Sie den zweiten EMS-Vorfall und wählen Sie unter **Nachweis der Begrenzung** den Eintrag **Netzanschluss H2 ansehen**. Der registrierte Netzanschluss öffnet sich mit seiner EMS-Zuordnung und der SR-ID **C1137355949**. **Konfiguration** zeigt das Regelwerk und die Grenze für gleichzeitige Schaltungen dieses Laufs. Der Dienst prüft den mitgelieferten Nachweis und das Strangmodell, bevor er die Aufzeichnung öffnet. Um neue Protokollnachrichten zu senden, führen Sie die Übung mit zwei Prozessen aus. [Steuerung und MSB ausführen](@/docs/protocol-lab.de.md#rehearse-partial-delivery-to-two-ems-targets)
 
 ## Kommunikationsausfall nachvollziehen {#explore-the-channel-outage}
 
@@ -45,13 +62,13 @@ In einem Checkout ohne installierten Dienst führen Sie `cargo run --locked --re
 fmsd serve --demo
 ```
 
-Ist `fmsd` nicht installiert, [bauen Sie es aus dem Quellcode](@/docs/getting-started.de.md#build-from-source). Der Arbeitsplatz öffnet sich mit der **Network overview**. Jeder Abgang zeigt die Anzahl der Leitungsabschnitte und der registrierten Netzanschlüsse in seinem Zweig; das kleine Schaltbild hebt den Versorgungsweg zum gewählten Knoten hervor. **Find a line or node** springt zu einer ID, **Supply path** wechselt zu einem beliebigen vorgelagerten Knoten und **View premises at this node** öffnet das lokale Register. Die Bemessungswerte der Leitungen stammen aus dem Modell. Das Vorfalldiagramm zählt die aufgezeichneten Eröffnungen über den gesamten Datenstand.
+Ist `fmsd` nicht installiert, [bauen Sie es aus dem Quellcode](@/docs/getting-started.de.md#build-from-source). Der Arbeitsplatz öffnet sich mit der **Netzübersicht**. Jeder Abgang zeigt die Anzahl der Leitungsabschnitte und der registrierten Netzanschlüsse in seinem Zweig; das kleine Schaltbild hebt den Versorgungsweg zum gewählten Knoten hervor. **Leitung oder Knoten finden** springt zu einer ID, **Supply path** wechselt zu einem beliebigen vorgelagerten Knoten und **Netzanschlüsse an diesem Knoten ansehen** öffnet das lokale Register. Die Bemessungswerte der Leitungen stammen aus dem Modell. Das Vorfalldiagramm zählt die aufgezeichneten Eröffnungen über den gesamten Datenstand.
 
 | Ansicht | Was Sie tun können |
 |---|---|
-| **Master data** | Nach einem Netzanschluss, Knoten, Gerät, Steuerziel oder einer SR-ID suchen. Einen Netzanschluss aufklappen, um seinen Bemessungswert, die installierten Geräte und die direkte oder EMS-Zuordnung zu sehen. |
-| **Configuration** | Die Topologie- und Zuordnungsstände, das Regelwerk, die Auslastungsschwelle und die Zeiteinstellungen dieser Wiedergabe einsehen. Um eine Änderung zu prüfen, bearbeiten Sie eine Kopie des Exports, führen `fmsd commission` aus und öffnen das überarbeitete Paket. |
-| **Incidents** | Einen aufgezeichneten Zustand oder eine Leistungsbegrenzung bis zu Entscheidung, Ergebnis und Nachweis verfolgen. |
+| **Stammdaten** | Nach einem Netzanschluss, Knoten, Gerät, Steuerziel oder einer SR-ID suchen. Einen Netzanschluss aufklappen, um seinen Bemessungswert, die installierten Geräte und die direkte oder EMS-Zuordnung zu sehen. |
+| **Konfiguration** | Die Topologie- und Zuordnungsstände, das Regelwerk, die Auslastungsschwelle und die Zeiteinstellungen dieser Wiedergabe einsehen. Um eine Änderung zu prüfen, bearbeiten Sie eine Kopie des Exports, führen `fmsd commission` aus und öffnen das überarbeitete Paket. |
+| **Vorfälle** | Einen aufgezeichneten Zustand oder eine Leistungsbegrenzung bis zu Entscheidung, Ergebnis und Nachweis verfolgen. |
 
 Das Netzmodell stammt aus der Demo oder einem geprüften Strangpaket. Mit einem Nachweisprotokoll allein zeigt der Desk die aufgezeichneten Vorfälle und erklärt, wie das Modell geladen wird.
 
@@ -59,7 +76,7 @@ Für einen spannungsbegrenzten Strang öffnen Sie das Beispiel West: Die aufgeze
 
 ![Netzübersicht mit dem Transformator und vier Abgängen. Jeder Abgang verweist auf seinen nachgelagerten Knoten.](../../../images/feeder-overview.png)
 
-Öffnen Sie **Incidents**. Die Wiedergabe endet während eines Kommunikationsausfalls; ihre Zeitstempel gehören zur Wiedergabe. Suchen Sie nach **H304c** und wählen Sie die bestätigte Leistungsbegrenzung aus. Die angeforderte Begrenzung und die geschützte Mindestleistung betragen beide 7,56 kW. Öffnen Sie den Nachweisdatensatz **#80**, um die Quittung zu sehen. **Copy link** öffnet diesen Datensatz direkt für eine andere berechtigte Person. Auf einem schmalen Bildschirm führt **Incident register** zur gefilterten Liste zurück. Für eine Übergabe drucken Sie aus dem Browser.
+Öffnen Sie **Vorfälle**. Die Wiedergabe endet während eines Kommunikationsausfalls; ihre Zeitstempel gehören zur Wiedergabe. Suchen Sie nach **H304c** und wählen Sie die bestätigte Leistungsbegrenzung aus. Die angeforderte Begrenzung und die geschützte Mindestleistung betragen beide 7,56 kW. Öffnen Sie den Nachweisdatensatz **#80**, um die Quittung zu sehen. **Link kopieren** öffnet diesen Datensatz direkt für eine andere berechtigte Person. Auf einem schmalen Bildschirm führt **Vorfallregister** zur gefilterten Liste zurück. Für eine Übergabe drucken Sie aus dem Browser.
 
 ![Der Leitstand-Desk mit dem Netzanschluss H304c, seiner geschützten Mindestleistung von 7,56 kW und dem verknüpften Bestätigungsdatensatz](../../../images/operator-desk.png)
 
@@ -86,7 +103,7 @@ FMS_REVIEW_TOKEN=south-demo fmsd serve --demo --feeder S-01 --port 8788
 
 Ersetzen Sie im Betrieb die Beispielbezeichnungen, Origins und Zugangsdaten durch Ihre eigenen. Geben Sie jedem Strang eine im Verzeichnis eindeutige ID, die dem Feld `feeder` des Pakets entspricht (bei einem Nachweisprotokoll dem Wert von `--feeder`). Verwenden Sie `/` für den bereitstellenden Desk und für jeden entfernten Desk einen eigenen HTTPS-Origin; einfaches HTTP wird nur auf numerischem Loopback akzeptiert. Starten Sie den bereitstellenden Desk nach einer Änderung des Manifests neu. Wer dessen Wiedergabe lesen darf, kann das gesamte Verzeichnis lesen.
 
-Ein Manifest der Version 1 umfasst bis zu 256 Ortsnetzstationen und 1.024 Stränge in höchstens 512 KiB. Die Suche zeigt 25 Stränge je Seite in Manifestreihenfolge; **Station results page** springt zu einem Bereich. Das Verzeichnis sagt, wo ein Strang bereitgestellt wird, nicht ob er erreichbar ist oder wie sein Netzzustand ist. REST-Clients lesen `GET /api/v1/stations`, MCP-Clients rufen `list_stations` auf demselben authentifizierten Host auf.
+Ein Manifest der Version 1 umfasst bis zu 256 Ortsnetzstationen und 1.024 Stränge in höchstens 512 KiB. Die Suche zeigt 25 Stränge je Seite in Manifestreihenfolge; **Ergebnisseite des Stationsverzeichnisses** springt zu einem Bereich. Das Verzeichnis sagt, wo ein Strang bereitgestellt wird, nicht ob er erreichbar ist oder wie sein Netzzustand ist. REST-Clients lesen `GET /api/v1/stations`, MCP-Clients rufen `list_stations` auf demselben authentifizierten Host auf.
 
 ## Größere Topologie erkunden {#explore-a-larger-topology}
 
@@ -107,7 +124,7 @@ Das Skript liest das öffentliche Netz `1-LV-urban6--0-no_sw` lokal ein: 7 Abgä
 
 ## Begründung einer Begrenzung lesen {#read-why-a-limit-was-set}
 
-Öffnen Sie einen Vorfall mit Leistungsbegrenzung und klappen Sie unterhalb des Befehlsnachweises **Why this limit?** auf. Die Erklärung liest den eröffnenden Nachweisdatensatz des Vorfalls und nennt der Reihe nach:
+Öffnen Sie einen Vorfall mit Leistungsbegrenzung und klappen Sie unterhalb des Befehlsnachweises **Warum diese Begrenzung?** auf. Die Erklärung liest den eröffnenden Nachweisdatensatz des Vorfalls und nennt der Reihe nach:
 
 - die Begrenzung, ihr Ziel, die Steuerungsart, den Entscheidungszeitpunkt und das Ablaufdatum;
 - den Auslöser: die Schätzung für das überlastete Betriebsmittel (± eine Standardabweichung, mit ihrer Qualität) gegenüber der Entscheidungsschwelle und die nötige Entlastung;
@@ -187,7 +204,7 @@ Hinter einem authentifizierenden Proxy (oauth2-proxy, Keycloak Gatekeeper oder I
 fmsd serve --bundle feeder.json --public-origin https://desk.dso.example --identity-header X-Forwarded-User
 ```
 
-Jede Anfrage muss dann neben dem Token diesen Header tragen: Fehlt er, lautet die Antwort 401; ein leerer Wert, ein Steuerzeichen oder mehr als 128 Byte ergeben 400. Die Kopfzeile des Desks zeigt, wer angemeldet ist, und jede API- oder MCP-Anfrage schreibt eine Zugriffszeile nach stderr:
+Jede Anfrage muss dann neben dem Token diesen Header tragen: Fehlt er, lautet die Antwort 401; ein leerer Wert, ein Steuerzeichen oder mehr als 128 Byte ergeben 400. Die obere Leiste des Desks zeigt, wer angemeldet ist, und jede API- oder MCP-Anfrage schreibt eine Zugriffszeile nach stderr:
 
 ```text
 access operator="Jana Schulz" method=GET route=/api/v1/incidents/{id} status=200
@@ -197,7 +214,7 @@ Die Route ist die Vorlage, die Zeile sagt also, welche Art von Datensatz geöffn
 
 ### Probes und Metriken {#probes-and-metrics}
 
-`--ops-listen ADDR` bei `serve`, `monitor` und `market` öffnet einen zweiten Listener mit einfachem HTTP, drei Routen und ohne Token: `/livez`, `/readyz` und `/metrics` (OpenMetrics-Text). Er liefert nur Zählwerte, nie einen Netzanschluss, Messwert oder Zertifikatsinhaber. Ein Ausfall der Ortsnetzstation lässt den Monitor bereit, denn der Desk zeigt ihn an; eine fehlgeschlagene Aufzeichnung macht ihn nicht bereit. `fmsd probe [ADDR]` (Standard `127.0.0.1:9464`) endet mit 0, wenn `/readyz` mit 200 antwortet, als Healthcheck in einem Image ohne Shell.
+`--ops-listen ADDR` bei `serve`, `monitor` und `market` öffnet einen zweiten Listener mit einfachem HTTP, drei Routen und ohne Token: `/livez`, `/readyz` und `/metrics` (OpenMetrics-Text). Er liefert nur Zählwerte, nie einen Netzanschluss, Messwert oder Zertifikatsinhaber. Ein Ausfall der Ortsnetzstation lässt den Monitor bereit, denn der Desk zeigt ihn an; eine fehlgeschlagene Aufzeichnung oder eine Gruppe ohne Mehrheit macht ihn nicht bereit. `fmsd probe [ADDR]` (Standard `127.0.0.1:9464`) endet mit 0, wenn `/readyz` mit 200 antwortet, als Healthcheck in einem Image ohne Shell.
 
 ```yaml
 ports: [{name: ops, containerPort: 9464}]
@@ -210,8 +227,9 @@ readinessProbe: {httpGet: {path: /readyz, port: ops}}
 |---|---|
 | `fms_build_info{version,command}`, `fms_http_requests_total{route,status}`, `fms_http_request_duration_seconds{route}` | alle; `route` ist die Routenvorlage |
 | `fms_incidents`, `fms_evidence_records`, `fms_webhook_backlog`, `fms_webhook_attempts_total{outcome}` | `serve` |
-| `fms_telemetry_link_up`, `fms_telemetry_points{freshness}`, `fms_decision_ticks_total`, `fms_proposals_total`, `fms_capture_failed` | `monitor` |
+| `fms_telemetry_link_up`, `fms_telemetry_points{freshness}`, `fms_decision_ticks_total`, `fms_proposals_total`, `fms_open_alarms`, `fms_capture_failed` | `monitor` |
 | `fms_dispatch_issue_seconds`, `fms_dispatch_answer_seconds`, `fms_dispatch_unresolved_total` | `monitor --msb` |
+| `fms_cluster_leading`, `fms_cluster_spare_nodes` | `monitor --cluster` ([Ausfallsicherheit](@/docs/failover.de.md#watch-it)) |
 | `fms_market_connections_total{outcome}`, `fms_market_deliveries_total{outcome}`, `fms_market_inbox_events` | `market` |
 
 Bei SIGTERM nehmen `serve` und `market` keine neuen Verbindungen mehr an und beenden offene Anfragen; `monitor` zeichnet einen letzten Takt und seine Aufzeichnung auf.

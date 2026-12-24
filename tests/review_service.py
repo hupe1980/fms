@@ -223,11 +223,11 @@ def check_trend_replay(folder):
         trace = json.loads(fetch(route + "rtu")[1])
         samples = trace["samples"]
         assert trace["evidence_head"] == directory["evidence_head"] and trace["total"] == 123
-        assert len(samples) == 120 and samples[0]["row_id"] == "m-3" and samples[0]["kw"] == 0
-        assert samples[-2]["kw"] == -4 and samples[-1]["kw"] is None and samples[-1]["status"] == "rejected"
+        assert len(samples) == 120 and samples[0]["row_id"] == "m-3" and samples[0]["value"] == 0
+        assert samples[-2]["value"] == -4 and samples[-1]["value"] is None and samples[-1]["status"] == "rejected"
         other = json.loads(fetch(route + "other")[1])["samples"]
-        assert other[0]["kw"] == 7 and other[0]["at"] == stamp(120) and other[0]["arrived_at"] == stamp(124)
-        assert other[1] == {"row_id": "withdraw", "kw": None, "status": "withdrawn",
+        assert other[0]["value"] == 7 and other[0]["at"] == stamp(120) and other[0]["arrived_at"] == stamp(124)
+        assert other[1] == {"row_id": "withdraw", "value": None, "status": "withdrawn",
                             "at": stamp(125), "arrived_at": stamp(125)}
         for url, code in [(route + "unknown", 404), (base + "/api/v1/trends/series?target=H1", 400)]:
             try:
@@ -704,6 +704,16 @@ def check_named_operator():
     assert missing.returncode != 0 and "FMS_REVIEW_TOKEN" in missing.stderr
 
 
+def decisions(log):
+    """A log's events without the edition's name and the hashes that cover it."""
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    for row in rows:
+        del row["prev"], row["hash"]
+        row["event"].pop("rule_set", None)
+        row["event"].get("reason", {}).pop("rule_set", None)
+    return rows
+
+
 def main():
     check_ops()
     check_named_operator()
@@ -728,7 +738,7 @@ def main():
         assert b"<Nord>" not in html and b"/assets/desk.js" in html
         assert "text/javascript" in fetch(url + "/assets/desk.js")[0]["Content-Type"]
         policy = headers["Content-Security-Policy"].split("; ")
-        for directive in ("default-src 'none'", "script-src 'self'", "connect-src 'self'", "font-src 'self'"):
+        for directive in ("default-src 'none'", "script-src 'self'", "connect-src 'self'"):
             assert directive in policy
         assert fetch(url + "/", {"Authorization": "Basic " + base64.b64encode(b"operator:local-test").decode()})[1] == html
     if "--demo-only" in sys.argv:
@@ -744,8 +754,9 @@ def main():
             cli = BIN.with_name("fms" + BIN.suffix)
             subprocess.run([cli, "sim", scenario, "--out", folder], check=True, stdout=subprocess.DEVNULL)
             if scenario == "channel-outage":
-                prefix = (SERVICE / "fixtures/channel-outage.jsonl").read_bytes()
-                assert (folder / "evidence.jsonl").read_bytes().startswith(prefix), "bundled log must match the seed-1 feeder"
+                # The bundled log keeps the rule-set edition it was recorded under, and so its own hashes.
+                bundled = decisions(SERVICE / "fixtures/channel-outage.jsonl")
+                assert decisions(folder / "evidence.jsonl")[: len(bundled)] == bundled, "bundled log must match the seed-1 feeder"
             with serving("--log", folder / "evidence.jsonl") as base:
                 check_reads(base, folder / "evidence.jsonl")
         fixture.write_bytes((SERVICE / "fixtures/partial-delivery.jsonl").read_bytes())

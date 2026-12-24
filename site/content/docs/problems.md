@@ -4,6 +4,7 @@ description = "Every RFC 9457 problem document fmsd market returns to aggregator
 weight = 43
 
 [extra]
+seo_title = "RFC 9457 problem documents of fmsd market"
 group = "reference"
 +++
 

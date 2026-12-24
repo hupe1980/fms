@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 fn vectors() -> Value {
-    let rules = RuleSet::bk6_22_300();
+    let rules = RuleSet::current();
     let on = date(2026, 1, 15);
     let kinds = [DeviceKind::HeatPump, DeviceKind::ChargingPoint, DeviceKind::Cooling, DeviceKind::Storage];
     let powers = [3.0, 4.2, 4.3, 7.0, 9.0, 11.0, 12.0, 15.0, 22.0];

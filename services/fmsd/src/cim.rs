@@ -103,7 +103,7 @@ fn import(options: &Options, report: &mut Map<String, Value>) -> Result<(), Valu
     let imported = cim::import_grid(&model, locations.as_deref(), &bindings.grid).map_err(|e| json!(e))?;
     let mut export = json!({
         "schema_version": 2, "feeder": bindings.feeder, "topology_revision": bindings.topology_revision,
-        "assignments_revision": "unassigned", "rule_set": RuleSet::bk6_22_300().name, "power_unit": "kW",
+        "assignments_revision": "unassigned", "rule_set": RuleSet::current().name, "power_unit": "kW",
         "grid": imported.grid, "asset_names": imported.asset_names, "connections": [], "rows": []
     });
     if let (false, Some(fields)) = (imported.locations.is_empty(), export.as_object_mut()) {

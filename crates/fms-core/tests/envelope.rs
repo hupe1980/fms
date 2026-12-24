@@ -6,7 +6,7 @@
 
 use fms_core::grid::{AssetRef, Topology};
 use fms_core::model::NodeId;
-use fms_core::rules::RuleSet;
+use fms_core::rules::V_EARLIEST;
 use fms_core::sim::{self, AcTruth, Feeder};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,7 +42,7 @@ fn gridflow_and_lindistflow_envelopes_agree_within_three_percent() {
             }
             let topo = Topology::new(feeder.grid.clone()).unwrap();
             let nodes: Vec<NodeId> = feeder.connections.iter().map(|c| c.node.clone()).collect::<BTreeSet<_>>().into_iter().collect();
-            for u_min in [RuleSet::bk6_22_300().v_min.0, 0.95] {
+            for u_min in [V_EARLIEST.0, 0.95] {
                 let exact = AcTruth::new(&topo, 1.0).import_envelope(&nodes, u_min).unwrap();
                 let linear = lindistflow_envelope(&topo, &nodes, u_min);
                 let gap = (linear - exact).abs() / exact;

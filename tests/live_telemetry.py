@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -128,7 +129,7 @@ def check_proposal_evidence(snapshot, report, evidence_file, capture, config):
         for point in proposal["inputs"]:
             key = (point["source"], point["measured_at"], point["kind"], point["target"])
             value, admission = originals[key]
-            assert value == point["kw"]
+            assert value == point["value"]
             assert addresses[(point["kind"], point["target"])] == (point["ca"], point["ioa"])
             # The capture uses engine admission time. The desk preserves the wire receipt.
             measured, received, admitted = (datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -163,6 +164,14 @@ def verify(folder):
         reject(monitor("127.0.0.1:1", unused, bad))
         assert not unused.exists()
     reject(monitor("192.0.2.1:2404", unused))
+    # A live monitor decides under the current rule-set edition only.
+    current = json.loads(model.read_bytes())
+    model.write_text(json.dumps({**current, "rule_set": "bk6-22-300/netzorientiert"}), encoding="utf-8")
+    try:
+        refusal = subprocess.run(monitor("127.0.0.1:1", unused), env=ENV, capture_output=True, text=True, timeout=6)
+    finally:
+        model.write_text(json.dumps(current), encoding="utf-8")
+    assert refusal.returncode != 0 and "is superseded" in refusal.stderr, refusal
     reject(monitor("127.0.0.1:1", unused), {**ENV, "FMS_REVIEW_TOKEN": ""})
     assert not unused.exists()
 
@@ -178,14 +187,14 @@ def verify(folder):
             fresh = until(base, "an overload proposal", lambda s: s["proposal_count"] > 0)
             assert set(p["target"] for p in fresh["points"]) == target_names
             for p in fresh["points"]:
-                assert p["kw"] == 25.0 and p["quality"] == "good" and p["freshness"] == "fresh", p
+                assert p["value"] == 25.0 and p["quality"] == "good" and p["freshness"] == "fresh", p
                 assert p["arrived_at"] > p["measured_at"]
             first = fresh["proposals"][0]
             assert first["cause"] == "relieve" and first["asset"] == "T1"
             assert first["constraint"]["estimate"] > first["constraint"]["threshold"]
             assert 0 < first["floor_kw"] <= first["limit_kw"]
             assert {point["target"] for point in first["inputs"]} == target_names
-            assert {point["kw"] for point in first["inputs"]} == {25.0}
+            assert {point["value"] for point in first["inputs"]} == {25.0}
             assert rtu.wait(timeout=6) == 0, rtu_log.read_text(encoding="utf-8")
             stale = until(base, "both samples stale after station loss", lambda s: s["connection"] == "disconnected"
                           and all(p["freshness"] == "stale" for p in s["points"]))
@@ -210,7 +219,7 @@ def verify(folder):
             live_series = [json.loads(request(base + path, auth, 200)) for path in series_paths]
             for trace in live_series:
                 assert trace["evidence_head"] == head and trace["total"] >= 2
-                assert [s["kw"] for s in trace["samples"] if s["status"] == "observed"][:2] == [8, 25]
+                assert [s["value"] for s in trace["samples"] if s["status"] == "observed"][:2] == [8, 25]
 
     with running([EDGE, "serve", "--bundle", capture, "--port", "0"], folder / "replay.log") as replay:
         base = address(replay, folder / "replay.log", r"FMS operator workspace at (http://127\.0\.0\.1:\d+)")
@@ -278,9 +287,9 @@ def verify_voltage(folder):
     assert (first["target"], first["limit_kw"], first["floor_kw"]) == (
         expected["target"], expected["limit_kw"], expected["floor_kw"])
     assert (constraint["kind"], constraint["voltage_node"], constraint["unit"]) == ("voltage", "west-end", "p.u.")
-    assert 0.90 < constraint["estimate"] < constraint["threshold"] == 0.928
+    assert 0.90 < constraint["estimate"] < constraint["threshold"] == 0.91
     meter, = first["inputs"]
-    assert (meter["target"], meter["source"], meter["kw"]) == ("H1", "rtu-west", 25)
+    assert (meter["target"], meter["source"], meter["value"]) == ("H1", "rtu-west", 25)
     evidence = folder / "west-evidence.jsonl"
     report = json.loads(output("replay-input", capture, "--expect-head", done["head"], "--evidence", evidence))
     check_proposal_evidence(done, report, evidence, capture, json.loads(mapping.read_bytes()))
@@ -318,9 +327,44 @@ def verify_tls(folder):
     assert refused["connection"] != "connected" and not refused["proposals"], refused
 
 
+def verify_msb(folder):
+    """A live limit reaches the commissioned MSB, and its answer reaches the evidence."""
+    export, model, mapping = folder / "msb.json", folder / "msb-model.json", folder / "msb-points.json"
+    output("example", "voltage-drop", "--out", export)
+    output("example", "voltage-map", "--out", mapping)
+    example = json.loads(export.read_bytes())
+    del example["rows"]
+    model.write_text(json.dumps(example), encoding="utf-8")
+    ids = folder / "msb-ids"
+    subprocess.run([LAB, "msb-identities", "--out", ids], check=True, capture_output=True)
+    with socket.socket() as a, socket.socket() as b:
+        a.bind(("127.0.0.1", 0))
+        b.bind(("127.0.0.1", 0))
+        msb, callback = a.getsockname()[1], b.getsockname()[1]
+    config = ids / "controller" / "msb.json"
+    sender = json.loads(config.read_bytes())
+    sender["destination"] = f"https://127.0.0.1:{msb}"
+    sender["callback"].update(listen=f"127.0.0.1:{callback}", origin=f"https://controller.localhost:{callback}")
+    config.write_text(json.dumps(sender), encoding="utf-8")
+    capture, evidence = folder / "msb-capture.json", folder / "msb-evidence.jsonl"
+    with (running([LAB, "msb-peer", "--tls-dir", ids / "msb", "--msb-port", str(msb), "--callback-port", str(callback)], folder / "peer.log") as peer,
+          running([LAB, "iec104-station", "--port", "0"], folder / "msb-rtu.log") as station):
+        address(peer, folder / "peer.log", r"Synthetic MSB listening at (\S+)")
+        at = address(station, folder / "msb-rtu.log", r"IEC 104 station at (127\.0\.0\.1:\d+)")
+        with running([EDGE, "monitor", "--model", model, "--map", mapping, "--station", at, "--capture", capture,
+                      "--msb", config, "--port", "0", "--tick-seconds", "1", "--ticks", "6"], folder / "msb.log") as monitor:
+            base = address(monitor, folder / "msb.log", r"FMS telemetry desk at (http://127\.0\.0\.1:\d+)/telemetry")
+            done = until(base, "the MSB run to complete", lambda s: s["capture"] == "complete")
+    assert (done["msb"]["sent"], done["msb"]["accepted"], done["msb"]["confirmed"]) == (1, 1, 1), (done["msb"], done["diagnostic"])
+    output("replay-input", capture, "--expect-head", done["head"], "--evidence", evidence)
+    stages = [r["event"]["stage"] for r in map(json.loads, evidence.read_text(encoding="utf-8").splitlines()) if r["event"]["type"] == "dispatch"]
+    assert stages[0] == "submission" and stages[-1] == "reported-success", stages
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         verify(Path(folder))
         verify_voltage(Path(folder))
         verify_tls(Path(folder))
-    print("Live IEC 104 thermal and voltage proposals, node attribution, private access, reconnection, anchored replay and IEC 62351-3 mutual TLS passed.")
+        verify_msb(Path(folder))
+    print("Live IEC 104 thermal and voltage proposals, node attribution, private access, reconnection, anchored replay and IEC 62351-3 mutual TLS and a limit confirmed by the MSB passed.")
