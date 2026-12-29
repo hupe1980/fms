@@ -125,6 +125,7 @@ const de = {
     "Capacity shortfall": "Kapazitätsengpass",
     "Voltage shortfall": "Spannungsengpass",
     "Voltage below the band": "Spannung unter dem Band",
+    "Limit not kept": "Begrenzung nicht eingehalten",
     "Voltage above the band": "Spannung über dem Band",
     "Channel outage": "Kommunikationsausfall",
     "Rejected observation": "Verworfener Messwert",
@@ -138,6 +139,7 @@ const de = {
     Determinable: "Ermittelbar",
     Shortfall: "Engpass",
     "Out of band": "Außerhalb ±10 %",
+    "Not kept": "Nicht eingehalten",
     Cleared: "Behoben",
     Failsafe: "Failsafe",
     "Channel restored": "Kanal wieder da",
@@ -387,6 +389,8 @@ const de = {
     limitProposed: "Begrenzung vorgeschlagen",
     releaseProposed: "Freigabe vorgeschlagen",
     transformer: "Synthetischer Messwert des Transformators",
+    voltageBand: (phase: string, supply: string, busbar: string | null) =>
+      `Beim Kunden auf ${phase} ${supply}${busbar ? `, an der Sammelschiene der Station ${busbar}` : ""}`,
     notDeterminable: (share: string, required: string) =>
       `Nicht ermittelbar · ${share} von ${required} gemessen`,
     determinable: (share: string) => `Wieder ermittelbar · ${share} gemessen`,
@@ -1139,6 +1143,8 @@ const en: Words = {
     limitProposed: "Limit proposed",
     releaseProposed: "Release proposed",
     transformer: "Synthetic transformer observation",
+    voltageBand: (phase, supply, busbar) =>
+      `At the customer on ${phase} ${supply}${busbar ? `, at the station's busbar ${busbar}` : ""}`,
     notDeterminable: (share, required) => `Not determinable · ${share} of ${required} metered`,
     determinable: (share) => `Determinable again · ${share} metered`,
     superseded: "Superseded by a new limit",

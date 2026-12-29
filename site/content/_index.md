@@ -1,6 +1,6 @@
 +++
 title = "fms"
-description = "Open-source flexibility management for distribution grid operators: FMS limits heat pumps, wallboxes and storage under § 14a EnWG only when the low-voltage grid needs it, sends each limit within five minutes, and proves why."
+description = "Open-source flexibility management for distribution grid operators: limits heat pumps, wallboxes and storage under § 14a EnWG only when the grid needs it."
 template = "index.html"
 
 [extra]
@@ -27,7 +27,7 @@ features_title = "Work with a feeder"
 features = [
   { title = "Commission the model", page = "@/docs/feeder-import.md", d = "Import a radial CGMES feeder with its geography, check its ratings and trace each branch to its source equipment." },
   { title = "Inspect a proposed limit", page = "@/docs/telemetry.md", d = "Follow an IEC 104 reading, over IEC 62351-3, from the station to the decision, the protected floor and the expiry." },
-  { title = "Ask the market first", page = "@/docs/flexibility-market.md", d = "Turn a day-ahead congestion forecast into a UFTP request, order the cheapest offers that cover it and settle what was delivered." },
+  { title = "Ask the market first", page = "@/docs/flexibility-market.md", d = "Turn a day-ahead congestion forecast into a UFTP request, order offers from the cheapest up until it is covered and settle what was delivered." },
   { title = "Stay silent when blind", page = "@/docs/grid-state.md", anchor = "determined-or-not", d = "Below the meter share VDE FNN requires, FMS limits nobody and says why." },
   { title = "Send within five minutes", page = "@/docs/telemetry.md", anchor = "send-limits-to-a-commissioned-msb", d = "Signed Control Measures orders over mutual TLS to the metering point operator, timed from grid result to answer." },
   { title = "Document each measure", page = "@/docs/evidence.md", anchor = "document-each-measure", d = "Trigger, addressees and intensity for BK6-22-300, kept two years, with the präventiv window per area." },
@@ -42,7 +42,7 @@ faq_title = "Questions"
 keywords = "§ 14a EnWG, BK6-22-300, steuerbare Verbrauchseinrichtungen, SteuVE, Mindestleistung, Netzzustandsermittlung, distribution grid operator, low-voltage grid, flexibility management, congestion management, Control Measures, UFTP, OpenADR, evidence log, RFC 9162, load forecast"
 day_titles = {}
 faq = [
-  { q = "What is FMS?", a = "FMS (Flexibilitätsmanagementsystem) is open-source software for distribution grid operators. It estimates the state of a low-voltage feeder, asks the flexibility market first, and limits controllable devices under § 14a EnWG only when the grid needs it, recording every decision in a hash-chained evidence log." },
+  { q = "What is FMS?", a = "FMS (Flexibilitätsmanagementsystem) is open-source software for distribution grid operators. It estimates the state of a low-voltage feeder, lets the planner ask the flexibility market a day ahead, and limits controllable devices under § 14a EnWG only when the grid needs it, recording every decision in a hash-chained evidence log." },
   { q = "What does § 14a EnWG require of a grid operator?", a = "Since 2024 a grid operator may reduce controllable consumption devices (heat pumps, wallboxes, storage, cooling above 4.2 kW) only when the grid state shows a threat to the grid, only as far as needed, and never below the Mindestleistung of 4.2 kW per device (BNetzA ruling BK6-22-300). Each measure must be documented." },
   { q = "How does FMS decide whether to limit?", a = "Every cycle it estimates each transformer's and line's loading and each node's voltage with an uncertainty, from station measurements, smart meter gateways and profiles. It limits only when the estimate crosses the rule set's trigger, shares the reduction over the Netzbereich, and never sends a limit below a device's floor." },
   { q = "What happens when the grid state cannot be determined?", a = "Below the meter share VDE FNN's Hinweis Netzzustandsermittlung requires (70 % without station measurement, 30 % with the transformer, 15 % with every feeder), FMS limits nobody and raises one alarm." },

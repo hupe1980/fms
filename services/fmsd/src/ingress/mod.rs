@@ -139,6 +139,9 @@ fn controller(log: &Log) -> Result<Vec<Expected>> {
                 order.issue_checked_at = r.issue_checked_at;
                 continue;
             }
+            Output::Dispatch(_) => {
+                return Err("this evidence comes from `fmsd monitor --msb`; reconcile-ingress compares the lab's rehearsal (`fms-lab msb-dispatch`). `fms timing` reads the orders of a monitor".into());
+            }
             _ => continue,
         };
         if commands.len() >= MAX_ROWS {

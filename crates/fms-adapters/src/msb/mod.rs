@@ -9,8 +9,8 @@ use fms_core::receipt::{Receipt, Stage};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-/// The most attempts a sender makes for one order.
-pub const MAX_ATTEMPTS: u32 = 5;
+/// The most attempts a sender makes for one order: more than fit into its five minutes.
+pub const MAX_ATTEMPTS: u32 = 20;
 
 /// One original order and the fields needed to match its asynchronous response.
 #[derive(Clone)]
@@ -66,8 +66,19 @@ pub enum Reply {
     Preliminary,
     /// The MSB reported successful execution.
     Succeeded,
-    /// The MSB reported failure and its reason.
+    /// The MSB reported failure and its reason: the order is not in force.
     Failed(ReasonNegative),
+    /// The MSB lost the control box: the order may have arrived, or may still arrive.
+    Unconfirmed,
+}
+
+impl From<ReasonNegative> for Reply {
+    fn from(reason: ReasonNegative) -> Self {
+        match reason {
+            ReasonNegative::CommunicationFailure => Self::Unconfirmed,
+            ReasonNegative::Overload | ReasonNegative::Unable => Self::Failed(reason),
+        }
+    }
 }
 
 /// Why a callback could not be applied to the engine.
@@ -182,14 +193,12 @@ impl Order {
         &self.connection
     }
 
-    /// The last instant a first attempt may leave: five minutes after the grid decision
-    /// (BK6-22-300 Anlage 1 Ziff. 4.2) and before the limit ends. A release has none.
-    pub fn deadline(&self) -> Option<Timestamp> {
-        let five = self.decided_at.and_then(|d| d.checked_add(SignedDuration::from_mins(5)).ok());
-        match (five, self.until) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+    /// The last instant an attempt may leave: five minutes after the grid decision (BK6-22-300
+    /// Anlage 1 Ziff. 4.2) and before the limit ends. For a release, five minutes after it was prepared.
+    pub fn deadline(&self) -> Timestamp {
+        let from = self.decided_at.unwrap_or(self.started);
+        let five = from.checked_add(SignedDuration::from_mins(5)).unwrap_or(from);
+        self.until.map_or(five, |end| five.min(end))
     }
 
     /// The controllable resource addressed.
@@ -266,11 +275,13 @@ impl Order {
     }
 
     /// Whether `reference` names this order's first transaction or one of its retries.
-    fn references(&self, reference: Uuid) -> bool {
+    #[must_use]
+    pub fn references(&self, reference: Uuid) -> bool {
         (1..=MAX_ATTEMPTS).any(|n| self.attempt_transaction(n) == reference)
     }
 
     /// Apply a correlated response. Preliminary, duplicate and successful release responses need no engine input.
+    /// Neither does [`Reply::Unconfirmed`]: the order stays open for a later answer.
     /// A failed release requires operator attention and is returned as an error.
     pub fn receive(&mut self, reference: Uuid, location: &LocationId, reply: Reply, at: Timestamp) -> Result<Option<Input>, ReceiveError> {
         if !self.references(reference) || location != &self.location {
@@ -283,7 +294,7 @@ impl Order {
             return Err(ReceiveError::OutsideWindow);
         }
         let input = match reply {
-            Reply::Preliminary => return Ok(None),
+            Reply::Preliminary | Reply::Unconfirmed => return Ok(None),
             Reply::Succeeded => self.until.map(|_| Input::Ack { connection: self.connection.clone(), msg: self.msg }),
             Reply::Failed(reason) => {
                 let why = format!("MSB refusal: {reason:?}");

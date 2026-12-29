@@ -130,8 +130,7 @@ fn commissioned(out: &Path) -> Result<()> {
             "origin": "https://controller.localhost:8792",
             "identity": {"cert": at("cert.pem"), "key": at("key.pem")},
             "trust": [at("ca.pem")]
-        },
-        "max_attempts": 3
+        }
     });
     write_new(&dir.join("msb.json"), &serde_json::to_string_pretty(&config)?)?;
     Ok(())

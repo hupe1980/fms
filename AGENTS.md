@@ -11,7 +11,7 @@ FMS is a Flexibilitätsmanagementsystem for distribution grids (§ 14a EnWG, BK6
 | `crates/fms-events` | Published: fms's own event types, classifications and JSON Schemas (the crate owns them; the site serves copies), CloudEvents envelopes on cloudevents-kit. `no_std` without features. |
 | `crates/fms-service` | Published: secrets, Standard Webhooks, ops, inbox, access gate, clock, problems. No fms domain type, no stack name. |
 | `crates/fms-adapters` | Published protocol adapters: CIM import, IEC 104 telemetry (IEC 62351-3), Control Measures, OpenADR. No stack contract |
-| `services/fmsd` | The edge service, with the stack's documents in `src/profiles/` (`flex-*@1` and the market loop, `flex-register@1`, `erasure@1`): operator desk, REST (`openapi.json`), MCP, signed webhooks, probes and metrics (`ops.rs`), the one event catalogue, offline commands (`erasure`, `import-cim`, …). Image: `Dockerfile` |
+| `services/fmsd` | The edge service, with the stack's documents in `src/profiles/` (`flex-*@1` and the market loop, `flex-register@1`, `erasure@1`): operator desk, the monitor's recording (`recording.rs`), REST (`openapi.json`), MCP, signed webhooks, probes and metrics (`ops.rs`), the one event catalogue, offline commands (`erasure`, `import-cim`, …). Image: `deploy/Dockerfile` |
 | `web/desk/` | The operator desk (React, TypeScript, biome, Playwright) |
 | `tools/fms-lab` | Protocol rehearsals against real peer crates |
 | `specs/` | Spec Kit features; `.specify/memory/constitution.md` holds principles I–IX |
@@ -32,7 +32,7 @@ The `flex` tests run the umbrella's `contracts/check.py` when `../open-utility-s
 
 ## Rules that bind an agent here
 
-- **D3: no AI on the control path.** Limits, floors, Control Measures orders, OpenADR caps, IEC 104 commands, and the flexibility market's requests, orders and settlements (`fms::congestion`, `flex::market`) are computed deterministically only. An agent may read and explain them (AUT-5), never produce one.
+- **D3: no AI on the control path.** Limits, floors, Control Measures orders, OpenADR caps, IEC 104 commands, and the flexibility market's requests, orders and settlements (`fms_core::congestion`, `flex::market`) are computed deterministically only. An agent may read and explain them (AUT-5), never produce one.
 - **AUT-1 to AUT-4.** Every MCP tool is declared in `services/fmsd/openapi.json` as `x-mcp {tool, level}`. A tool without a level is not exposed. fms tools are `read` or `propose`, never `act` (AUT-3: they would limit a customer's supply). `tests/review_service.py` enforces this.
 - **G2, CE-3.** Inbound events are selected by `dataschema` only, never by sender or `type`.
 - **G7, CE-6.** Every emitted event declares its schema and classification in one table, `services/fmsd/src/review/events.rs`, which builds every envelope and checks every inbound one. `fms-adapters` returns documents only. Anything about one connection in a home is `confidential` / `GDPR` / `standard`. An unknown inbound classification is refused.

@@ -79,6 +79,8 @@ impl Condition {
             Alarm::FeedInCleared { asset } => of(format!("feed-in/{asset}"), NOTICE, asset, "Cleared", Closed),
             Alarm::Inconsistent { source, .. } => of(format!("source/{source}"), NOTICE, source, "Inconsistent", Opened),
             Alarm::InconsistentCleared { source } => of(format!("source/{source}"), NOTICE, source, "Cleared", Closed),
+            Alarm::LimitNotKept { connection, .. } => of(format!("kept/{connection}"), "Limit not kept", &connection.0, "Not kept", Opened),
+            Alarm::LimitKept { connection } => of(format!("kept/{connection}"), "Limit not kept", &connection.0, "Cleared", Closed),
             Alarm::RuleSetInactive { rule_set } => of("rule-set".into(), NOTICE, rule_set, "Inactive rule set", Opened),
             Alarm::Deferred { .. } => of("deferred".into(), NOTICE, feeder, "Deferred", Noted),
             Alarm::Refused { .. } => None,
@@ -162,7 +164,23 @@ impl Review {
                 Output::Release(c) => (format!("order/{}", c.connection), "", c.connection.to_string(), "Released", true),
                 Output::Transition(t) if t.to == State::Idle => (format!("order/{}", t.connection), "", t.connection.to_string(), "Ended", true),
                 Output::Transition(t) => {
-                    if let Some(i) = t.msg.and_then(|m| messages.get(&(t.connection.clone(), m))).and_then(|i: &usize| incidents.get_mut(*i)) {
+                    let Some(&idx) = t.msg.and_then(|m| messages.get(&(t.connection.clone(), m))) else { continue };
+                    // Its replacement was refused: that one is over, and this limit applies again.
+                    let key = format!("order/{}", t.connection);
+                    if matches!(t.to, State::Confirmed | State::Unknown) && active.get(&key) != Some(&idx) {
+                        if let Some(refused) = active.insert(key, idx)
+                            && let Some(i) = incidents.get_mut(refused)
+                        {
+                            i.closed = Some(r.seq);
+                            i.history.push(r.seq);
+                            events.push((r.seq, refused, "resolved"));
+                        }
+                        if let Some(i) = incidents.get_mut(idx) {
+                            i.closed = None;
+                        }
+                        events.push((r.seq, idx, "opened"));
+                    }
+                    if let Some(i) = incidents.get_mut(idx) {
                         i.history.push(r.seq);
                         if matches!(t.to, State::Confirmed | State::Unknown) {
                             i.outcome = format!("{:?}", t.to);
@@ -309,7 +327,7 @@ impl Review {
         }
         let development_msb = has_ticks || log.records().iter().any(|r| matches!(r.event, Output::DevelopmentMsbReceipt(_)));
         let last = log.records().last().map(|r| r.at);
-        let reductions = last.map_or(0, |at| interventions(&log, at).len());
+        let reductions = last.map_or(0, |at| interventions(&log, at).iter().filter(|iv| iv.counts()).count());
         let mut order: Vec<_> = (0..incidents.len()).collect();
         order.sort_by_key(|idx| {
             incidents.get(*idx).map(|i| {
@@ -321,12 +339,15 @@ impl Review {
                             | "Stale"
                             | "Shortfall"
                             | "Out of band"
+                            | "Not kept"
                             | "Unknown"
                             | "Refused"
                             | "Release refused"
                             | "Release unresolved"
                             | "Limit unresolved"
                             | "Limit withheld"
+                            | "Limit refused by MSB"
+                            | "Release refused by MSB"
                     ),
                     std::cmp::Reverse(i.opened),
                 )
@@ -584,6 +605,37 @@ mod tests {
         assert!(matches!(open(&later), Some(Some(_))), "closed once the share is reached");
         assert_eq!(later.open_conditions, conditions - 1);
         assert_eq!(later.feeder_view().pointer("/determinable/determinable"), Some(&json!(true)));
+        Ok(())
+    }
+
+    /// A refused replacement ends its own incident, and the limit it was to replace is open again.
+    #[test]
+    fn a_refused_replacement_reopens_the_limit_in_force() -> Result<(), Box<dyn std::error::Error>> {
+        use fms_core::command::MessageId;
+        let mut log = Log::from_jsonl(include_str!("../../tests/fixtures/legacy-voltage.jsonl"))?;
+        let c = log.records().iter().find_map(|r| if let Output::Command(c) = &r.event { Some(c.clone()) } else { None }).ok_or("no command")?;
+        let at = log.records().last().ok_or("empty")?.at;
+        let next = MessageId(c.msg.0 + 1000);
+        let mut deeper = c.clone();
+        deeper.msg = next;
+        log.append(at, Output::Command(deeper));
+        let seq = log.records().len() as u64;
+        let back = fms_core::dispatch::Transition {
+            connection: c.connection.clone(),
+            from: State::Commanded,
+            to: State::Confirmed,
+            msg: Some(c.msg),
+            why: "refused; the earlier limit still applies".into(),
+        };
+        log.append(at, Output::Transition(back));
+        log.append(at, Output::Alarm(Alarm::Refused { connection: c.connection.clone(), why: "unable".into() }));
+        let review = Review::build(log, "West".into(), false, false);
+        let limits: Vec<_> = review.incidents.iter().filter(|i| i.title == "Power limit" && i.subject == c.connection.to_string()).collect();
+        let [first, refused] = limits.as_slice() else { return Err("expected two limits".into()) };
+        assert_eq!((first.outcome.as_str(), first.closed), ("Confirmed", None));
+        assert_eq!((refused.outcome.as_str(), refused.closed), ("Refused", Some(seq + 1)));
+        let last: Vec<_> = review.events.iter().rev().take(2).map(|(s, _, kind)| (*s, *kind)).collect();
+        assert_eq!(last, [(seq + 1, "opened"), (seq + 1, "resolved")]);
         Ok(())
     }
 

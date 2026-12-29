@@ -1,6 +1,6 @@
 +++
 title = "fms"
-description = "Open-Source-Flexibilitätsmanagement für Verteilnetzbetreiber: FMS begrenzt Wärmepumpen, Wallboxen und Speicher nach § 14a EnWG nur, wenn das Niederspannungsnetz es braucht, binnen fünf Minuten und mit Nachweis."
+description = "Open-Source-Flexibilitätsmanagement für Verteilnetzbetreiber: begrenzt Wärmepumpen, Wallboxen und Speicher nach § 14a EnWG nur, wenn das Netz es braucht."
 template = "index.html"
 
 [extra]
@@ -27,7 +27,7 @@ features_title = "Mit einem Strang arbeiten"
 features = [
   { title = "Das Netzmodell in Betrieb nehmen", page = "@/docs/feeder-import.md", d = "Einen radialen CGMES-Strang mit Geografie importieren, seine Bemessungswerte prüfen und jeden Zweig bis zum Betriebsmittel zurückverfolgen." },
   { title = "Eine vorgeschlagene Begrenzung prüfen", page = "@/docs/telemetry.md", d = "Einem IEC-104-Messwert über IEC 62351-3 von der Ortsnetzstation bis zur Entscheidung, zur geschützten Mindestleistung und zum Ablauf folgen." },
-  { title = "Zuerst den Markt fragen", page = "@/docs/flexibility-market.md", d = "Eine Engpassprognose am Vortag in eine UFTP-Anfrage verwandeln, die günstigsten deckenden Angebote beauftragen und das Gelieferte abrechnen." },
+  { title = "Zuerst den Markt fragen", page = "@/docs/flexibility-market.md", d = "Eine Engpassprognose am Vortag in eine UFTP-Anfrage verwandeln, Angebote vom günstigsten an bis zur Deckung beauftragen und das Gelieferte abrechnen." },
   { title = "Schweigen, wenn der Blick fehlt", page = "@/docs/grid-state.md", anchor = "determined-or-not", d = "Unter der Messabdeckung, die VDE FNN verlangt, begrenzt FMS niemanden und sagt, warum." },
   { title = "Binnen fünf Minuten senden", page = "@/docs/telemetry.md", anchor = "send-limits-to-a-commissioned-msb", d = "Signierte Control-Measures-Aufträge über gegenseitiges TLS an den Messstellenbetreiber, gemessen vom Netzergebnis bis zur Antwort." },
   { title = "Jede Maßnahme dokumentieren", page = "@/docs/evidence.md", anchor = "document-each-measure", d = "Anlass, Adressaten und Intensität nach BK6-22-300, zwei Jahre aufbewahrt, mit dem präventiven Zeitfenster je Netzbereich." },
@@ -55,7 +55,7 @@ blind-feeder = "Kältewelle an einem Strang ohne Messung: präventive Steuerung"
 
 [[extra.faq]]
 q = "Was ist FMS?"
-a = "FMS (Flexibilitätsmanagementsystem) ist Open-Source-Software für Verteilnetzbetreiber. Es schätzt den Zustand eines Niederspannungsstrangs, fragt zuerst den Flexibilitätsmarkt und begrenzt steuerbare Verbrauchseinrichtungen nach § 14a EnWG nur, wenn das Netz es braucht. Jede Entscheidung steht in einem hashverketteten Nachweisprotokoll."
+a = "FMS (Flexibilitätsmanagementsystem) ist Open-Source-Software für Verteilnetzbetreiber. Es schätzt den Zustand eines Niederspannungsstrangs, lässt die Planung am Vortag den Flexibilitätsmarkt anfragen und begrenzt steuerbare Verbrauchseinrichtungen nach § 14a EnWG nur, wenn das Netz es braucht. Jede Entscheidung steht in einem hashverketteten Nachweisprotokoll."
 
 [[extra.faq]]
 q = "Was verlangt § 14a EnWG vom Netzbetreiber?"

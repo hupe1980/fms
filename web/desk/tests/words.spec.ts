@@ -32,10 +32,10 @@ test("a German word, or part of one, finds what the service calls it", () => {
     speak("de");
     for (const [typed, term] of [
       ["Leistungsbegrenzung", "Power limit"],
-      ["begrenzung", "Power limit"],
       ["Ausfall", "Channel outage"],
       ["Engpass", "Shortfall"],
-      // Three titles: what they share finds them all.
+      // Several titles: what they share finds them all.
+      ["begrenzung", "limit"],
       ["Spannung", "voltage"],
       ["Veraltet", "Stale"],
       ["ONT", "ONT"],

@@ -1,5 +1,77 @@
 # Changelog
 
+## [0.14.0] — 2026-12-29
+
+> ⚠ **Limits differ from 0.13.** The core counts the relief that arrives, not the one it ordered, and new
+> decisions use the rule-set edition `2026-12`. The same measurements can give other limits, orders and
+> evidence heads. Recorded logs verify as before.
+
+### Upgrade
+
+- `fmsd monitor --capture FILE` is now `--recording DIR`. A capture recorded by 0.13 still replays.
+- Remove `max_attempts` from `msb.json`.
+- A group (`--cluster`): stop all nodes, update them together and
+  [give the group a new journal](https://hupe1980.github.io/fms/docs/failover/#renew-the-journal).
+- `fmsd flex request` asks for relief at the trigger, where § 14a control would act, instead of the
+  rating. The report's `rating_kw` is `limit_kw`.
+- `fms rotation --format json` lists the moves as `shifts` (`from`, `to`, `chargers`).
+- `fms-core`: `EvidenceHead::append` takes the output and returns its `Record`; `Connection::steuve` and
+  `Commissioning::resolve` take the rule set's `Grouping`; `state::Inputs` takes `limits`;
+  `congestion::assess` takes the trigger.
+
+### Added
+
+- **A recording without an end.** `fmsd monitor --recording DIR` goes on after a restart, an update or a
+  power cut, with every limit, open order, budget and the same evidence log. `fms verify`, `checkpoint`
+  and `prove` read `evidence.jsonl` while the monitor runs; `replay-input DIR` checks the recording,
+  from `--since` if given; `serve --bundle DIR` opens it.
+- ⚠ **Rule set `bk6-22-300/netzorientiert/2026-12`** and its präventiv twin. Limits for voltage start from
+  the station's busbar when all three phases are measured, and customers answer only for their own
+  feeder's drop. Heat pumps and cooling units are summed per operator, as the Bundesnetzagentur reads
+  Ziff. 2.4.2: two operators' 8 kW heat pumps keep 7.56 kW under one EMS instead of 6.4 kW. Earlier
+  editions are untouched.
+- ⚠ **Limit not kept.** When a premises' own meter shows more than its limit after five minutes, the alarm
+  `limit-not-kept` names it and the others are asked for what is missing, never below their
+  Mindestleistung. `limit-kept` ends it.
+- `fms explain` and the documentation of measures say what became of each order: sent, unresolved,
+  confirmed or refused.
+- The metric `fms_dispatch_release_failed_total` counts releases refused or never confirmed.
+- A congestion forecast may name `shared` beside `sigma`: the part that moves every home at once.
+- Library: `Engine::state` and `Engine::resume` move a running engine to another process;
+  `EvidenceHead::follow` verifies a log record by record.
+
+### Changed
+
+- ⚠ **Orders are repeated for five minutes** after the decision instead of three times. A newer order for
+  a target replaces the one being repeated.
+- ⚠ **After a refusal** FMS waits five minutes from the refused decision before it asks that target again.
+  `communicationFailure` is no refusal: the order stays *unresolved*, and a late answer settles it.
+- ⚠ **The asset furthest down the feeder is solved first**, and its relief counts for the assets above it.
+- ⚠ An eased limit deepens again only for as much of a change as easing it needed, unless the asset is
+  congested. Limits could swing between two values every five minutes.
+- A node that lost its journal gets it back from its group at any length.
+- `fms sim` runs a day under the rule set in force on it.
+- energy-api 0.60, flexibility 0.12, cim-kit 0.7, gridflow 0.22, metering 0.42, factlog 0.9,
+  openadr 0.16, probcast 0.12, iec60870 0.7, uftp 0.5.
+
+### Fixed
+
+- ⚠ After a refused order the earlier limit still applies, and FMS counts on it until its end.
+- ⚠ Reports count what was instructed: no order withheld before it left, no refused one. A shortfall that
+  began before the month counts from the month's first instant.
+- ⚠ Right station readings were refused as bad data after FMS's own orders, because the estimate did not
+  know its limits. Of two readings that contradict each other, the wrong one could stay; now both go.
+- ⚠ A household that ignored its limit could leave the transformer overloaded while others could still
+  have been limited, and a small missing amount was not asked for.
+- ⚠ A limit could outlast a präventiv budget, its rule set's last day or an operator's order, and an old
+  depth came back after a gap in the data.
+- A home whose solar power covers part of a device's load is no longer refused as inconsistent.
+- `fmsd compare` ignored the curtailment rule of both exports.
+- `fmsd example corrected` corrects the controllable share of a reading instead of its total.
+- `fms bench feeder` ran without any control on days before 1 March 2025.
+- `fmsd monitor` waits out a small correction of its clock instead of ending the session.
+- The market inbox takes back an append that failed halfway.
+
 ## [0.13.0] — 2026-12-24
 
 > ⚠ **Limits for voltage start later.** New decisions use the rule-set edition of March 2025 and limit

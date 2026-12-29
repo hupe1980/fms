@@ -66,8 +66,8 @@ pub fn check(headers: &HeaderMap, now: i64) -> Result<(), String> {
     let ts = headers.get("webhook-timestamp").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<i64>().ok());
     match ts {
         None => Err("webhook-timestamp is not a number of seconds".into()),
-        Some(ts) if (now - ts).abs() > TOLERANCE_SECONDS => {
-            Err(format!("webhook-timestamp is {} s from the receiver's clock; at most {TOLERANCE_SECONDS} s are accepted", now - ts))
+        Some(ts) if now.abs_diff(ts) > TOLERANCE_SECONDS.unsigned_abs() => {
+            Err(format!("webhook-timestamp is {} s from the receiver's clock; at most {TOLERANCE_SECONDS} s are accepted", now.saturating_sub(ts)))
         }
         Some(_) => Ok(()),
     }

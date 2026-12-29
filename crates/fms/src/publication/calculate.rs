@@ -93,6 +93,12 @@ pub(super) fn aggregate(
         }
         let interval = if m.origin == super::Origin::Field {
             match attestations.remove(&iv.command_seq) {
+                // The recorded refusal is the evidence that nothing was carried out.
+                None if !iv.counts() => continue,
+                Some(a) if !iv.counts() && !matches!(a.outcome, Outcome::NotExecuted) => {
+                    blockers.insert(format!("command {} was refused, but its execution is attested", iv.command_seq));
+                    continue;
+                }
                 None => {
                     blockers.insert(format!("execution evidence missing for command {}", iv.command_seq));
                     continue;
@@ -103,8 +109,10 @@ pub(super) fn aggregate(
                     _ => return Err(format!("execution interval outside issued window for command {}", iv.command_seq)),
                 },
             }
-        } else {
+        } else if iv.counts() {
             Window { from: iv.start, until: iv.end }
+        } else {
+            continue;
         };
         let (from, until) = (interval.from.max(month.from), interval.until.min(month.until));
         if from >= until {

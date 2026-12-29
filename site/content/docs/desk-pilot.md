@@ -4,6 +4,7 @@ description = "Rehearse a shift handover on the FMS operator desk and measure pl
 weight = 24
 
 [extra]
+seo_title = "Pilot a grid operator desk: handover and lookup times"
 group = "rehearse"
 +++
 

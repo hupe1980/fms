@@ -126,13 +126,28 @@ pub enum Verdict {
     Reinforce,
 }
 
-/// Chargers moved off one phase.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Rotation {
+/// Chargers that go from one phase to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shift {
     /// The phase they leave.
     pub from: Phase,
-    /// How many go to each other phase, in phase order; never zero.
-    pub to: Vec<(Phase, usize)>,
+    /// The phase they go to.
+    pub to: Phase,
+    /// How many; never zero.
+    pub chargers: usize,
+}
+
+impl fmt::Display for Shift {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}→{}", self.chargers, self.from, self.to)
+    }
+}
+
+/// Chargers moved off the overloaded phases.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rotation {
+    /// Which way, and how many.
+    pub shifts: Vec<Shift>,
     /// After the move, per cent of the rating: the worst conductor in the overloaded readings,
     /// and the receiving phases in every reading.
     pub peak_percent_after: f64,
@@ -142,15 +157,15 @@ impl Rotation {
     /// Chargers moved.
     #[must_use]
     pub fn moved(&self) -> usize {
-        self.to.iter().map(|(_, n)| n).sum()
+        self.shifts.iter().map(|s| s.chargers).sum()
     }
 }
 
 impl fmt::Display for Rotation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let n = self.moved();
-        let to: Vec<String> = self.to.iter().map(|(p, k)| format!("{k} to {p}")).collect();
-        write!(f, "move {n} single-phase charger{} off {}: {}", if n == 1 { "" } else { "s" }, self.from, to.join(", "))
+        let list: Vec<String> = self.shifts.iter().map(Shift::to_string).collect();
+        write!(f, "move {n} single-phase charger{}: {}", if n == 1 { "" } else { "s" }, list.join(", "))
     }
 }
 
@@ -252,11 +267,18 @@ impl Peaks {
         p
     }
 
+    /// The phases above the aim while a conductor is overloaded: chargers have to leave them.
+    pub(crate) fn too_high(&self) -> Vec<Phase> {
+        Phase::ALL.into_iter().filter(|p| p.of(self.hurt) / self.rated * 100.0 > self.aim).collect()
+    }
+
     /// The worst conductor, per cent of the rating, once `minus` has left and `plus` has arrived;
     /// `None` when a receiving conductor passes the aim or, with `clear`, an overload is left. What
-    /// leaves is counted in the overloaded readings only, what arrives in all.
-    pub(crate) fn after(&self, minus: [f64; 3], plus: [f64; 3], clear: bool) -> Option<f64> {
+    /// leaves is counted in the overloaded readings only, what arrives in all. The second number
+    /// decides between equals: the smaller, the more even the conductors.
+    pub(crate) fn after(&self, minus: [f64; 3], plus: [f64; 3], clear: bool) -> Option<(f64, f64)> {
         let mut peak: f64 = 0.0;
+        let mut uneven = 0.0;
         for p in Phase::ALL {
             let hurt = (p.of(self.hurt) - p.of(minus) + p.of(plus)) / self.rated * 100.0;
             let calm = (p.of(self.calm) + p.of(plus)) / self.rated * 100.0;
@@ -270,8 +292,9 @@ impl Peaks {
                 return None;
             }
             peak = peak.max(hurt);
+            uneven += hurt.max(0.0).powi(2);
         }
-        Some(round1(peak))
+        Some((round1(peak), uneven.round()))
     }
 }
 
@@ -287,7 +310,6 @@ pub fn assess(s: &Series, trigger: f64, margin: f64) -> Assessment {
     let (mut phase_only, mut balanced, mut minutes) = (0.0, 0.0, 0.0);
     let mut peak = [0.0f64; 3];
     let mut peak_mean: f64 = 0.0;
-    let mut excess = [0.0f64; 3];
     for (r, d) in readings.iter().zip(&dur) {
         minutes += d;
         for (p, a) in peak.iter_mut().zip(r.amps) {
@@ -301,13 +323,10 @@ pub fn assess(s: &Series, trigger: f64, margin: f64) -> Assessment {
             }
         } else if worst(&r.amps) > rated {
             phase_only += d;
-            for (e, a) in excess.iter_mut().zip(r.amps) {
-                *e += (a - rated).max(0.0);
-            }
         }
     }
-    let verdict_and_rotation = if excess.iter().any(|e| *e > 0.0) {
-        match rotation(&Peaks::of(s, trigger, margin), excess) {
+    let verdict_and_rotation = if phase_only > 0.0 {
+        match rotation(&Peaks::of(s, trigger, margin)) {
             Some(r) => (Verdict::Rotate, Some(r)),
             None => (Verdict::Reinforce, None),
         }
@@ -332,29 +351,50 @@ pub fn assess(s: &Series, trigger: f64, margin: f64) -> Assessment {
     }
 }
 
-/// The fewest chargers off the phase that carries the most excess, split over the other two so
-/// that the worst conductor afterwards is lowest and within the aim; `None` if [`MAX_MOVES`] do not
-/// get there. Readings the balanced view controls are left to § 14a.
-fn rotation(peaks: &Peaks, excess: [f64; 3]) -> Option<Rotation> {
-    let from = Phase::ALL.into_iter().max_by(|a, b| a.of(excess).total_cmp(&b.of(excess)).then(b.cmp(a)))?;
-    let others: Vec<Phase> = Phase::ALL.into_iter().filter(|p| *p != from).collect();
-    let (o1, o2) = (*others.first()?, *others.get(1)?);
-    for n in 1..=MAX_MOVES {
-        let mut best: Option<(f64, usize)> = None;
-        for k in 0..=n {
-            let (mut minus, mut plus) = ([0.0; 3], [0.0; 3]);
-            *from.slot(&mut minus) = n as f64 * CHARGER_A;
-            *o1.slot(&mut plus) = k as f64 * CHARGER_A;
-            *o2.slot(&mut plus) = (n - k) as f64 * CHARGER_A;
-            if let Some(peak) = peaks.after(minus, plus, true)
-                && best.is_none_or(|(b, _)| peak < b)
-            {
-                best = Some((peak, k));
+/// Every way to split `n` over `slots`, the first slots filled first.
+pub(crate) fn splits(n: usize, slots: usize, each: &mut impl FnMut(&[usize])) {
+    fn go(left: usize, k: usize, part: &mut Vec<usize>, each: &mut impl FnMut(&[usize])) {
+        let Some(last) = part.len().checked_sub(1) else { return };
+        if k == last {
+            if let Some(p) = part.get_mut(k) {
+                *p = left;
             }
+            each(part);
+            return;
         }
-        if let Some((peak_percent_after, k)) = best {
-            let to = [(o1, k), (o2, n - k)].into_iter().filter(|(_, m)| *m > 0).collect();
-            return Some(Rotation { from, to, peak_percent_after });
+        for take in (0..=left).rev() {
+            if let Some(p) = part.get_mut(k) {
+                *p = take;
+            }
+            go(left - take, k + 1, part, each);
+        }
+    }
+    go(n, 0, &mut vec![0; slots], each);
+}
+
+/// The fewest chargers off the phases that are too high, spread so that the worst conductor
+/// afterwards is lowest and within the aim; `None` if [`MAX_MOVES`] do not get there. Readings the
+/// balanced view controls are left to § 14a.
+fn rotation(peaks: &Peaks) -> Option<Rotation> {
+    let ways: Vec<(Phase, Phase)> =
+        peaks.too_high().into_iter().flat_map(|from| Phase::ALL.into_iter().filter(move |to| *to != from).map(move |to| (from, to))).collect();
+    for n in 1..=MAX_MOVES {
+        let mut best: Option<((f64, f64), Vec<usize>)> = None;
+        splits(n, ways.len(), &mut |counts| {
+            let (mut minus, mut plus) = ([0.0; 3], [0.0; 3]);
+            for ((from, to), k) in ways.iter().zip(counts) {
+                *from.slot(&mut minus) += *k as f64 * CHARGER_A;
+                *to.slot(&mut plus) += *k as f64 * CHARGER_A;
+            }
+            if let Some(peak) = peaks.after(minus, plus, true)
+                && best.as_ref().is_none_or(|(b, _)| peak < *b)
+            {
+                best = Some((peak, counts.to_vec()));
+            }
+        });
+        if let Some(((peak_percent_after, _), counts)) = best {
+            let shifts = ways.iter().zip(counts).filter(|(_, k)| *k > 0).map(|((from, to), chargers)| Shift { from: *from, to: *to, chargers }).collect();
+            return Some(Rotation { shifts, peak_percent_after });
         }
     }
     None
@@ -467,14 +507,10 @@ mod tests {
         assert_eq!(a.verdict, Verdict::Rotate);
         assert_eq!(a.phase_only_minutes, 10.0);
         let r = a.rotation.unwrap();
-        assert_eq!(r.from, Phase::L1);
+        assert!(r.shifts.iter().all(|s| s.from == Phase::L1));
         assert_eq!(r.moved(), 5);
         assert!(r.peak_percent_after <= 95.0);
-        assert_eq!(r.to.iter().map(|(_, n)| n).sum::<usize>(), 5);
-        assert_eq!(
-            r.to_string(),
-            format!("move 5 single-phase chargers off L1: {}", r.to.iter().map(|(p, k)| format!("{k} to {p}")).collect::<Vec<_>>().join(", "))
-        );
+        assert_eq!(r.to_string(), "move 5 single-phase chargers: 2 L1→L2, 3 L1→L3");
     }
 
     #[test]
@@ -483,7 +519,16 @@ mod tests {
         let a = assess(&series(&[[300.0, 120.0, 150.0], [100.0, 270.0, 100.0]]), 0.9, 0.05);
         let r = a.rotation.unwrap();
         // 300 A down to 261 A: three chargers, all to L3.
-        assert_eq!(r.to, vec![(Phase::L3, 3)]);
+        assert_eq!(r.shifts, vec![Shift { from: Phase::L1, to: Phase::L3, chargers: 3 }]);
+    }
+
+    #[test]
+    fn two_overloaded_phases_are_both_relieved() {
+        // Each is over at another time; the third has room for both.
+        let a = assess(&series(&[[300.0, 200.0, 100.0], [200.0, 300.0, 100.0]]), 0.9, 0.05);
+        assert_eq!(a.verdict, Verdict::Rotate);
+        let to_l3 = |from| Shift { from, to: Phase::L3, chargers: 3 };
+        assert_eq!(a.rotation.unwrap().shifts, vec![to_l3(Phase::L1), to_l3(Phase::L2)]);
     }
 
     #[test]

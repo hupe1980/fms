@@ -12,9 +12,9 @@ Open the printed URL to inspect signed meter readings and gaps. From a source ch
 |---|---|
 | Import a radial feeder | `fmsd import-cim --help` |
 | Validate equipment and assignments | `fmsd commission --help` |
-| Observe a station | `fmsd monitor --help` |
+| Observe a station | `fmsd monitor --recording DIR`, which goes on after a restart ([guide](https://hupe1980.github.io/fms/docs/telemetry/#recording)) |
 | Survive the loss of a machine | `--cluster FILE` on `monitor`, three nodes ([guide](https://hupe1980.github.io/fms/docs/failover/)) |
-| Reproduce decisions | `fmsd replay-input --help` |
+| Reproduce decisions | `fmsd replay-input FILE`, or a recording from a date on: `DIR --since INSTANT` |
 | Inspect a private model or log | Set `FMS_REVIEW_TOKEN`, then use `fmsd serve --bundle FILE` or `--log FILE`. |
 | Name the person behind the proxy | `--identity-header X-Forwarded-User` on `serve` ([guide](https://hupe1980.github.io/fms/docs/operator/#name-the-operator)) |
 | Take the aggregators' offers and serve `flex-register@1` | `fmsd market --help` ([guide](https://hupe1980.github.io/fms/docs/flexibility-market/#run-the-market-service)) |

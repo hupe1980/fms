@@ -2,8 +2,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
-use fms_core::model::{Connection, ControlMode, Device, DeviceKind, SrId};
-use fms_core::rules::{RuleSet, V_EARLIEST};
+use fms_core::model::{Connection, ControlMode, Device, DeviceKind, Grouping, SrId};
+use fms_core::rules::{RuleSet, V_EARLIEST, VoltageReference};
 use fms_core::units::{Kw, PerUnit};
 use jiff::SignedDuration;
 use jiff::civil::{Date, date};
@@ -46,15 +46,15 @@ fn floor(c: &Connection) -> f64 {
 #[test]
 fn steuve_threshold_is_strictly_above_4_2_kw() {
     // Ziff. 2.4.1: Netzanschlussleistung > 4,2 kW.
-    assert!(conn(ControlMode::Ems, vec![dev("hp", DeviceKind::HeatPump, 4.2)]).steuve(ON).is_empty());
-    assert_eq!(conn(ControlMode::Ems, vec![dev("hp", DeviceKind::HeatPump, 4.3)]).steuve(ON).len(), 1);
+    assert!(conn(ControlMode::Ems, vec![dev("hp", DeviceKind::HeatPump, 4.2)]).steuve(ON, Grouping::Operator).is_empty());
+    assert_eq!(conn(ControlMode::Ems, vec![dev("hp", DeviceKind::HeatPump, 4.3)]).steuve(ON, Grouping::Operator).len(), 1);
 }
 
 #[test]
 fn heat_pumps_and_cooling_are_grouped_per_connection() {
     // Ziff. 2.4.2: several heat pumps (or cooling units) count as one SteuVE if their sum is above 4,2 kW.
     let c = conn(ControlMode::Ems, vec![dev("hp1", DeviceKind::HeatPump, 3.0), dev("hp2", DeviceKind::HeatPump, 3.0), dev("k1", DeviceKind::Cooling, 2.0)]);
-    let s = c.steuve(ON);
+    let s = c.steuve(ON, Grouping::Operator);
     assert_eq!(s.len(), 1, "two heat pumps are one SteuVE; 2 kW of cooling is none");
     assert_eq!(s[0].id, "hp1+hp2");
     assert_eq!(s[0].nominal, Kw(6.0));
@@ -65,12 +65,12 @@ fn only_new_or_opted_in_and_not_exempt_devices_take_part() {
     // Ziff. 3.1.b: commissioned after 31.12.2023; older ones by choice; aa/bb exemptions.
     let mut old = dev("wb", DeviceKind::ChargingPoint, 11.0);
     old.commissioned = date(2023, 12, 31);
-    assert!(conn(ControlMode::Ems, vec![old.clone()]).steuve(ON).is_empty());
+    assert!(conn(ControlMode::Ems, vec![old.clone()]).steuve(ON, Grouping::Operator).is_empty());
     old.opted_in = true;
-    assert_eq!(conn(ControlMode::Ems, vec![old]).steuve(ON).len(), 1);
+    assert_eq!(conn(ControlMode::Ems, vec![old]).steuve(ON, Grouping::Operator).len(), 1);
     let mut exempt = dev("hp", DeviceKind::HeatPump, 9.0);
     exempt.exempt = true;
-    assert!(conn(ControlMode::Ems, vec![exempt]).steuve(ON).is_empty());
+    assert!(conn(ControlMode::Ems, vec![exempt]).steuve(ON, Grouping::Operator).is_empty());
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn no_limit_below_the_floor_for_any_request() {
         let requested = Kw(((x >> 20) % 300) as f64 / 10.0 - 5.0);
         if let (Some(f), Some(l)) = (rules.floor(&c, ON), rules.limit(&c, requested, ON)) {
             assert!(l.value() >= f.total.round_w(), "{l:?} below {f:?}");
-            assert!(f.total <= c.steuve_nominal(ON) + Kw(1e-9), "a floor above the installed power: {f:?}");
+            assert!(f.total <= c.steuve_nominal(ON, rules.grouping) + Kw(1e-9), "a floor above the installed power: {f:?}");
         }
     }
 }
@@ -169,23 +169,31 @@ fn voltage_control_never_acts_before_minus_8_percent() {
 
 /// Constitution IV: a published edition is never edited, and a log finds the edition it names.
 #[test]
-fn the_first_edition_stays_as_published_beside_the_corrected_one() {
+fn the_published_editions_stay_beside_the_current_one() {
     let first = RuleSet::bk6_22_300();
     assert_eq!((first.name.as_str(), first.valid_from, first.v_min), ("bk6-22-300/netzorientiert", date(2024, 1, 1), PerUnit(0.92)));
+    assert_eq!((first.grouping, first.voltage_reference), (Grouping::Connection, VoltageReference::Nominal));
     assert!((first.v_trigger() - 0.928).abs() < 1e-12 && first.validate().is_ok());
+    let second = RuleSet::bk6_22_300_fnn_2025_03();
+    assert_eq!((second.name.as_str(), second.valid_from), ("bk6-22-300/netzorientiert/fnn-2025-03", date(2025, 3, 1)));
+    let like = |of: &RuleSet, r: &RuleSet| RuleSet { name: r.name.clone(), source: r.source.clone(), valid_from: r.valid_from, ..of.clone() };
+    assert_eq!(RuleSet { v_min: first.v_min, ..like(&second, &first) }, first, "only the voltage band differs");
     let now = RuleSet::current();
-    assert_eq!(now.valid_from, date(2025, 3, 1), "Hinweis 2c v1.0 is of March 2025");
-    assert_eq!(
-        RuleSet { name: first.name.clone(), source: first.source.clone(), valid_from: first.valid_from, v_min: first.v_min, ..now.clone() },
-        first,
-        "only the voltage band differs"
-    );
-    assert_eq!(RuleSet::named(&first.name), Some(first));
-    assert_eq!(RuleSet::named(&now.name), Some(now.clone()));
-    assert_eq!(RuleSet::named("unknown"), None);
+    assert_eq!((now.name.as_str(), now.valid_from), ("bk6-22-300/netzorientiert/2026-12", date(2025, 3, 1)));
+    let back = RuleSet { grouping: Grouping::Connection, voltage_reference: VoltageReference::Nominal, ..like(&now, &second) };
+    assert_eq!(back, second, "only the grouping and the voltage reference differ");
+
     let praeventiv = RuleSet::current_praeventiv(date(2026, 1, 1));
-    assert!(praeventiv.validate().is_ok() && praeventiv.v_min == now.v_min);
+    assert!(praeventiv.validate().is_ok());
+    assert_eq!((praeventiv.v_min, praeventiv.grouping, praeventiv.voltage_reference), (now.v_min, now.grouping, now.voltage_reference));
     assert_eq!(RuleSet::bk6_22_300_praeventiv(date(2026, 1, 1)).v_min, PerUnit(0.92));
+    for r in [&first, &second, &now] {
+        assert_eq!(RuleSet::named(&r.name).as_ref(), Some(r));
+        assert_eq!(RuleSet::grouping_of(&r.name), r.grouping);
+    }
+    assert_eq!(RuleSet::named("unknown"), None);
+    assert_eq!(RuleSet::grouping_of(&praeventiv.name), Grouping::Operator);
+    assert_eq!(RuleSet::grouping_of("bk6-22-300/praeventiv/fnn-2025-03"), Grouping::Connection);
 }
 
 #[test]
@@ -218,24 +226,39 @@ fn an_edition_metering_cannot_compute_is_refused() {
     assert!(share.validate().is_ok(), "a higher scaling factor is metering configuration");
 }
 
-/// Ziff. 2.4.2 ✅: "mehrere Anlagen hinter einem Netzanschluss … je Fallgruppe" — no operator
-/// criterion. A landlord's and a tenant's heat pump behind one connection are one SteuVE.
+/// BNetzA on Ziff. 2.4.2: "Bei der Zusammenlegung erfolgt eine betreiberspezifische Betrachtung",
+/// for the Mindestbezugsleistung too. Worked by hand from Ziff. 4.5.1 and 4.5.2.
 #[test]
-fn two_operators_heat_pumps_are_one_steuve() {
-    let mut landlord = dev("hp-a", DeviceKind::HeatPump, 3.0);
-    landlord.operator = "Vermieter".into();
-    let mut tenant = dev("hp-b", DeviceKind::HeatPump, 3.0);
-    tenant.operator = "Mieter".into();
-    let c = conn(ControlMode::Ems, vec![landlord, tenant]);
-    let steuve = c.steuve(ON);
-    assert_eq!(steuve.len(), 1, "6 kW of heat pumps behind one connection is one SteuVE");
-    assert_eq!(steuve[0].id, "hp-a+hp-b");
-    assert_eq!(floor(&c), 4.2);
+fn heat_pumps_are_grouped_by_operator_since_december_2026() {
+    let by = |operator: &str, id: &str, kind, kw| Device { operator: operator.into(), ..dev(id, kind, kw) };
+    let hp = |operator: &str, kw: f64| by(operator, &format!("{operator}{kw}"), DeviceKind::HeatPump, kw);
+    let both = |rules: &RuleSet, devices: &[Device]| {
+        [ControlMode::Direct, ControlMode::Ems].map(|m| rules.floor(&conn(m, devices.to_vec()), ON).map(|f| f.total.round_w().0))
+    };
+    let (now, before) = (RuleSet::current(), RuleSet::bk6_22_300_fnn_2025_03());
+    let cooled = |operator, kw| by(operator, "cool", DeviceKind::Cooling, kw);
+    for (devices, per_connection, per_operator) in [
+        (vec![hp("a", 8.0), hp("b", 8.0)], [Some(6.4), Some(6.4)], [Some(8.4), Some(7.56)]),
+        (vec![hp("a", 8.0), hp("a", 8.5)], [Some(6.6), Some(6.6)], [Some(6.6), Some(6.6)]),
+        // Two small ones are none; spelled with a space, still one operator.
+        (vec![hp("a", 3.0), hp("b", 3.0)], [Some(4.2), Some(4.2)], [None, None]),
+        (vec![hp("a", 3.0), hp("a ", 3.0)], [Some(4.2), Some(4.2)], [Some(4.2), Some(4.2)]),
+        // Above 11 kW: 0,4 of the larger, and the other with its simultaneity.
+        (vec![hp("a", 15.0), hp("b", 12.0)], [Some(10.8), Some(10.8)], [Some(10.8), Some(9.36)]),
+        (vec![hp("a", 15.0), hp("b", 12.0), hp("c", 20.0)], [Some(18.8), Some(18.8)], [Some(18.8), Some(14.3)]),
+        (vec![hp("a", 15.0), hp("b", 12.0), cooled("a", 20.0)], [Some(18.8), Some(14.16)], [Some(18.8), Some(14.3)]),
+    ] {
+        let named: Vec<_> = devices.iter().map(|d| (&d.id, d.nominal)).collect();
+        assert_eq!(both(&before, &devices), per_connection, "per connection {named:?}");
+        assert_eq!(both(&now, &devices), per_operator, "per operator {named:?}");
+    }
+    let c = conn(ControlMode::Ems, vec![hp("a", 15.0), hp("b", 12.0)]);
+    assert!(now.floor(&c, ON).unwrap().explanation.contains("0.4 · 15"), "{:?}", now.floor(&c, ON));
 }
 
 /// One computation per rule (umbrella F49): for every mix of up to two devices of each kind
-/// across the 4,2 kW and 11 kW edges, fms's floor equals metering's, which groups the raw
-/// Anlagen itself. Ziff. 4.5 is still checked independently by the clause tests above.
+/// across the 4,2 kW and 11 kW edges, of one operator and of two, fms's floor equals metering's,
+/// which groups the raw Anlagen itself. Ziff. 4.5 is still checked independently by the clause tests above.
 #[test]
 fn floors_agree_with_metering() {
     use metering::grid::para14a::{
@@ -268,9 +291,11 @@ fn floors_agree_with_metering() {
     }
     let config = Para14aConfig::bk6_22_300();
     let mut compared = 0;
-    for mix in &mixes {
-        let devices: Vec<Device> = mix.iter().enumerate().map(|(i, (k, kw))| dev(&format!("d{i}"), kinds[*k].0, *kw)).collect();
-        let anlagen: Vec<Anlage> = mix.iter().map(|(k, kw)| Anlage::new(kinds[*k].1, Decimal::new((kw * 1000.0) as i64, 3))).collect();
+    for (mix, operators) in mixes.iter().flat_map(|m| [(m, 1), (m, 2)]) {
+        let devices: Vec<Device> =
+            mix.iter().enumerate().map(|(i, (k, kw))| Device { operator: format!("o{}", i % operators), ..dev(&format!("d{i}"), kinds[*k].0, *kw) }).collect();
+        let anlagen: Vec<Anlage> =
+            (0..).zip(mix).map(|(i, (k, kw))| Anlage::new(kinds[*k].1, Decimal::new((kw * 1000.0) as i64, 3)).with_betreiber(i % operators as u32)).collect();
         let watts = |w: Option<u64>| w.map_or(-1.0, |w| w as f64 / 1000.0);
         let ems = watts(mindestleistung_ems(&anlagen, &config).and_then(|m| m.watts()));
         assert_eq!(floor(&conn(ControlMode::Ems, devices.clone())), ems, "EMS {mix:?}");

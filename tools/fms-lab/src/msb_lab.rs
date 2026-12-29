@@ -378,6 +378,7 @@ impl Exchange {
                 Reply::Preliminary => ReceiptStage::Preliminary,
                 Reply::Succeeded => ReceiptStage::ReportedSuccess,
                 Reply::Failed(_) => ReceiptStage::ReportedFailure,
+                Reply::Unconfirmed => return Err("the MSB lost the control box: the order may still apply".into()),
             };
             let mut observation = context.clone();
             if let Reply::Failed(reason) = reply.data {

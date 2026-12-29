@@ -312,7 +312,7 @@ async fn an_unreachable_msb_is_unresolved_after_every_attempt_and_the_engine_is_
     let (stage, receipts) = run(&sender, &order(), 10).await;
     assert_eq!(stage, Stage::Unresolved);
     let last = receipts.last().unwrap();
-    assert_eq!(last.attempt, 3);
+    assert_eq!(last.attempt, fms_adapters::msb::MAX_ATTEMPTS);
     assert!(last.detail.as_deref().unwrap().ends_with("transport: connection refused"), "the evidence names the cause: {last:?}");
     assert!(last.engine_input().is_none(), "the engine's own acknowledgement timeout decides");
 }

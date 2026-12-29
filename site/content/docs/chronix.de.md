@@ -4,6 +4,7 @@ description = "Einen simulierten Referenztag in Chronix laden, Trafo-Auslastung 
 weight = 23
 
 [extra]
+seo_title = "Trafo-Auslastung und Spannung in Chronix darstellen"
 group = "rehearse"
 +++
 
@@ -48,9 +49,9 @@ WHERE day = 'cold-snap' AND seed = '1' AND selection = 'netzbereich'
 
 | Werte | Minuten ohne FMS | Minuten mit FMS | Ausgegebene Befehle |
 |---:|---:|---:|---:|
-| 288 | 135 | 0 | 420 |
+| 288 | 135 | 0 | 397 |
 
-Die 420 ausgegebenen Befehle sind die 408 Befehle und 12 Wiederholungen, die `fms sim` meldet.
+Die 397 ausgegebenen Befehle sind die 382 Befehle und 15 Wiederholungen, die `fms sim` meldet.
 
 ### Aus einem Checkout prüfen {#verify-from-a-checkout}
 

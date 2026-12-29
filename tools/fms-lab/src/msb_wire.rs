@@ -83,7 +83,7 @@ impl ControlMeasuresHandler for Operator {
         _: StateNegative,
         reason: ReasonNegative,
     ) -> std::result::Result<(), Error> {
-        deliver(&self.0, meta, &reference, loc, Reply::Failed(reason))
+        deliver(&self.0, meta, &reference, loc, reason.into())
     }
 }
 

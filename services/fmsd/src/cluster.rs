@@ -1,18 +1,18 @@
 //! `fmsd monitor --cluster FILE`: three or more fmsd nodes that share one journal.
 //!
-//! The journal ([`factlog::raft`]) holds the monitor's ordered inputs, the same rows a capture
-//! holds: measurements, ticks, and every order's receipts. A row counts once a majority has it on
+//! The journal ([`factlog::raft`]) holds the monitor's ordered inputs, the same rows a
+//! recording holds: measurements, ticks, and every order's receipts. A row counts once a majority has it on
 //! disk. The engine is a pure function of the rows, so every node derives the same evidence log
 //! with the same hash chain, the same open orders and the same answers. Only the leader of a
 //! majority reads the station, decides and sends; a node without a majority does nothing, and its
 //! limits end at their own end time.
 
 use crate::hex;
+use crate::recording::{Position, check_version};
 use axum::{Router, body::Bytes, extract::DefaultBodyLimit, extract::State, routing::post};
 use factlog::raft::{RaftJournal, Transport};
 use factlog::{Fact, Head};
 use fms_adapters::feeder_export::Row;
-use hyper_util::{rt::TokioIo, server::conn::auto, service::TowerToHyperService};
 use rustls::client::verify_server_name;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject};
 use rustls::server::ParsedCertificate;
@@ -30,9 +30,8 @@ use tokio_rustls::TlsAcceptor;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-/// The journal of one session is bounded by the replay limit (8 MiB); a snapshot carries it
-/// base64-encoded, with room to spare.
-const MAX_MESSAGE: usize = 64 << 20;
+/// The most one message holds. A longer journal reaches a node that lost its own in several.
+const MAX_MESSAGE: usize = factlog::raft::MAX_MESSAGE_BYTES;
 const HEARTBEAT: Duration = Duration::from_millis(500);
 const ELECTION: (Duration, Duration) = (Duration::from_millis(1500), Duration::from_secs(3));
 /// How long a row may wait for a majority.
@@ -44,7 +43,7 @@ const COMMIT: Duration = Duration::from_secs(10);
 pub(crate) struct Config {
     /// This node's number in `members`.
     pub node: u64,
-    /// This node's own directory for the journal and the capture.
+    /// This node's own directory for the journal and the recording.
     pub data: PathBuf,
     /// Where the other nodes reach this one.
     pub listen: SocketAddr,
@@ -87,9 +86,9 @@ impl Config {
         fms_adapters::msb::client::check_private(&self.tls_dir.join("key.pem")).map_err(|e| e.to_string())
     }
 
-    /// This node's capture, a copy of the journal in the replay format.
-    pub(crate) fn capture(&self) -> PathBuf {
-        self.data.join("capture.json")
+    /// This node's recording of the rows the group agreed on.
+    pub(crate) fn recording(&self) -> PathBuf {
+        self.data.join("recording")
     }
 
     /// The two ends of a node's TLS 1.3: it accepts only a certificate of the group's issuer, and
@@ -135,14 +134,17 @@ pub(crate) async fn serve(
     let admit = Arc::new(admit);
     // Dropped with this future, so no connection outlives the listener.
     let mut connections = JoinSet::new();
+    let slots = Arc::new(tokio::sync::Semaphore::new(crate::connection::MAX_CONNECTIONS));
     loop {
         while connections.try_join_next().is_some() {}
+        let Ok(slot) = Arc::clone(&slots).acquire_owned().await else { return };
         let Ok((stream, peer)) = listener.accept().await else {
             tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
         };
         let (acceptor, routes, admit) = (acceptor.clone(), routes.clone(), Arc::clone(&admit));
         connections.spawn(async move {
+            let _slot = slot;
             let Ok(Ok(tls)) = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream)).await else {
                 eprintln!("{what} from {peer}: handshake refused");
                 return;
@@ -151,15 +153,11 @@ pub(crate) async fn serve(
                 eprintln!("{what} from {peer}: the certificate names no member; refused");
                 return;
             }
-            let builder = auto::Builder::new(hyper_util::rt::TokioExecutor::new());
-            let served = builder.serve_connection(TokioIo::new(tls), TowerToHyperService::new(routes));
-            match limit {
-                Some(limit) => {
-                    if !matches!(tokio::time::timeout(limit, served).await, Ok(Ok(()))) {
-                        eprintln!("{what} from {peer}: connection closed early or timed out");
-                    }
-                }
-                None => drop(served.await),
+            // Members reconnect at will; only a bounded connection is worth a line.
+            if let Err(e) = crate::connection::serve(tls, routes, limit).await
+                && limit.is_some()
+            {
+                eprintln!("{what} from {peer}: {e}");
             }
         });
     }
@@ -199,6 +197,9 @@ const ROW: &str = "fms.row";
 struct Session {
     commissioned: String,
     fmsd: String,
+    /// The recording this journal goes on from; empty for a new one.
+    #[serde(default)]
+    continues: Position,
 }
 
 #[derive(Serialize)]
@@ -256,6 +257,8 @@ pub(crate) struct Group {
     session: Session,
     /// The last record applied here.
     head: Head,
+    /// Where the journal's first row follows, once the journal says so.
+    base: Option<Position>,
     _server: JoinSet<()>,
 }
 
@@ -309,8 +312,8 @@ impl Group {
         } else if !formed {
             eprintln!("This node has no journal yet and waits for its group. Form a new group once, on one node, with --form-cluster.");
         }
-        let session = Session { commissioned, fmsd: env!("CARGO_PKG_VERSION").into() };
-        Ok(Self { node, config, session, head: Head::EMPTY, _server: served })
+        let session = Session { commissioned, fmsd: env!("CARGO_PKG_VERSION").into(), continues: Position::default() };
+        Ok(Self { node, config, session, head: Head::EMPTY, base: None, _server: served })
     }
 
     pub(crate) fn view(&self) -> View {
@@ -328,17 +331,46 @@ impl Group {
         self.node.head() == self.head
     }
 
+    /// The decision ticks recorded before this journal began; `None` until the journal is read.
+    pub(crate) fn ticks_before(&self) -> Option<u64> {
+        self.base.as_ref().map(|b| b.ticks)
+    }
+
+    /// The row a journal record holds, counted from the start of the recording.
+    fn row_at(&self, seq: u64) -> Option<u64> {
+        self.base.as_ref().map(|b| b.rows + seq - 1)
+    }
+
+    /// Pass over the records whose rows this node's recording, which stands at `position`, holds.
+    pub(crate) fn align(&mut self, position: &Position) -> Result<()> {
+        let last = self.node.head().seq;
+        if self.head != Head::EMPTY || last == 0 {
+            return Ok(());
+        }
+        self.take(&self.node.record(1)?, &position.head, position)?;
+        let held = self.base.as_ref().map_or(1, |b| position.rows - b.rows + 1);
+        if (2..=last).contains(&held) {
+            self.head = Head { seq: held, digest: self.node.record(held)?.digest() };
+        }
+        Ok(())
+    }
+
     /// Begin to lead: bind an empty journal to this commissioning, and make the members of the
     /// configuration the voters.
-    pub(crate) async fn lead(&mut self) -> Result<()> {
+    pub(crate) async fn lead(&mut self, position: &Position) -> Result<()> {
         if self.head == Head::EMPTY {
+            self.session.continues = position.clone();
             let fact = Fact::json(SESSION, &self.session)?;
             self.head = self.node.append_if_head(self.head, fact).await.map_err(lost)?;
+            self.base = Some(position.clone());
+        }
+        if self.row_at(self.head.seq) != Some(position.rows) {
+            return Err(format!("this node's recording holds {} rows, its group's journal ends at another", position.rows).into());
         }
         let voters: BTreeSet<u64> = self.node.status().voters.into_iter().collect();
         if !voters.iter().eq(self.config.members.keys()) {
             eprintln!("Changing the voters from {voters:?} to {:?}", self.config.members.keys());
-            self.node.set_voters(self.config.members.clone(), Duration::from_secs(30)).await.map_err(|e| format!("cannot change the voters: {e}"))?;
+            self.node.set_voters(self.config.members.clone(), Duration::from_secs(30)).await.map_err(lost)?;
         }
         Ok(())
     }
@@ -351,8 +383,8 @@ impl Group {
     }
 
     /// Take the next record of the journal: its row, once it is known to continue this node's
-    /// evidence.
-    pub(crate) fn take(&mut self, record: &factlog::Record, evidence: &str) -> Result<Option<Row>> {
+    /// evidence. `None` for a row its recording, which stands at `position`, already holds.
+    pub(crate) fn take(&mut self, record: &factlog::Record, evidence: &str, position: &Position) -> Result<Option<Row>> {
         let seq = record.seq();
         let row = match record.kind() {
             SESSION if seq == 1 => {
@@ -360,11 +392,19 @@ impl Group {
                 if s.commissioned != self.session.commissioned {
                     return Err("the group records another feeder model, rule set, point map or MSB than this node was given".into());
                 }
-                if s.fmsd != self.session.fmsd {
-                    return Err(format!("the group records with fmsd {}, this node is {}: one session has one version", s.fmsd, self.session.fmsd).into());
+                check_version(&s.fmsd).map_err(|e| format!("the group's journal was {e}"))?;
+                let base = s.continues;
+                if position.rows < base.rows || (position.rows == base.rows && position.head != base.head) {
+                    return Err(format!(
+                        "the group goes on from a recording of {} rows with head {}, and this node's holds {}: copy the directory `recording` from a node that has it",
+                        base.rows, base.head, position.rows
+                    )
+                    .into());
                 }
+                self.base = Some(base);
                 None
             }
+            ROW if self.row_at(seq).is_some_and(|row| row <= position.rows) => None,
             ROW if seq > 1 => {
                 let entry: Recorded<'_> = serde_json::from_slice(record.body())?;
                 if entry.after != evidence {
@@ -379,8 +419,14 @@ impl Group {
     }
 }
 
-fn lost(e: factlog::Error) -> LostLead {
-    LostLead(e.to_string())
+/// Why this node could not record. A damaged or unwritable journal is this node's own fault, not a
+/// lost lead: following again would only fail again, without naming the cause.
+fn lost(e: factlog::Error) -> Box<dyn std::error::Error> {
+    use factlog::Error as E;
+    match e {
+        E::Io { .. } | E::Poisoned | E::Broken { .. } | E::ReadOnly => format!("this node cannot write its journal: {e}").into(),
+        e => LostLead(e.to_string()).into(),
+    }
 }
 
 #[cfg(test)]

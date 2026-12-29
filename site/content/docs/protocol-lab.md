@@ -4,6 +4,7 @@ description = "Rehearse Control Measures limits and releases against a local MSB
 weight = 22
 
 [extra]
+seo_title = "Test Control Measures and OpenADR against a local MSB"
 group = "rehearse"
 +++
 
@@ -151,9 +152,9 @@ fms-lab dispatch-demo --closed-loop two-target --tls-dir roles/controller --evid
 | ems-1 · two wallboxes | C1137355923 | 7.56 kW | Refused |
 | ems-2 · one wallbox | C1137355949 | 4.20 kW | Succeeded |
 
-The simulated load applies a ceiling only after a positive final reply. On the second tick T1 reads **30.2 kW**; the engine issues a fresh limit for ems-1 and holds ems-2. The controller exits 1 because a business order was refused; a transport or evidence-write failure stops submission instead. For comparison, start a new peer with `--outcome success` and fresh filenames: both limits succeed, T1 reads **23.76 kW** and the controller exits 0.
+The simulated load applies a ceiling only after a positive final reply. On the second tick T1 reads **30.2 kW**; the engine holds ems-2 and waits before it asks ems-1 again: a refused target gets no new order until five minutes after the refused decision. The controller exits 1 because a business order was refused; a transport or evidence-write failure stops submission instead. For comparison, start a new peer with `--outcome success` and fresh filenames: both limits succeed, T1 reads **23.76 kW** and the controller exits 0.
 
-Stop the MSB and run `fmsd reconcile-ingress feeder.jsonl ingress.jsonl`. All three admissions of the mixed run reconcile, including the two later refused. Open `feeder.jsonl` in the authenticated desk: in either power-limit incident, **Feeder response** shows one transformer sample per tick. Follow a target name to its intervention, or a peer reply to its original evidence.
+Stop the MSB and run `fmsd reconcile-ingress feeder.jsonl ingress.jsonl`. Both admissions of the mixed run reconcile, including the one later refused. Open `feeder.jsonl` in the authenticated desk: in either power-limit incident, **Feeder response** shows one transformer sample per tick. Follow a target name to its intervention, or a peer reply to its original evidence.
 
 ## Review an OpenADR site cap
 

@@ -4,6 +4,7 @@ description = "Direkt- und EMS-Zuordnungen prüfen, Strang-Exporte offline nachs
 weight = 12
 
 [extra]
+seo_title = "Niederspannungsstrang in Betrieb nehmen und nachspielen"
 group = "operate"
 +++
 
@@ -19,7 +20,7 @@ fmsd example corrected --out corrected.json
 fmsd compare baseline.json corrected.json
 ```
 
-Jeder Schreibbefehl gibt den SHA-256 der erzeugten Datei aus und überschreibt keine vorhandene Datei. Der korrigierte Export ändert beide Eingänge desselben Anschluss-Messwerts von 25 auf 21 kW. `compare` endet mit 1 und zeigt auf `bay-1` bei `cycle-1`, wo sich die vorgeschlagene Begrenzung von 6,065 kW auf 4,2 kW ändert. Exit 0 heißt: Entscheidungen und Beobachtungsabdeckung stimmen überein; Exit 2 heißt: Die Eingaben sind ungültig oder nicht vergleichbar.
+Jeder Schreibbefehl gibt den SHA-256 der erzeugten Datei aus und überschreibt keine vorhandene Datei. Der korrigierte Export ändert beide Eingänge desselben Anschluss-Messwerts: Von seinen 25 kW beziehen die steuerbaren Geräte 21 und der Haushalt 4. `compare` endet mit 1 und zeigt auf `bay-1` bei `cycle-1`, wo sich die vorgeschlagene Begrenzung von 6,065 kW auf 4,2 kW ändert: Was der Haushalt bezieht, lässt sich nicht begrenzen, also geben die Geräte mehr. Exit 0 heißt: Entscheidungen und Beobachtungsabdeckung stimmen überein; Exit 2 heißt: Die Eingaben sind ungültig oder nicht vergleichbar.
 
 Setzen Sie `FMS_REVIEW_TOKEN` und öffnen Sie eine der Dateien mit `fmsd serve --bundle baseline.json --expect-sha256 DIGEST`, mit dem für diese Datei ausgegebenen Digest. Suchen Sie im Leitstand-Desk nach **bay-1**, öffnen Sie die erste Begrenzung und wählen Sie **Originalnachweis**. **Link kopieren** hält diesen Datensatz, seine Nachweisseite, den Kopf des Nachweisprotokolls und die genaue Identität des Exports fest. Zum erneuten Öffnen des Links sind dieselbe Desk-Adresse und dasselbe Nachspiel nötig.
 
@@ -72,7 +73,7 @@ Ein angemeldeter Client liest dasselbe Objekt über `GET /api/v1/replay/coverage
 
 ### Strang-Export v2 {#feeder-export-v2}
 
-Gehen Sie vom eingecheckten Beispiel `crates/fms-adapters/fixtures/mixed-feeder.json` aus. Deklarieren Sie einen Strang, einen Topologiestand, einen Zuordnungsstand, die Leistungseinheit (`kW`) und das Regelwerk (`bk6-22-300/netzorientiert/fnn-2025-03`). Geben Sie die Nennspannung des Netzes in kV und die Leitungswiderstände in Ohm an. Jeder Netzanschluss wird einem Knoten zugeordnet und deklariert seine Geräte und Steuerziele. Eine angegebene Markt-Ressourcenkennung (SR-ID) muss eindeutig sein. Ein Export umfasst bis zu 128 Anschlüsse, 256 Leitungen und 10.000 Zeilen in höchstens 8 MiB.
+Gehen Sie vom eingecheckten Beispiel `crates/fms-adapters/fixtures/mixed-feeder.json` aus. Deklarieren Sie einen Strang, einen Topologiestand, einen Zuordnungsstand, die Leistungseinheit (`kW`) und das Regelwerk (`bk6-22-300/netzorientiert/2026-12`). Geben Sie die Nennspannung des Netzes in kV und die Leitungswiderstände in Ohm an. Jeder Netzanschluss wird einem Knoten zugeordnet und deklariert seine Geräte und Steuerziele. Eine angegebene Markt-Ressourcenkennung (SR-ID) muss eindeutig sein. Ein Export umfasst bis zu 128 Anschlüsse, 256 Leitungen und 10.000 Zeilen in höchstens 8 MiB.
 
 Jede Zeile trägt eine stabile ID, den Strang und einen Eingangszeitstempel mit UTC-Versatz. Eine Messung ergänzt ihre Quelle, den Messzeitpunkt und einen Anschluss- oder Betriebsmittel-Messwert. Quelle, Messzeitpunkt und Ziel kennzeichnen zusammen genau einen Messwert; ein Gateway kann zum selben Zeitpunkt mehrere Anschlüsse und Betriebsmittel melden. Beansprucht eine zweite Zeilen-ID dieselbe Quelle, denselben Zeitpunkt und dasselbe Ziel, ist der Export mehrdeutig und der Import schlägt fehl. Ein Takt führt zu seinem Eingangszeitpunkt einen Entscheidungszyklus aus. Halten Sie die Zeilen in nicht abnehmender Eingangsreihenfolge; bei Gleichstand entscheidet die Reihenfolge in der Datei, setzen Sie einen Messwert also vor den Takt, der ihn verwenden soll. Bei einer identischen Wiederholung gilt der erste Eingang; eine wiederverwendete ID mit anderem Inhalt führt zur Zurückweisung des Exports.
 
@@ -110,7 +111,7 @@ Jedes Gerät deklariert seinen Betreiber, sein Inbetriebnahmedatum und seine Tei
 | `technical-exception` | Sowohl `cannot_control_evidence` als auch `unreasonable_retrofit_evidence`, mit Inbetriebnahme bis zum 31. Dezember 2026 |
 | `special-rights` / `non-space-thermal` | Eine `evidence`-Referenz und eine passende Gerätekategorie Ladepunkt bzw. Wärme |
 
-Deklarieren Sie für jedes Ziel die strangweit eindeutige `id`, den `mode` und die `members` (Geräte-IDs, lokal zum Anschluss). Wärmepumpen und Klimaanlagen werden vor der Prüfung der 4,2-kW-Schwelle und der Zuordnung je Betreiber zusammengefasst. Ein Direktziel umfasst eine rechtliche Einheit; ein EMS-Ziel kann mehrere umfassen. Jedes teilnahmepflichtige Mitglied, auch eines, das erst später teilnimmt, braucht genau eine Zuordnung. Dauerhaft ausgenommene Geräte und solche unterhalb der Schwelle bleiben ohne Zuordnung im Bestand. Ein Ziel darf seine zugewiesene Markt-`resource` (SR-ID) tragen; das Nachspiel verwendet lokale IDs, prüfen Sie die SR-ID daher vor dem Versand gegen die Zuordnung des Betreibers. [Anlage 1 §§ 2.4, 4.4–4.5 und 10](https://www.bundesnetzagentur.de/DE/Beschlusskammern/1_GZ/BK6-GZ/2022/BK6-22-300/Beschluss/BK6-22-300_Beschluss_Anlage1.pdf?__blob=publicationFile&v=1) · [Hinweise der Bundesnetzagentur](https://www.bundesnetzagentur.de/DE/Vportal/Energie/SteuerbareVBE/artikel.html)
+Deklarieren Sie für jedes Ziel die strangweit eindeutige `id`, den `mode` und die `members` (Geräte-IDs, lokal zum Anschluss). Wärmepumpen und Klimaanlagen werden vor der Prüfung der 4,2-kW-Schwelle und der Zuordnung je Anschluss und Betreiber zusammengefasst. Ein Direktziel umfasst eine rechtliche Einheit; ein EMS-Ziel kann mehrere umfassen. Jedes teilnahmepflichtige Mitglied, auch eines, das erst später teilnimmt, braucht genau eine Zuordnung. Dauerhaft ausgenommene Geräte und solche unterhalb der Schwelle bleiben ohne Zuordnung im Bestand. Ein Ziel darf seine zugewiesene Markt-`resource` (SR-ID) tragen; das Nachspiel verwendet lokale IDs, prüfen Sie die SR-ID daher vor dem Versand gegen die Zuordnung des Betreibers. [Anlage 1 §§ 2.4, 4.4–4.5 und 10](https://www.bundesnetzagentur.de/DE/Beschlusskammern/1_GZ/BK6-GZ/2022/BK6-22-300/Beschluss/BK6-22-300_Beschluss_Anlage1.pdf?__blob=publicationFile&v=1) · [Hinweise der Bundesnetzagentur](https://www.bundesnetzagentur.de/DE/Vportal/Energie/SteuerbareVBE/artikel.html)
 
 ## Einen korrigierten Strang-Export vergleichen {#compare-a-corrected-feeder-export}
 

@@ -1,6 +1,6 @@
 +++
 title = "Ausfallsicherheit"
-description = "fmsd monitor auf drei Knoten mit einem gemeinsamen Journal: Der Verlust eines Knotens kostet wenige Sekunden, keine Entscheidung geht verloren, kein Auftrag wird doppelt erteilt."
+description = "fmsd monitor auf drei Knoten mit einem gemeinsamen Journal: Fällt einer aus, kostet das wenige Sekunden, keine Entscheidung und keinen doppelten Auftrag."
 weight = 14
 
 [extra]
@@ -27,6 +27,7 @@ Das Journal enthält die geordneten Eingaben: Messwerte, Entscheidungstakte und 
 Das Labor erzeugt drei Knoten auf Loopback mit Identitäten für 24 Stunden. Die Gruppe braucht eine Station wie unter [Live-Telemetrie](@/docs/telemetry.de.md#follow-an-overload-in-the-lab).
 
 ```sh
+read -rs FMS_REVIEW_TOKEN && export FMS_REVIEW_TOKEN    # das Passwort für den Desk
 target/release/fms-lab cluster-identities --out nodes
 target/release/fms-lab iec104-station --port 24040 --hold-secs 600 &
 target/release/fmsd example telemetry-model --out model.json
@@ -37,7 +38,7 @@ node 2 & node 3 &
 node 1 --form-cluster
 ```
 
-Setzen Sie vorher `FMS_REVIEW_TOKEN`. Beenden Sie Knoten 1 mit Strg-C und beobachten Sie die Desks auf den Ports 8782 und 8783: Einer zeigt **Knoten 2 von 3 · führt** oder **Knoten 3 von 3 · führt**, der andere **Bereitschaft**.
+Beenden Sie Knoten 1 mit Strg-C und beobachten Sie die Desks auf den Ports 8782 und 8783: Einer zeigt **Knoten 2 von 3 · führt** oder **Knoten 3 von 3 · führt**, der andere **Bereitschaft**.
 
 ## Drei Maschinen einrichten {#set-up-three-machines}
 
@@ -59,9 +60,9 @@ Jeder Knoten erhält eine eigene `cluster.json`. Die Dateien unterscheiden sich 
 
 - **Anzahl der Knoten.** Drei Knoten überstehen den Verlust eines Knotens, fünf den von zweien. Eine gerade Anzahl wird abgelehnt, denn sie bringt eine Maschine mehr und keine Sicherheit. Stellen Sie die Knoten so auf, dass sie nicht gemeinsam ausfallen; bei zwei Standorten muss der mit der Mehrheit überleben.
 - **Identitäten.** `tls_dir` enthält `ca.pem`, `cert.pem` und `key.pem` (`chmod 600`). Verwenden Sie einen Aussteller nur für diese Gruppe. Jedes Zertifikat nennt den Host seines Knotens aus `members` und gilt für beide Richtungen von TLS 1.3. Ein Anrufer ohne Zertifikat dieses Ausstellers, das ein Mitglied nennt, wird abgewiesen.
-- **Gleiche Inbetriebnahme.** Geben Sie jedem Knoten dasselbe Modell, dieselbe Punktliste, dieselbe `--msb`-Datei und dieselbe fmsd-Version. Ein abweichender Knoten wird mit Angabe des Grundes abgelehnt. Die Uhren aller Knoten brauchen NTP.
+- **Gleiche Inbetriebnahme.** Geben Sie jedem Knoten dasselbe Modell, dieselbe Punktliste, dieselbe `--msb`-Datei und dieselbe fmsd-Version; nur deren letzte Zahl darf abweichen, damit eine Aktualisierung Knoten für Knoten geht. Ein abweichender Knoten wird mit Angabe des Grundes abgelehnt. Die Uhren aller Knoten brauchen NTP.
 - **Die Gruppe einmal bilden.** Starten Sie die anderen Knoten und dann einen Knoten mit `--form-cluster`. Danach ist die Option wirkungslos und kann in der Unit-Datei dieses einen Knotens bleiben. Geben Sie sie nie zwei Knoten.
-- **Die Aufzeichnung** ist `capture.json` im `data`-Verzeichnis jedes Knotens; `--capture` ist nicht nötig.
+- **Die Aufzeichnung** ist das Verzeichnis `recording` im `data`-Verzeichnis jedes Knotens; `--recording` ist nicht nötig. Ein Knoten, der neu startet, setzt sie fort und liest nur den Rest aus dem Journal. [Aufzeichnung](@/docs/telemetry.de.md#recording)
 
 ### Den führenden Knoten erreichen {#reach-the-leader}
 
@@ -79,12 +80,19 @@ Nur der führende Knoten liest die Station und öffnet `callback.listen` für de
 ## Eine Maschine ersetzen {#replace-a-machine}
 
 1. Halten Sie die übrigen Knoten an, tragen Sie bei jedem die neuen `members` ein und starten Sie sie wieder. Der Eintrag des verlorenen Knotens wird durch die neue Maschine unter einer **neuen Nummer** ersetzt. Verwenden Sie eine Nummer nie wieder: Das alte Journal unter ihr hat bereits abgestimmt.
-2. Starten Sie die neue Maschine mit leerem `data`-Verzeichnis und ohne `--form-cluster`. Sie erhält das Journal von den anderen.
+2. Starten Sie die neue Maschine mit leerem `data`-Verzeichnis und ohne `--form-cluster`. Sie erhält das ganze Journal von den anderen, egal wie lang es ist.
 3. Warten Sie, bis `fms_cluster_spare_nodes` wieder 1 ist.
+
+## Auf eine Version wechseln, die anders entscheidet {#renew-the-journal}
+
+Das Journal einer Gruppe gehört zu einer Art zu entscheiden. Eine Version, die anders entscheidet, lehnt es mit Angabe des Grundes ab. Geben Sie der Gruppe ein neues Journal, das ihre Aufzeichnung fortsetzt:
+
+1. Halten Sie alle Knoten mit SIGTERM an und aktualisieren Sie fmsd auf jedem. Geltende Begrenzungen bleiben in Kraft und behalten ihr Ende.
+2. Suchen Sie den Knoten mit den meisten Zeilen: Die erste Zeile seiner letzten Datei in `recording` nennt sie als `start.position.rows`. Ersetzen Sie `recording` auf den anderen Knoten durch eine Kopie dieses Verzeichnisses.
+3. Löschen Sie `journal` in jedem `data`-Verzeichnis, aber nie `recording`.
+4. Starten Sie die Knoten, diesen einen mit `--form-cluster`. Die Gruppe führt dasselbe Nachweisprotokoll weiter. Ein Knoten mit einer anderen Aufzeichnung wird mit Angabe des Grundes abgelehnt.
 
 ## Grenzen {#limits}
 
-- Eine Sitzung fasst 10.000 Zeilen oder 8 MiB, wie bei einem einzelnen Monitor. Allein die Takte füllen sie beim Standard von fünf Sekunden in weniger als 14 Stunden; Messwerte und Aufträge verkürzen das. Halten Sie für die nächste Sitzung alle Knoten an, wenn keine Begrenzung offen ist, nennen Sie neue `data`-Verzeichnisse und bilden Sie die Gruppe erneut.
-- Eine neue fmsd-Version beginnt eine neue Sitzung.
 - Steht ein führender Knoten sekundenlang still, während eine Anfrage unterwegs ist, kann diese eine Anfrage den MSB noch erreichen, nachdem ein anderer Knoten übernommen hat. Sie trägt denselben Auftrag; der MSB sieht eine Wiederholung.
 - `fmsd market` und die Webhooks von `fmsd serve` laufen auf je einem Knoten. Ihre Absender liefern nach einem Ausfall erneut.

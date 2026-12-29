@@ -4,6 +4,7 @@ description = "Den FMS-Leitstand-Desk im Container oder aus dem Quellcode starte
 weight = 1
 
 [extra]
+seo_title = "Ein § 14a-Flexibilitätsmanagementsystem lokal starten"
 group = "start"
 +++
 
@@ -55,4 +56,4 @@ fmsd example corrected --out corrected.json
 fmsd compare baseline.json corrected.json
 ```
 
-`compare` zeigt die erste geänderte Entscheidung und endet mit Exit-Code 1, weil der korrigierte Messwert des Netzanschlusses die Begrenzungen ändert. [Die geänderte Entscheidung im Desk öffnen](@/docs/feeder-replay.de.md#rehearse-a-handoff-with-the-installed-service)
+`compare` zeigt die erste geänderte Entscheidung und endet mit Exit-Code 1, weil vom korrigierten Messwert des Netzanschlusses weniger steuerbar ist und die Begrenzungen dadurch sinken. [Die geänderte Entscheidung im Desk öffnen](@/docs/feeder-replay.de.md#rehearse-a-handoff-with-the-installed-service)

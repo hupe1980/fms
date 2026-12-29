@@ -4,6 +4,7 @@ description = "Check direct and EMS assignments, replay a feeder export offline,
 weight = 12
 
 [extra]
+seo_title = "Commission a low-voltage feeder and replay § 14a limits"
 group = "operate"
 +++
 
@@ -19,7 +20,7 @@ fmsd example corrected --out corrected.json
 fmsd compare baseline.json corrected.json
 ```
 
-Each writer prints the SHA-256 of the file it created and refuses to overwrite an existing one. The corrected export changes both arrivals of the same premises reading from 25 to 21 kW. `compare` exits 1 and points to `bay-1` at `cycle-1`, where the proposed limit changes from 6.065 kW to 4.2 kW. Exit 0 means decisions and coverage agree; exit 2 means the inputs are invalid or cannot be compared.
+Each writer prints the SHA-256 of the file it created and refuses to overwrite an existing one. The corrected export changes both arrivals of the same premises reading: of its 25 kW, the controllable devices draw 21 and the household 4. `compare` exits 1 and points to `bay-1` at `cycle-1`, where the proposed limit changes from 6.065 kW to 4.2 kW: what the household draws cannot be limited, so the devices give more. Exit 0 means decisions and coverage agree; exit 2 means the inputs are invalid or cannot be compared.
 
 Set `FMS_REVIEW_TOKEN` and open either file with `fmsd serve --bundle baseline.json --expect-sha256 DIGEST`, using the digest printed for that file. Search for **bay-1**, open its first limit and select **Original evidence**. **Copy link** captures that record, its evidence page, the evidence head and the exact export identity. Reopening the link requires the same desk address and replay.
 
@@ -72,7 +73,7 @@ An authenticated client reads the same object from `GET /api/v1/replay/coverage`
 
 ### Feeder export v2
 
-Start from the checked-in example, `crates/fms-adapters/fixtures/mixed-feeder.json`. Declare one feeder, topology revision, assignment revision, power unit (`kW`) and rule set (`bk6-22-300/netzorientiert/fnn-2025-03`). Give the nominal grid voltage in kV and line resistances in ohms. Each electrical connection maps to one node and declares its devices and control targets. A market resource identifier, if given, must be unique. One export holds up to 128 connections, 256 lines and 10,000 rows in at most 8 MiB.
+Start from the checked-in example, `crates/fms-adapters/fixtures/mixed-feeder.json`. Declare one feeder, topology revision, assignment revision, power unit (`kW`) and rule set (`bk6-22-300/netzorientiert/2026-12`). Give the nominal grid voltage in kV and line resistances in ohms. Each electrical connection maps to one node and declares its devices and control targets. A market resource identifier, if given, must be unique. One export holds up to 128 connections, 256 lines and 10,000 rows in at most 8 MiB.
 
 Each row carries a stable ID, the feeder and an arrival timestamp with UTC offset. A measurement adds its source, measurement time and a connection or asset reading. Source, measurement instant and target together identify one reading; one gateway can report several connections and grid assets at the same instant. A second row ID claiming the same source, instant and target makes the export ambiguous, and the import fails. A tick runs one decision cycle at its arrival time. Keep rows in nondecreasing arrival order; file order breaks ties, so place a reading before the tick that should use it. For an identical retransmission the first arrival wins; reusing an ID with different content rejects the export.
 
@@ -110,7 +111,7 @@ Each device declares its operator, commissioning date and participation basis. E
 | `technical-exception` | Both `cannot_control_evidence` and `unreasonable_retrofit_evidence`, with commissioning by 31 December 2026 |
 | `special-rights` / `non-space-thermal` | An `evidence` reference and a matching charging-point or thermal device category |
 
-Declare each target's feeder-wide `id`, `mode` and `members` (device IDs local to the premises). Heat pumps and cooling equipment are grouped per operator before the 4.2 kW threshold and the assignment checks. A direct target covers one legal unit; an EMS target can cover several. Every qualifying member, including one that participates only later, needs exactly one route. Keep permanently exempt and below-threshold devices in the inventory without a route. A target may carry its assigned market `resource` (SR-ID); replay uses local IDs, so check the SR-ID against the operator's assignment before dispatch. [Annex 1 §§ 2.4, 4.4–4.5 and 10](https://www.bundesnetzagentur.de/DE/Beschlusskammern/1_GZ/BK6-GZ/2022/BK6-22-300/Beschluss/BK6-22-300_Beschluss_Anlage1.pdf?__blob=publicationFile&v=1) · [Bundesnetzagentur guidance](https://www.bundesnetzagentur.de/DE/Vportal/Energie/SteuerbareVBE/artikel.html)
+Declare each target's feeder-wide `id`, `mode` and `members` (device IDs local to the premises). Heat pumps and cooling equipment are grouped per connection and operator before the 4.2 kW threshold and the assignment checks. A direct target covers one legal unit; an EMS target can cover several. Every qualifying member, including one that participates only later, needs exactly one route. Keep permanently exempt and below-threshold devices in the inventory without a route. A target may carry its assigned market `resource` (SR-ID); replay uses local IDs, so check the SR-ID against the operator's assignment before dispatch. [Annex 1 §§ 2.4, 4.4–4.5 and 10](https://www.bundesnetzagentur.de/DE/Beschlusskammern/1_GZ/BK6-GZ/2022/BK6-22-300/Beschluss/BK6-22-300_Beschluss_Anlage1.pdf?__blob=publicationFile&v=1) · [Bundesnetzagentur guidance](https://www.bundesnetzagentur.de/DE/Vportal/Energie/SteuerbareVBE/artikel.html)
 
 ## Compare a corrected feeder export
 

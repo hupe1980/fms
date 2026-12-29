@@ -1,4 +1,4 @@
-//! The grid operator's side of a local flexibility market (spec 040): ask the market for a
+//! The grid operator's side of a local flexibility market: ask the market for a
 //! forecast congestion, order the cheapest flexibility that covers it, settle what was
 //! delivered. Each command reads files and prints events from the one catalogue; nothing is
 //! sent, the same files give the same documents, and no agent decides.
@@ -12,6 +12,7 @@ use flexibility::{MeasurementPoint, Power, Provenance, Rounding, Schedule, Serie
 use fms_core::{
     congestion::{self, Assessment, Demand, IspForecast},
     model::NodeId,
+    rules::RuleSet,
     units::Kw,
 };
 use jiff::{Timestamp, civil::Date};
@@ -136,7 +137,11 @@ struct ForecastIsp {
 #[serde(deny_unknown_fields)]
 struct ForecastDemand {
     kw: f64,
+    /// Its own error; the errors of different connections are taken as independent.
     sigma: f64,
+    /// The part of the error every connection shares: weather, holidays, a cheap hour.
+    #[serde(default)]
+    shared: f64,
 }
 
 #[derive(Deserialize)]
@@ -210,20 +215,22 @@ fn ask(a: &Ask) -> Result<Asked> {
             .iter()
             .map(|(id, d)| {
                 let node: &NodeId = nodes.get(id).ok_or_else(|| format!("ISP {}: connection {id} is not in the export", row.isp))?;
-                Ok(Demand { node: node.clone(), expected: Kw(d.kw), sigma: Kw(d.sigma) })
+                Ok(Demand { node: node.clone(), expected: Kw(d.kw), sigma: Kw(d.sigma), shared: Kw(d.shared) })
             })
             .collect::<Result<_>>()?;
         forecast.push(IspForecast { isp: row.isp, demand });
     }
-    let assessed = congestion::assess(&topology, asset, &forecast)?;
+    // The market comes before § 14a control, so its limit is where that control starts.
+    let limit = topology.rating(asset) * RuleSet::current().trigger;
+    let assessed = congestion::assess(&topology, asset, RuleSet::current().trigger, &forecast)?;
     // Whole watts, rounded so that the ordered change covers the excess.
     let needs: Vec<Need> = assessed
         .iter()
         .filter(|a| a.congested())
         .map(|a| Need { isp: a.isp, watts: -(a.excess.0 * 1000.0).signum() as i64 * (a.excess.0.abs() * 1000.0).ceil() as i64 })
         .collect();
-    let rating_w = (topology.rating(asset).0 * 1000.0).floor() as i64;
-    let request = market::request(header, a.expiration, rating_w, &needs)?;
+    let limit_w = (limit.0 * 1000.0).floor() as i64;
+    let request = market::request(header, a.expiration, limit_w, &needs)?;
     Ok(Asked { request, needs, assessed, asset: f.asset, at })
 }
 
@@ -246,7 +253,7 @@ fn request_event(r: &uftp::FlexRequest, source: &str, actor: &events::Actor) -> 
 /// profiles write ISPs.
 fn congested(asked: &Asked) -> Vec<Value> {
     let kw = |k: Kw| (k.0 * 1000.0).round() / 1000.0;
-    let row = |a: &Assessment| (kw(a.expected), kw(a.sigma), kw(a.rating), kw(a.excess));
+    let row = |a: &Assessment| (kw(a.expected), kw(a.sigma), kw(a.limit), kw(a.excess));
     type Row = (f64, f64, f64, f64);
     let mut spans: Vec<(u32, u32, Row)> = Vec::new();
     for a in asked.assessed.iter().filter(|a| a.congested()) {
@@ -257,8 +264,8 @@ fn congested(asked: &Asked) -> Vec<Value> {
     }
     spans
         .into_iter()
-        .map(|(start, duration, (expected, sigma, rating, excess))| {
-            json!({"start": start, "duration": duration, "expected_kw": expected, "sigma_kw": sigma, "rating_kw": rating, "excess_kw": excess})
+        .map(|(start, duration, (expected, sigma, limit, excess))| {
+            json!({"start": start, "duration": duration, "expected_kw": expected, "sigma_kw": sigma, "limit_kw": limit, "excess_kw": excess})
         })
         .collect()
 }

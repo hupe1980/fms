@@ -1,4 +1,4 @@
-//! Answer an `erasure@1` event with what fms still holds (spec 039). Reads the event first,
+//! Answer an `erasure@1` event with what fms still holds. Reads the event first,
 //! then each export and each verified evidence log; changes neither. It prints the
 //! confirmation to forward: the final one, or, while a person must act, a `pending` one with the
 //! date the final one follows by, and the actions on stderr. Run it again once they are done.

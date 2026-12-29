@@ -4,6 +4,7 @@ use crate::units::Kw;
 use jiff::SignedDuration;
 use jiff::civil::{Date, date};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// Identifies a Netzanschluss in the DSO's master data.
@@ -94,8 +95,8 @@ pub struct Device {
     /// Verified participation start for commissioned inventory, including legacy transfers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub participates_from: Option<Date>,
-    /// The device's operator (Betreiber), recorded in its eligibility evidence. It does not
-    /// split a group: Ziff. 2.4.2 groups heat pumps (and cooling units) per connection.
+    /// The device's operator (Betreiber), recorded in its eligibility evidence. Under
+    /// [`Grouping::Operator`] only the heat pumps (or cooling units) of one operator form a group.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub operator: String,
     /// Identifier, unique within the connection.
@@ -130,8 +131,19 @@ pub const SCOPE_START: Date = date(2024, 1, 1);
 /// The power above which a device — or a heat-pump or cooling group — is a SteuVE.
 pub const THRESHOLD: Kw = Kw(4.2);
 
-/// One SteuVE: a single device, or the group of heat pumps (or of cooling units) behind one
-/// connection, which counts as one (Ziff. 2.4.2).
+/// Which heat pumps (or cooling units) behind one connection count together (Ziff. 2.4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Grouping {
+    /// All of them, whoever operates them.
+    Connection,
+    /// Those of one operator: "Bei der Zusammenlegung erfolgt eine betreiberspezifische
+    /// Betrachtung", for the Mindestleistung too (BNetzA, Fragen und Antworten zu § 14a EnWG).
+    Operator,
+}
+
+/// One SteuVE: a single device, or a group of heat pumps (or of cooling units) behind one
+/// connection, which counts as one (Ziff. 2.4.2, [`Grouping`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SteuVe {
     /// Exact physical member IDs. The display label may contain punctuation from the inventory.
@@ -184,16 +196,18 @@ impl Connection {
     /// The SteuVE behind this connection on `on`.
     ///
     /// A device takes part when it is one of the four kinds, not exempt, and commissioned from
-    /// 2024 or opted in. Heat pumps form one group and cooling units another; a group whose sum
-    /// is above 4,2 kW is one SteuVE. Any other device above 4,2 kW is one SteuVE.
+    /// 2024 or opted in. Heat pumps form groups by `grouping`, and cooling units do; a group
+    /// whose sum is above 4,2 kW is one SteuVE. Any other device above 4,2 kW is one SteuVE.
     #[must_use]
-    pub fn steuve(&self, on: Date) -> Vec<SteuVe> {
+    pub fn steuve(&self, on: Date, grouping: Grouping) -> Vec<SteuVe> {
         let takes_part = |d: &&Device| d.active_from().is_some_and(|from| from <= on);
         let mut out = Vec::new();
-        // Ziff. 2.4.2: every heat pump behind the connection forms one group, every cooling unit
-        // another, whoever operates them; a group counts when its sum exceeds 4,2 kW.
-        for kind in [DeviceKind::HeatPump, DeviceKind::Cooling] {
-            let mut group: Vec<&Device> = self.devices.iter().filter(takes_part).filter(|d| d.kind == kind).collect();
+        let mut groups: BTreeMap<(DeviceKind, &str), Vec<&Device>> = BTreeMap::new();
+        for d in self.devices.iter().filter(takes_part).filter(|d| d.kind.is_thermal()) {
+            let operator = if grouping == Grouping::Operator { d.operator.trim() } else { "" };
+            groups.entry((d.kind, operator)).or_default().push(d);
+        }
+        for ((kind, _), mut group) in groups {
             group.sort_by(|a, b| a.id.cmp(&b.id));
             let nominal: Kw = group.iter().map(|d| d.nominal).sum();
             if nominal > THRESHOLD {
@@ -209,7 +223,7 @@ impl Connection {
 
     /// The summed Netzanschlussleistung of its SteuVE on `on`.
     #[must_use]
-    pub fn steuve_nominal(&self, on: Date) -> Kw {
-        self.steuve(on).iter().map(|d| d.nominal).sum()
+    pub fn steuve_nominal(&self, on: Date, grouping: Grouping) -> Kw {
+        self.steuve(on, grouping).iter().map(|d| d.nominal).sum()
     }
 }

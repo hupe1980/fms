@@ -311,7 +311,7 @@ impl PhaseTruth {
             case: FaultCase::Min,
             kinds: vec![FaultKind::PhaseNeutral],
             nodes: Some(ends.keys().copied().collect()),
-            temperature_c: 80.0,
+            temperature_c: Some(80.0),
             fault_r_ohm: fault_ohm,
             ..ShortCircuitOptions::default()
         };

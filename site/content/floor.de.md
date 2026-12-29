@@ -2,6 +2,9 @@
 title = "Mindestleistungsrechner"
 description = "Was einem Netzanschluss nach § 14a zusteht: die Mindestleistung nach BK6-22-300 Ziff. 4.5, für ein EMS oder für Direktansteuerung."
 template = "floor.html"
+
+[extra]
+seo_title = "Mindestleistung nach § 14a EnWG berechnen (BK6-22-300)"
 +++
 
 ## So wird gerechnet {#how-it-is-computed}

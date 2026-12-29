@@ -132,6 +132,10 @@ fn the_return_is_stepwise_then_a_release() {
         );
         let out = e.step(Input::Tick, at);
         if let Some(c) = commands(&out).into_iter().find(|c| c.attempt == 1) {
+            // Nobody acknowledges anything here: unanswered orders are asked again in between.
+            if c.reason.cause == Cause::Renew {
+                continue;
+            }
             assert_eq!(c.reason.cause, Cause::Restore);
             limits.push(c.limit);
         }
@@ -278,7 +282,7 @@ fn acknowledgements_retries_and_unknown() {
     let out = e.step(Input::Ack { connection: b.connection.clone(), msg: a.msg }, t(0));
     assert!(matches!(out[0], Output::IgnoredAck { .. }));
     assert_eq!(e.state_of(&b.connection), State::Commanded);
-    // b is never acknowledged: retried, then unknown — and planned as unreduced.
+    // b is never acknowledged: retried, then unknown — and its limit may still be in force.
     let mut retries = 0;
     for k in 1..=12 {
         let out = e.step(Input::Tick, t(k));
@@ -290,7 +294,7 @@ fn acknowledgements_retries_and_unknown() {
     }
     assert_eq!(retries, 2);
     assert_eq!(e.state_of(&b.connection), State::Unknown);
-    assert_eq!(e.effective_limit(&b.connection), None);
+    assert_eq!(e.possible_limit(&b.connection), Some(b.limit));
 }
 
 #[test]
@@ -299,9 +303,9 @@ fn a_lost_channel_plans_with_the_failsafe_until_it_lapses() {
     let c = conns[0].id.clone();
     e.step(Input::ChannelLost(c.clone()), t(0));
     assert_eq!(e.state_of(&c), State::Failsafe);
-    assert_eq!(e.effective_limit(&c), Some(Kw(4.2)));
+    assert_eq!(e.possible_limit(&c), Some(Kw(4.2)));
     e.step(Input::Tick, t(125));
-    assert_eq!(e.effective_limit(&c), None, "after its 2 h the EMS is no longer bound");
+    assert_eq!(e.possible_limit(&c), None, "after its 2 h the EMS is no longer bound");
     e.step(Input::ChannelRestored(c.clone()), t(130));
     assert_eq!(e.state_of(&c), State::Idle);
 }
@@ -825,14 +829,15 @@ fn band(out: &[Output]) -> Vec<&Alarm> {
 }
 
 #[test]
-fn a_low_busbar_is_said_once_and_limits_nobody() {
+fn a_low_busbar_alone_is_said_once_and_limits_nobody() {
     use fms_core::engine::BandSide;
     let (mut e, conns) = setup(4, RuleSet::current());
     e.step(busbar([230.0, 205.0, 229.0], t(0)), t(0));
     let out = measure(&mut e, &conns, 1.0, t(0));
     assert!(commands(&out).is_empty());
-    let [Alarm::VoltageBand { side: BandSide::Low, phase, estimate, .. }] = band(&out)[..] else { panic!("{out:?}") };
+    let [Alarm::VoltageBand { side: BandSide::Low, phase, estimate, busbar: bus, .. }] = band(&out)[..] else { panic!("{out:?}") };
     assert_eq!(*phase, fms_core::phases::Phase::L2);
+    assert!((bus.unwrap().0 - 205.0 / 230.0).abs() < 1e-9);
     assert!((0.87..0.8914).contains(&estimate.mean), "{estimate:?}");
 
     e.step(busbar([230.0, 205.0, 229.0], t(1)), t(1));
@@ -851,11 +856,12 @@ fn a_low_busbar_is_said_once_and_limits_nobody() {
     assert!(matches!(band(&out)[..], [Alarm::VoltageBand { side: BandSide::High, .. }]));
 }
 
+/// The editions published before December 2026 replay as they decided.
 #[test]
-fn a_busbar_reading_changes_no_decision() {
+fn under_the_earlier_editions_a_busbar_reading_changes_no_decision() {
     for volts in [195.0, 230.0, 262.0] {
         let run = |with: bool| {
-            let (mut e, conns) = setup(12, RuleSet { max_switch_share: 1.0, ..RuleSet::current() });
+            let (mut e, conns) = setup(12, RuleSet { max_switch_share: 1.0, ..RuleSet::bk6_22_300_fnn_2025_03() });
             let mut all = Vec::new();
             for m in 0..90 {
                 if with {
@@ -902,4 +908,146 @@ fn a_shared_error_moves_the_unmetered_together_and_no_meter_moves_a_neighbour() 
     e.step(Input::Measurements(vec![station]), t(0));
     let after = means(&mut e);
     assert!(after[1..].iter().all(|m| m.abs() < 0.6), "{after:?}");
+}
+
+/// Every house metered on its own, at `kw` of its index.
+fn measure_each(e: &mut Engine, conns: &[Connection], kw: impl Fn(usize) -> f64, now: Timestamp) -> Vec<Output> {
+    let each: Vec<f64> = (0..conns.len()).map(kw).collect();
+    let mut ms: Vec<Measurement> = conns
+        .iter()
+        .zip(&each)
+        .map(|(c, kw)| Measurement {
+            source: format!("smgw:{}", c.id),
+            at: now,
+            reading: Reading::Connection { connection: c.id.clone(), total: Kw(*kw), steuve: Some(Kw(*kw)) },
+        })
+        .collect();
+    ms.push(Measurement { source: "rtu:T1".into(), at: now, reading: Reading::Asset { asset: "T1".into(), total: Kw(each.iter().sum()) } });
+    let mut out = e.step(Input::Measurements(ms), now);
+    out.extend(e.step(Input::Tick, now));
+    out
+}
+
+/// Three of twelve never answer and keep drawing: the others go deeper until the station is relieved.
+#[test]
+fn silent_resources_are_no_relief_and_the_others_make_up_for_them() {
+    let (mut e, conns) = setup(12, RuleSet { max_switch_share: 1.0, ..RuleSet::current() });
+    let mut out = measure(&mut e, &conns, 11.0, t(0));
+    let mut draws = vec![11.0; 12];
+    let mut given_up = false;
+    for minute in 1..=30 {
+        for c in commands(&out).into_iter().cloned().collect::<Vec<_>>() {
+            let k = conns.iter().position(|x| x.id == c.connection).unwrap();
+            if k >= 3 {
+                draws[k] = c.limit.0;
+                e.step(Input::Ack { connection: c.connection, msg: c.msg }, t(minute));
+            }
+        }
+        out = measure_each(&mut e, &conns, |k| draws[k], t(minute));
+        given_up |= out.iter().any(|o| matches!(o, Output::Transition(x) if x.connection == conns[0].id && x.to == State::Unknown));
+    }
+    assert!(given_up, "the silence was noticed");
+    let total: f64 = draws.iter().sum();
+    assert!(total <= 86.0, "still {total:.1} kW on the station; the target is 85.5");
+    assert!(draws[3..].iter().all(|kw| (kw - draws[3]).abs() < 1e-9 && *kw >= 4.2), "{draws:?}");
+}
+
+/// Every limit was applied and every confirmation lost: the load that would come back still counts,
+/// so nothing is released into the congestion.
+#[test]
+fn an_unconfirmed_limit_still_counts_the_load_that_comes_back() {
+    let (mut e, conns) = setup(12, RuleSet { max_switch_share: 1.0, ..RuleSet::current() });
+    let first = measure(&mut e, &conns, 11.0, t(0));
+    let limit = commands(&first)[0].limit;
+    let mut given_up = false;
+    for minute in 1..=44 {
+        let out = measure_each(&mut e, &conns, |_| limit.0, t(minute));
+        assert!(!out.iter().any(|o| matches!(o, Output::Release(_))), "released at minute {minute}");
+        assert!(commands(&out).iter().all(|c| c.limit <= limit), "stepped back at minute {minute}");
+        given_up |= out.iter().any(|o| matches!(o, Output::Transition(x) if x.to == State::Unknown));
+    }
+    assert!(given_up, "the silence was noticed");
+}
+
+/// A refusal ends the limit at once; the next order to that resource waits five minutes.
+#[test]
+fn a_refusing_resource_is_not_asked_on_every_cycle() {
+    let (mut e, conns) = setup(12, RuleSet { max_switch_share: 1.0, ..RuleSet::current() });
+    let mut out = measure(&mut e, &conns, 11.0, t(0));
+    let mut asked = Vec::new();
+    for minute in 0..=11 {
+        if let Some(c) = commands(&out).into_iter().find(|c| c.connection == conns[0].id).cloned() {
+            asked.push(minute);
+            e.step(Input::Refused { connection: c.connection.clone(), msg: c.msg, why: "unable".into() }, t(minute));
+            assert_eq!(e.state_of(&c.connection), State::Idle);
+            assert_eq!(e.possible_limit(&c.connection), None);
+        }
+        out = measure_each(&mut e, &conns, |_| 11.0, t(minute + 1));
+    }
+    assert_eq!(asked, [0, 5, 10]);
+}
+
+/// A release nobody confirmed leaves its limit possible until the release is confirmed or the limit ends.
+#[test]
+fn an_unconfirmed_release_leaves_its_limit_possible() {
+    let (mut e, conns) = setup(12, RuleSet::current());
+    let (a, b) = (&conns[0].id, &conns[1].id);
+    let operate = |e: &mut Engine, c: &fms_core::model::ConnectionId, limit| {
+        e.step(Input::Operator { author: "op".into(), connection: c.clone(), limit, note: "test".into() }, t(0))
+    };
+    let mut releases = Vec::new();
+    for c in [a, b] {
+        operate(&mut e, c, Some(Kw(5.0)));
+        let out = operate(&mut e, c, None);
+        releases.push(out.iter().find_map(|o| if let Output::Release(r) = o { Some(r.msg) } else { None }).unwrap());
+        assert_eq!(e.state_of(c), State::Idle);
+        assert_eq!(e.possible_limit(c), Some(Kw(5.0)));
+    }
+    let out = e.step(Input::Ack { connection: a.clone(), msg: releases[0] }, t(1));
+    assert!(out.is_empty(), "{out:?}");
+    assert_eq!(e.possible_limit(a), None);
+    e.step(Input::Tick, t(59));
+    assert_eq!(e.possible_limit(b), Some(Kw(5.0)));
+    e.step(Input::Tick, t(60));
+    assert_eq!(e.possible_limit(b), None, "the limit's own end time passed");
+}
+
+/// An order that is refused or never leaves changes nothing at the home: the limit it was to
+/// replace still applies, is counted, stands until the next order may go, and is released.
+#[test]
+fn the_earlier_limit_survives_a_refused_replacement() {
+    let (mut e, conns) = setup(12, RuleSet { max_switch_share: 1.0, ..RuleSet::current() });
+    let id = &conns[0].id;
+    let out = measure(&mut e, &conns, 11.0, t(0));
+    let first = commands(&out)[0].clone();
+    for c in commands(&out) {
+        e.step(Input::Ack { connection: c.connection.clone(), msg: c.msg }, t(0));
+    }
+    // By hand, below the automatic limit; refused.
+    let refuse = |e: &mut Engine, minute| {
+        let out = e.step(Input::Operator { author: "op".into(), connection: id.clone(), limit: Some(Kw(5.0)), note: "test".into() }, t(minute));
+        let deeper = commands(&out)[0].msg;
+        e.step(Input::Refused { connection: id.clone(), msg: deeper, why: "unable".into() }, t(minute))
+    };
+    let out = refuse(&mut e, 1);
+    assert!(matches!(&out[0], Output::Transition(x) if x.to == State::Confirmed && x.msg == Some(first.msg)), "{out:?}");
+    assert_eq!(e.possible_limit(id), Some(first.limit));
+    // The home keeps the first limit while the others are asked for more: nothing goes to it yet.
+    let out = measure(&mut e, &conns, 8.5, t(2));
+    assert!(commands(&out).iter().all(|c| &c.connection != id), "{out:?}");
+    // An operator's release reaches it.
+    let out = e.step(Input::Operator { author: "op".into(), connection: id.clone(), limit: None, note: "test".into() }, t(3));
+    assert!(out.iter().any(|o| matches!(o, Output::Release(r) if &r.connection == id)), "{out:?}");
+
+    // An unanswered limit comes back as unanswered; one past its end does not come back.
+    let (mut e, _) = setup(12, RuleSet::current());
+    let operate =
+        |e: &mut Engine, minute| e.step(Input::Operator { author: "op".into(), connection: id.clone(), limit: Some(Kw(6.0)), note: "test".into() }, t(minute));
+    operate(&mut e, 0);
+    refuse(&mut e, 1);
+    assert_eq!((e.state_of(id), e.possible_limit(id)), (State::Unknown, Some(Kw(6.0))));
+    let out = operate(&mut e, 2);
+    let msg = commands(&out)[0].msg;
+    e.step(Input::Refused { connection: id.clone(), msg, why: "unable".into() }, t(61));
+    assert_eq!((e.state_of(id), e.possible_limit(id)), (State::Idle, None));
 }

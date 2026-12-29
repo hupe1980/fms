@@ -4,6 +4,7 @@ description = "Eigene Dienste auf den Rust-Crates von fms bauen: typisierte Clou
 weight = 42
 
 [extra]
+seo_title = "Energiedienst in Rust mit CloudEvents und Webhooks bauen"
 group = "reference"
 +++
 

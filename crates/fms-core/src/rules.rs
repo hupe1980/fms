@@ -3,7 +3,7 @@
 //! A rule set is data. A new Festlegung edition, a DSO's own parameters or the end of a
 //! transitional regime is a new value, never a branch in the engine.
 
-use crate::model::{Connection, ControlMode, DeviceKind, SteuVe, THRESHOLD};
+use crate::model::{Connection, ControlMode, DeviceKind, Grouping, SteuVe, THRESHOLD};
 use crate::units::{Kw, PerUnit};
 use jiff::civil::{Date, date};
 use jiff::{SignedDuration, ToSpan};
@@ -49,6 +49,17 @@ pub enum Selection {
     Downstream,
 }
 
+/// What a voltage at a customer's node is reckoned from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VoltageReference {
+    /// A busbar at nominal: only the drop along the feeder counts.
+    Nominal,
+    /// The busbar as the station measures it, on its lowest phase, so the band is judged on what
+    /// customers get (DIN EN 50160). Without a fresh reading of all three phases, as `Nominal`.
+    Measured,
+}
+
 /// The parameters of one regime, valid over an interval, with the source they come from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RuleSet {
@@ -72,12 +83,16 @@ pub struct RuleSet {
     /// Ziff. 4.5.2: Gleichzeitigkeitsfaktor by number of SteuVE; the last entry holds beyond.
     pub gzf: Vec<(u32, f64)>,
 
+    /// Which heat pumps and cooling units count as one SteuVE (Ziff. 2.4.2).
+    pub grouping: Grouping,
     /// Who is drawn on (Ziff. 4.3).
     pub selection: Selection,
     /// FNN Hinweis 2c: act from this share of the permissible loading or voltage drop (≥ 0,8).
     pub trigger: f64,
     /// Reductions aim at `trigger · rating · (1 − margin)`.
     pub margin: f64,
+    /// What the voltage at a node is reckoned from.
+    pub voltage_reference: VoltageReference,
     /// The lowest permitted voltage: control acts once `trigger` of the drop to it is used up.
     pub v_min: PerUnit,
     /// One-sided z-score: act only if the estimate exceeds the trigger at this confidence.
@@ -111,10 +126,10 @@ pub struct RuleSet {
 }
 
 impl RuleSet {
-    /// The netzorientierte edition new commissioning uses: [`Self::bk6_22_300_fnn_2025_03`].
+    /// The netzorientierte edition new commissioning uses: [`Self::bk6_22_300_2026_12`].
     #[must_use]
     pub fn current() -> RuleSet {
-        RuleSet::bk6_22_300_fnn_2025_03()
+        RuleSet::bk6_22_300_2026_12()
     }
 
     /// The präventive counterpart of [`Self::current`], from its first use in the Netzbereich.
@@ -123,8 +138,10 @@ impl RuleSet {
         let edition = RuleSet::current();
         let first = RuleSet::bk6_22_300_praeventiv(first_use);
         RuleSet {
-            name: "bk6-22-300/praeventiv/fnn-2025-03".into(),
-            source: format!("{}; VDE FNN Hinweis 2c v1.0 (March 2025)", first.source),
+            name: "bk6-22-300/praeventiv/2026-12".into(),
+            source: format!("{}; Ziff. 2.4.2 as BNetzA reads it; VDE FNN Hinweis 2c v1.0 (March 2025)", first.source),
+            grouping: edition.grouping,
+            voltage_reference: edition.voltage_reference,
             v_min: edition.v_min,
             ..first
         }
@@ -134,7 +151,31 @@ impl RuleSet {
     /// it was made with.
     #[must_use]
     pub fn named(name: &str) -> Option<RuleSet> {
-        [RuleSet::bk6_22_300(), RuleSet::bk6_22_300_fnn_2025_03()].into_iter().find(|r| r.name == name)
+        [RuleSet::bk6_22_300(), RuleSet::bk6_22_300_fnn_2025_03(), RuleSet::bk6_22_300_2026_12()].into_iter().find(|r| r.name == name)
+    }
+
+    /// How the rule set with this name forms its SteuVE. Every edition before December 2026
+    /// grouped per connection; an unknown name is read as the current edition.
+    #[must_use]
+    pub fn grouping_of(name: &str) -> Grouping {
+        let before = ["bk6-22-300/netzorientiert", "bk6-22-300/praeventiv", "bk6-22-300/netzorientiert/fnn-2025-03", "bk6-22-300/praeventiv/fnn-2025-03"];
+        if before.contains(&name) { Grouping::Connection } else { Grouping::Operator }
+    }
+
+    /// BK6-22-300 as fms applies it since December 2026. Heat pumps and cooling units of
+    /// different operators are different SteuVE, and voltage is judged on the measured supply
+    /// instead of the feeder's drop alone. Both follow sources in force since the preceding
+    /// edition, [`Self::bk6_22_300_fnn_2025_03`], so this one is valid from the same day.
+    #[must_use]
+    pub fn bk6_22_300_2026_12() -> RuleSet {
+        let before = RuleSet::bk6_22_300_fnn_2025_03();
+        RuleSet {
+            name: "bk6-22-300/netzorientiert/2026-12".into(),
+            source: format!("{}; BNetzA, Fragen und Antworten zu § 14a EnWG: Zusammenlegung je Betreiber", before.source),
+            grouping: Grouping::Operator,
+            voltage_reference: VoltageReference::Measured,
+            ..before
+        }
     }
 
     /// BK6-22-300 with the voltage band of FNN Hinweis 2c v1.0 (March 2025): the permitted drop
@@ -168,9 +209,11 @@ impl RuleSet {
             large_thermal: Kw(11.0),
             large_thermal_share: 0.4,
             gzf: vec![(1, 1.0), (2, 0.8), (3, 0.75), (4, 0.7), (5, 0.65), (6, 0.6), (7, 0.55), (8, 0.5), (9, 0.45)],
+            grouping: Grouping::Connection,
             selection: Selection::Netzbereich,
             trigger: 0.9,
             margin: 0.05,
+            voltage_reference: VoltageReference::Nominal,
             v_min: PerUnit(0.92),
             confidence_z: 1.645,
             accuracy_current: 0.10,
@@ -233,7 +276,9 @@ impl RuleSet {
         if self.para14a().is_none() {
             e.push("large_thermal_share and the GZF table must lie in (0, 1] (Ziff. 4.5.1, 4.5.2)".into());
         }
-        for n in 1..=12 {
+        // Every step of either table, so an entry past the twelfth device is checked too.
+        let steps: std::collections::BTreeSet<u32> = (1..=12).chain(self.gzf.iter().chain(&legal.gzf).map(|(n, _)| (*n).max(1))).collect();
+        for n in steps {
             if self.gzf(n) < legal.gzf(n) {
                 e.push(format!("GZF for {n} SteuVE is {} — below the {} of Ziff. 4.5.2", self.gzf(n), legal.gzf(n)));
             }
@@ -327,10 +372,10 @@ impl RuleSet {
             .gzf
             .iter()
             .filter(|(n, _)| *n >= 2)
-            .map(|(n, f)| Some(GzfStufe { ab: usize::try_from(*n).ok()?, faktor: decimal(*f)? }))
+            .map(|(n, f)| Some(GzfStufe { from_count: usize::try_from(*n).ok()?, factor: decimal(*f)? }))
             .collect::<Option<Vec<_>>>()?;
         Para14aConfig::try_from(Para14aParameters {
-            gueltig_ab: self.valid_from,
+            valid_from: self.valid_from,
             mindestleistung_kw: kw_decimal(self.min_per_device),
             skalierung_schwelle_kw: kw_decimal(self.large_thermal),
             skalierungsfaktor: decimal(self.large_thermal_share)?,
@@ -344,7 +389,7 @@ impl RuleSet {
     /// `None` when the connection has no SteuVE.
     #[must_use]
     pub fn floor(&self, c: &Connection, on: Date) -> Option<Floor> {
-        let steuve = c.steuve(on);
+        let steuve = c.steuve(on, self.grouping);
         if steuve.is_empty() {
             return None;
         }
@@ -362,20 +407,18 @@ impl RuleSet {
                 })
             }
             ControlMode::Ems => {
-                // Ziff. 4.5.2 by metering, over the SteuVE as fms formed them (each one Anlage
-                // of its Fallgruppe, so metering's grouping finds the same SteuVE).
+                // Ziff. 4.5.2 by metering. Each SteuVE is one operator's whole group already, so
+                // each goes in under a number of its own and is not added up again.
                 let config = self.para14a().unwrap_or_default();
-                let anlagen: Vec<Anlage> = steuve.iter().map(|d| Anlage::new(fallgruppe(d.kind), kw_decimal(d.nominal))).collect();
+                let anlagen: Vec<Anlage> = (0..).zip(&steuve).map(|(i, d)| Anlage::new(fallgruppe(d.kind), kw_decimal(d.nominal)).with_betreiber(i)).collect();
                 let total = p14a::mindestleistung_ems(&anlagen, &config).and_then(p14a::Mindestleistung::watts).map(watts_kw)?;
                 let g = self.gzf(n);
                 let rest = self.min_per_device * (f64::from(n - 1) * g);
                 let base = Kw(((total.0 - rest.0) * 1000.0).round() / 1000.0);
-                let sum = |kind: DeviceKind| -> Kw { steuve.iter().filter(|d| d.kind == kind).map(|d| d.nominal).sum() };
-                let (hp, cool) = (sum(DeviceKind::HeatPump), sum(DeviceKind::Cooling));
-                let base_txt = if hp > self.large_thermal || cool > self.large_thermal {
-                    format!("max({} · {}, {} · {})", self.large_thermal_share, hp.0, self.large_thermal_share, cool.0)
-                } else {
-                    format!("{:.1}", base.0)
+                let largest = steuve.iter().filter(|d| d.kind.is_thermal()).max_by(|a, b| a.nominal.0.total_cmp(&b.nominal.0));
+                let base_txt = match largest.filter(|l| l.nominal > self.large_thermal) {
+                    Some(l) => format!("{} · {}", self.large_thermal_share, l.nominal.0),
+                    None => format!("{:.1}", base.0),
                 };
                 Some(Floor {
                     total,

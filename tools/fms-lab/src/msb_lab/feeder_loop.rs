@@ -35,7 +35,7 @@ pub(super) fn engine(scenario: Scenario) -> Result<Engine> {
     }
     rules.release_interval = SignedDuration::from_secs(1);
     rules.max_data_age = SignedDuration::from_secs(1);
-    Ok(Engine::commissioned(Topology::new(grid)?, Commissioning::resolve(&premises)?, rules)?)
+    Ok(Engine::commissioned(Topology::new(grid)?, Commissioning::resolve(&premises, rules.grouping)?, rules)?)
 }
 
 fn measurements(at: Timestamp, loads: &[(&str, Kw, Kw)]) -> (Input, Kw) {

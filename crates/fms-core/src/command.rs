@@ -63,6 +63,15 @@ pub enum Cause {
     Operator,
 }
 
+/// The station's low-voltage busbar on one phase, as measured.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct BusbarVoltage {
+    /// The phase: the lowest of the three.
+    pub phase: crate::phases::Phase,
+    /// Its voltage to neutral, p.u. of nominal.
+    pub pu: f64,
+}
+
 /// The justification every command carries. There is no command without one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reason {
@@ -75,6 +84,9 @@ pub struct Reason {
     /// Topology node used for the voltage estimate, when recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voltage_node: Option<NodeId>,
+    /// The measured busbar the voltage was reckoned from. `None`: from a busbar at nominal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busbar: Option<BusbarVoltage>,
     /// The operating threshold (kW or p.u.).
     pub limit: f64,
     /// The estimate that justified it.

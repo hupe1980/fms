@@ -31,6 +31,8 @@ type Key = (String, String, String);
 struct State {
     file: File,
     keys: BTreeMap<Key, [u8; 32]>,
+    /// The length to cut the file back to: a failed append left something behind.
+    torn: Option<u64>,
 }
 
 /// The inbox file, held by one process.
@@ -109,7 +111,7 @@ impl Inbox {
             keys.entry(key(&sender, &event)).or_insert_with(|| digest(&event));
         }
         let file = OpenOptions::new().create(true).append(true).open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(Inbox { path: path.to_owned(), state: Mutex::new(State { file, keys }), _lock: lock })
+        Ok(Inbox { path: path.to_owned(), state: Mutex::new(State { file, keys, torn: None }), _lock: lock })
     }
 
     /// The number of events held.
@@ -133,8 +135,21 @@ impl Inbox {
         }
         let mut line = serde_json::to_vec(&json!({"received": received, "sender": sender, "event": event}))?;
         line.push(b'\n');
-        state.file.write_all(&line).map_err(|e| format!("{}: {e}", self.path.display()))?;
-        state.file.sync_data().map_err(|e| format!("{}: {e}", self.path.display()))?;
+        let failed = |e: std::io::Error| format!("{}: {e}", self.path.display());
+        let before = state.file.metadata().map_err(failed)?.len();
+        if state.torn.is_some_and(|len| state.file.set_len(len).is_ok()) {
+            state.torn = None;
+        }
+        if state.torn.is_some() {
+            return Err(format!("{}: the last append failed and could not be taken back", self.path.display()).into());
+        }
+        let written = state.file.write_all(&line).and_then(|()| state.file.sync_data());
+        if let Err(e) = written {
+            // The sender was not told 202, so nothing of this event may stay: a partial line would
+            // swallow the next event, a whole one would be stored twice.
+            state.torn = state.file.set_len(before).is_err().then_some(before);
+            return Err(failed(e).into());
+        }
         state.keys.insert(k, d);
         Ok(Stored::Accepted)
     }
@@ -177,6 +192,26 @@ mod tests {
         let kept = read(&path, "urn:x:offer")?;
         assert_eq!((kept.len(), &kept[0]), (2, &e), "the first stays");
         assert!(read(&path, "urn:x:other")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_append_is_taken_back_before_the_next_event() -> R {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("inbox.jsonl");
+        let at: jiff::Timestamp = "2026-11-30T11:00:03Z".parse()?;
+        let inbox = Inbox::open(&path)?;
+        assert_eq!(inbox.offer("p", &event("o-1", 1), at)?, Stored::Accepted);
+        // The disk takes neither the next line nor the cut that would undo it.
+        let writable = std::mem::replace(&mut inbox.state.lock().map_err(|_| "lock")?.file, File::open(&path)?);
+        assert!(inbox.offer("p", &event("o-2", 2), at).is_err() && inbox.offer("p", &event("o-2", 2), at).is_err());
+        {
+            let mut state = inbox.state.lock().map_err(|_| "lock")?;
+            state.file = writable;
+            state.file.write_all(b"{\"received\": \"2026")?;
+        }
+        assert_eq!(inbox.offer("p", &event("o-2", 2), at)?, Stored::Accepted);
+        assert_eq!(read(&path, "urn:x:offer")?.len(), 2, "no partial line between them");
         Ok(())
     }
 

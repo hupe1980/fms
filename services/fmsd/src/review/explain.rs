@@ -55,6 +55,7 @@ pub fn explain(review: &Review, incident: &Incident) -> Value {
             "quality": c.reason.estimate.quality,
             "threshold": c.reason.limit,
             "needed": c.reason.needed,
+            "busbar": c.reason.busbar,
         },
         "inputs": c.reason.inputs,
         "floor": {
@@ -187,6 +188,17 @@ fn sentences(c: &Command, seq: u64, de: bool) -> Vec<String> {
                 n(r.limit),
                 est(r.needed)
             )
+        });
+    }
+    // Where voltages are reckoned from decides who is limited, so every voltage limit says it.
+    if r.kind == CongestionKind::Voltage && r.cause != Cause::Operator {
+        out.push(match (r.busbar, de) {
+            (Some(b), true) => {
+                format!("Gerechnet von der gemessenen Sammelschiene, {} p.u. auf {}, der niedrigsten der drei Phasen.", num(b.pu, 3, true), b.phase)
+            }
+            (Some(b), false) => format!("Reckoned from the measured busbar, {} p.u. on {}, the lowest of its three phases.", num(b.pu, 3, false), b.phase),
+            (None, true) => "Gerechnet von einer Sammelschiene auf Nennspannung: gezählt ist nur der Spannungsabfall des Strangs.".into(),
+            (None, false) => "Reckoned from a busbar at nominal voltage: only the drop along the feeder counts.".into(),
         });
     }
     if let (Some(first), Some(last)) = (r.inputs.iter().map(|i| i.at).min(), r.inputs.iter().map(|i| i.at).max()) {

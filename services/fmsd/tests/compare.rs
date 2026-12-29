@@ -135,12 +135,7 @@ fn changed_limits_and_shifted_source_lines_keep_independent_locators() {
     b["rows"].as_array_mut().unwrap().insert(0, extra);
     let equal = compare(&a, &b, 0);
     assert_eq!(equal["same_evidence"], false);
-    for r in b["rows"].as_array_mut().unwrap() {
-        if r["id"] == "m-001" {
-            r["event"]["reading"]["total"] = json!(21);
-            r["event"]["reading"]["steuve"] = json!(21);
-        }
-    }
+    b["grid"]["transformer"]["rating"] = json!(17);
     let result = compare(&a, &b, 1);
     let d = &result["first_difference"];
     assert_eq!(d["tick"], 1);
@@ -150,7 +145,7 @@ fn changed_limits_and_shifted_source_lines_keep_independent_locators() {
     assert_eq!(item["id"], "bay-1");
     assert_eq!(item["changed_fields"], json!(["limit_kw"]));
     assert_eq!(item["baseline"][0]["decision"]["limit_kw"], 6.065);
-    assert_eq!(item["candidate"][0]["decision"]["limit_kw"], 4.2);
+    assert_eq!(item["candidate"][0]["decision"]["limit_kw"], 5.626, "1 kW less, of which bay-1 carries its 11 of 25 kW");
     assert_ne!(item["baseline"][0]["seq"], item["candidate"][0]["seq"]);
     assert!(item["baseline"][0]["input_rows"].as_array().unwrap().contains(&json!("m-001")));
 }
@@ -184,4 +179,36 @@ fn both_comparison_inputs_obey_the_intake_byte_limit() {
         assert!(result.stdout.is_empty());
         assert!(String::from_utf8_lossy(&result.stderr).contains(side));
     }
+}
+
+/// Constitution IV: a recording made under an earlier edition gives the evidence it always gave.
+#[test]
+fn recordings_of_an_earlier_edition_replay_byte_for_byte() {
+    for (recording, head) in [
+        (MIXED, "34f6a2282ae6ac6df5cce03435a0b00d4e532b8c528540b74ea0d20ecf3484ff"),
+        (include_str!("../fixtures/voltage-drop.json"), "25a696a98db3ab198f6f9d10352ae5434923162218f15f00fe9acf28755f8fe4"),
+        (include_str!("../fixtures/feeder-trends.json"), "da87904abcd145266500deb25f000af3ea40b360245ac8f98c67ac207a054fb9"),
+    ] {
+        let mut old: Value = serde_json::from_str(recording).unwrap();
+        old["rule_set"] = json!("bk6-22-300/netzorientiert/fnn-2025-03");
+        assert_eq!(compare(&old, &old, 0)["baseline"]["evidence_head"], head);
+    }
+}
+
+#[test]
+fn both_sides_are_decided_under_their_own_curtailment_rule() {
+    let default = mixed();
+    let mut demand = default.clone();
+    demand["curtailment"] = json!({"utopia": "demand", "version": "2026-12-demand"});
+    let report = compare(&default, &demand, 0);
+    let replayed = |export: &Value| -> Value {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("export.json");
+        fs::write(&path, export.to_string()).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_fmsd")).arg("replay-input").arg(path).output().unwrap();
+        serde_json::from_slice(&o.stdout).unwrap()
+    };
+    assert_eq!(report["baseline"]["evidence_head"], replayed(&default)["evidence_head"]);
+    assert_eq!(report["candidate"]["evidence_head"], replayed(&demand)["evidence_head"]);
+    assert_ne!(report["baseline"]["evidence_head"], report["candidate"]["evidence_head"]);
 }

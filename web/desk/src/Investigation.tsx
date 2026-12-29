@@ -2,7 +2,7 @@
 // the feeder's readings and the recorded timeline. An acknowledgement is shown as what it is,
 // a reply; only a later measurement speaks for the equipment.
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { estimate, kw, number, percent, quantity, seconds, reading as volts } from "./format";
+import { estimate, kw, number, percent, perUnit, quantity, seconds, reading as volts } from "./format";
 import { address, deskHref, Link, nodeUrl, path, useLocation } from "./navigation";
 import { type Schema, useRead } from "./read";
 import {
@@ -63,6 +63,12 @@ function recordLabel(
   if (e.type === "alarm" && e.alarm === "not-determinable")
     return words.notDeterminable(percent(e.share), percent(e.required));
   if (e.type === "alarm" && e.alarm === "determinable") return words.determinable(percent(e.share));
+  if (e.type === "alarm" && e.alarm === "voltage-band")
+    return words.voltageBand(
+      String(e.phase),
+      perUnit((e.estimate as { mean: number }).mean),
+      typeof e.busbar === "number" ? perUnit(e.busbar) : null,
+    );
   if (e.type === "command")
     return r.seq === incident.closed ? words.superseded : again ? words.retry : words.limit;
   return words.other[e.type] ?? <Said>{e.type}</Said>;

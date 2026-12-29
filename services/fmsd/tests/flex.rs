@@ -52,7 +52,7 @@ fn a_forecast_congestion_becomes_a_reproducible_request() {
     let dir = workspace();
     let first = fmsd(dir.path(), &ask("request", "2026-11-30T08:00:00Z"));
     let report = json(&first);
-    assert_eq!(report["congested"], json!([{"start": 69, "duration": 8, "expected_kw": 16.0, "sigma_kw": 2.0, "rating_kw": 18.0, "excess_kw": 1.29}]));
+    assert_eq!(report["congested"], json!([{"start": 69, "duration": 8, "expected_kw": 16.0, "sigma_kw": 2.0, "limit_kw": 16.2, "excess_kw": 3.09}]));
     let request = &report["request"];
     for (name, value) in [
         ("type", "de.fms.flex.request.sent"),
@@ -65,7 +65,11 @@ fn a_forecast_congestion_becomes_a_reproducible_request() {
     let spans: Vec<_> = request["data"]["isps"].as_array().unwrap().iter().map(|i| (i["start"].clone(), i["disposition"].clone())).collect();
     assert_eq!(spans, [(json!(1), json!("available")), (json!(69), json!("requested")), (json!(77), json!("available"))]);
     let requested = &request["data"]["isps"][1];
-    assert_eq!((&requested["min_power"], &requested["max_power"]), (&json!(-18_000), &json!(-1_290)), "at least the excess less, at most the rating");
+    assert_eq!(
+        (&requested["min_power"], &requested["max_power"]),
+        (&json!(-16_200), &json!(-3_090)),
+        "at least the excess less, at most what the asset may carry"
+    );
     named(request);
     assert_eq!(first.stdout, fmsd(dir.path(), &ask("request", "2026-11-30T08:00:00Z")).stdout, "the same files give the same request");
     let anonymous =
@@ -94,7 +98,7 @@ fn the_cheapest_options_cover_the_need_and_are_settled() {
     assert_eq!((report["shortfall"].clone(), report["skipped"].clone()), (json!([]), json!([])));
     let orders = report["orders"].as_array().unwrap();
     let picked: Vec<_> = orders.iter().map(|o| (o["data"]["option_reference"].clone(), o["data"]["activation_factor"].clone())).collect();
-    assert_eq!(picked, [(json!("heat-pumps"), json!("1")), (json!("wallboxes"), json!("0.15"))], "1000 W, then 300 of 2000 W for the 290 W left");
+    assert_eq!(picked, [(json!("heat-pumps"), json!("1")), (json!("wallboxes"), json!("0.95"))], "1000 W, then 2090 of 2200 W for the rest");
     for o in orders {
         assert_eq!(
             (o["type"].clone(), o["dataclassification"].clone(), o["causationid"].clone()),
@@ -152,7 +156,7 @@ fn what_does_not_fit_is_refused_or_skipped() {
     let report = json(&fmsd(dir.path(), &args));
     assert_eq!(report["skipped"][0]["reason"], "answers another request");
     assert_eq!(report["shortfall"].as_array().unwrap().len(), 8, "every congested ISP stays visible");
-    assert_eq!(report["shortfall"][0], json!({"isp": 69, "watts": -1290}));
+    assert_eq!(report["shortfall"][0], json!({"isp": 69, "watts": -3090}));
 
     offer["dataschema"] = json!("urn:open-utility-stack:flex-order:1");
     fs::write(dir.path().join("other.json"), serde_json::to_vec(&offer).unwrap()).unwrap();

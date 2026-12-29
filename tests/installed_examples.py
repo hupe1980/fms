@@ -50,7 +50,7 @@ def rehearse(binary, directory):
     for row in arrivals:
         reading = row["event"]["reading"]
         assert reading["steuve"] == reading["total"] == 25
-        reading.update(steuve=21, total=21)
+        reading.update(steuve=21)
     assert original == exports["corrected"]
 
     review = json.loads(run("compare", "baseline.json", "corrected.json", "--json", expected=1))

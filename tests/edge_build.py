@@ -10,7 +10,7 @@ tree = subprocess.check_output(
      "--format", "{p}|{f}", *target], cwd=root, text=True, encoding="utf-8",
 )
 # energy-api's `server` router is lab-only, except as the commissioned sender's callback
-# listener (spec 051): fmsd may carry it only together with fms-adapters' `control-measures`.
+# listener: fmsd may carry it only together with fms-adapters' `control-measures`.
 sender = any(l.startswith("fms-adapters ") and "control-measures" in l.partition("|")[2].split(",")
              for l in tree.splitlines())
 for line in tree.splitlines():

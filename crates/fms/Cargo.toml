@@ -21,8 +21,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 jiff.workspace = true
 rubo4e = { version = "0.16", default-features = false, features = ["identifiers"] }
-probcast = "0.11"
-factlog = { version = "0.8", features = ["transparency"] }
+probcast = "0.12"
+factlog = { version = "0.9", features = ["transparency"] }
 
 [lints]
 workspace = true

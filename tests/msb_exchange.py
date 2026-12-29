@@ -515,14 +515,13 @@ def check_two_targets(directory, outcome):
     assert first["total_kw"] == 35 and first["rating_kw"] == follow["rating_kw"] == 26
     commands = {r["event"]["msg"]: r["event"] for r in rows if r["event"]["type"] == "command"}
     refused = outcome == "refuse-first-target"
+    # A refused target is not asked again for five minutes.
     final = [r["event"] for r in rows if r["event"].get("stage", "").startswith("reported-")]
     terminals = [(e["connection"], e["stage"]) for e in final]
     assert terminals[:2] == [("ems-1", "reported-failure" if refused else "reported-success"), ("ems-2", "reported-success")]
     assert follow["total_kw"] == (30.2 if refused else 23.76), follow
-    assert [t["decision"]["kind"] for t in follow["targets"]] == (["limit","hold"] if refused else ["hold","hold"])
-    assert len(final) == len(commands) == (3 if refused else 2)
-    if refused:
-        assert terminals[-1] == ("ems-1", "reported-failure")
+    assert [t["decision"]["kind"] for t in follow["targets"]] == ["hold", "hold"]
+    assert len(final) == len(commands) == 2
     expected = {"ems-1": (RESOURCE, 7.56), "ems-2": ("C1137355949", 4.2)}
     admitted = {e["order_reference"]: e for e in records(replay.with_suffix(".ingress.jsonl"))}
     assert len(admitted) == len(final)

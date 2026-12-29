@@ -24,7 +24,25 @@ publication reports.
 
 α is solved each cycle against the *unconstrained* projection: the measured flow plus what every
 reduced household would draw back if released. The target is `trigger · rating · (1 − margin)`.
-When several controllers want the same household, it takes the deepest.
+The asset furthest down the feeder is solved first. What its limits already bring counts for the
+cable and the transformer above it, so homes elsewhere are drawn on only for what is still
+missing. When several controllers want the same household, it takes the deepest.
+
+## Relief that arrives {#delivered}
+
+An order is not yet a reduction. FMS compares the load it expects under its limits with the load it
+measures, for each controller:
+
+- **A household has five minutes to follow**, the time Anlage 1 Ziff. 4.2 gives an order. A reading
+  from before the order, or from those minutes, is not held against it.
+- **A limit that is not kept** raises `limit-not-kept` with the limit and the reading, once. The
+  desk lists it as *Limit not kept*. The household counts as no relief until a reading keeps its
+  limit (`limit-kept`). FMS cannot know why: a car charging past the energy manager, a wrong meter
+  assignment or a lost order look alike.
+- **Where no meter shows a single home**, the station's reading shows how much arrived in total. FMS
+  divides what is still needed by that share.
+
+What is missing is asked of the others, never below their Mindestleistung.
 
 ## The rule, named
 
@@ -55,6 +73,17 @@ than the default, every limit names it in its reason
 `trigger · rating · (1 − hysteresis)`. The last few per cent are released only with that margin
 to spare. Each step is a `restore` command, and the last is a release.
 
+After a step back, an estimate that wavers around the target moves nothing: while the asset is not
+congested, a limit deepens again only for as much of a change as easing it needed. Once the asset is
+congested, every missing 50 W counts.
+
+A limit ends with its order at the latest, and earlier when the rule set's validity, a präventiv
+budget or the household's assignment ends. When the data fails, limits run out and none is renewed;
+when it returns, the depth starts from zero.
+
+A refused order changes nothing in the home. The earlier limit stays in force until its own end, and
+the FMS counts on that one.
+
 ## No mass switching
 
 At most `max_switch_share` of a feeder's resources (default half) change state in one cycle.
@@ -72,7 +101,8 @@ asset with at least an hour of shortfall; the `beyond-14a` day shows it.
 ## Operators
 
 An operator's instruction is an input with an author and a note. It is floored like any other
-command, held until the operator releases it, and recorded.
+command, held until the operator releases it or its order ends, and recorded. Once the
+präventiv budget is used up, an instruction to limit is refused with the reason.
 
 ## Why, from the record
 

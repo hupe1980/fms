@@ -1,21 +1,21 @@
 [
   {
     "alarms": {
-      "deferred": 7
+      "deferred": 5
     },
     "below_minimum": 0,
     "commands": {
-      "relieve": 81,
-      "renew": 177,
-      "restore": 150
+      "relieve": 54,
+      "renew": 183,
+      "restore": 145
     },
     "coverage_95": 1.0,
-    "curtailed_kwh": 513.3,
+    "curtailed_kwh": 510.1,
     "date": "2026-01-15",
     "day": "cold-snap",
     "estimator_mae_kw": 0.4,
     "floor_violations": 0,
-    "head": "671786d572a78b2c528a5d1a7b8350103a2e92b8051bcf92bace28231201078e",
+    "head": "70f414fc7db6b2ba6b657a5a382de951332880c649d629a268da3ecafcef7b9d",
     "households": 96,
     "households_reduced": 54,
     "metered_share": 0.3,
@@ -24,8 +24,8 @@
       {
         "area": "NB-34117-0042",
         "completion": null,
-        "hours": 4.58,
-        "intensity_percent": 0.24,
+        "hours": 4.67,
+        "intensity_percent": 0.23,
         "measure": "keine-massnahme",
         "postcodes": [
           "34117",
@@ -35,24 +35,24 @@
         "steuve": 76
       }
     ],
-    "records": 1351,
+    "records": 1274,
     "rejected": 0,
     "releases": 54,
     "required_share": 0.3,
-    "retries": 12,
-    "rule_set": "bk6-22-300/netzorientiert/fnn-2025-03",
+    "retries": 15,
+    "rule_set": "bk6-22-300/netzorientiert/2026-12",
     "seed": 1,
     "steuve": 76,
     "title": "January cold snap: heat pumps overload the transformer",
     "truth": {
-      "hours": 4.58,
-      "intensity_percent": 0.24,
+      "hours": 4.67,
+      "intensity_percent": 0.23,
       "steuve": 76
     },
     "with": {
       "below_095_share": 0.0,
       "congested_minutes": 0.0,
-      "curtailed_kwh": 513.3,
+      "curtailed_kwh": 510.1,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.969,
       "peak_asset": "T1",
@@ -78,16 +78,16 @@
     "below_minimum": 0,
     "commands": {
       "relieve": 147,
-      "renew": 230,
+      "renew": 215,
       "restore": 267
     },
-    "coverage_95": 0.997,
-    "curtailed_kwh": 430.4,
+    "coverage_95": 1.0,
+    "curtailed_kwh": 413.3,
     "date": "2026-10-14",
     "day": "wallbox-evening",
     "estimator_mae_kw": 0.3,
     "floor_violations": 0,
-    "head": "0c62bbbb63d3106d7faa972ae3ab646d8b4c65f8e8cc8f19c26d47af2fc56b77",
+    "head": "98b81c998720527ca5e2078e6838156a3ef0c87ce91455522617742784f139e5",
     "households": 96,
     "households_reduced": 66,
     "metered_share": 0.3,
@@ -96,7 +96,7 @@
       {
         "area": "NB-34117-0042",
         "completion": null,
-        "hours": 4.67,
+        "hours": 4.75,
         "intensity_percent": 0.24,
         "measure": "keine-massnahme",
         "postcodes": [
@@ -107,24 +107,24 @@
         "steuve": 91
       }
     ],
-    "records": 2098,
+    "records": 2047,
     "rejected": 0,
     "releases": 66,
     "required_share": 0.15,
-    "retries": 32,
-    "rule_set": "bk6-22-300/netzorientiert/fnn-2025-03",
+    "retries": 19,
+    "rule_set": "bk6-22-300/netzorientiert/2026-12",
     "seed": 1,
     "steuve": 91,
     "title": "October evening: a new estate plugs in its cars",
     "truth": {
-      "hours": 4.67,
+      "hours": 4.75,
       "intensity_percent": 0.24,
       "steuve": 91
     },
     "with": {
-      "below_095_share": 0.0003,
+      "below_095_share": 0.0005,
       "congested_minutes": 0.0,
-      "curtailed_kwh": 430.4,
+      "curtailed_kwh": 413.3,
       "ev_unserved_kwh": 0.0,
       "min_voltage": 0.944,
       "peak_asset": "L4-01",
@@ -141,7 +141,7 @@
       "peak_loading_percent": 112.9,
       "voltage_band_share": 0.0
     },
-    "worst_household_kwh": 23.6
+    "worst_household_kwh": 23.3
   },
   {
     "alarms": {},
@@ -204,7 +204,7 @@
     "releases": 0,
     "required_share": 0.15,
     "retries": 0,
-    "rule_set": "bk6-22-300/netzorientiert/fnn-2025-03",
+    "rule_set": "bk6-22-300/netzorientiert/2026-12",
     "seed": 1,
     "steuve": 91,
     "title": "October evening: the estate's cars charge on one phase",
@@ -256,7 +256,7 @@
     "releases": 0,
     "required_share": 0.3,
     "retries": 0,
-    "rule_set": "bk6-22-300/netzorientiert/fnn-2025-03",
+    "rule_set": "bk6-22-300/netzorientiert/2026-12",
     "seed": 1,
     "steuve": 57,
     "title": "Midsummer noon: plenty of PV, no reason to act",
@@ -308,7 +308,7 @@
     "releases": 0,
     "required_share": 0.3,
     "retries": 0,
-    "rule_set": "bk6-22-300/netzorientiert/fnn-2025-03",
+    "rule_set": "bk6-22-300/netzorientiert/2026-12",
     "seed": 1,
     "steuve": 57,
     "title": "Midsummer noon: a voltage dip trips every inverter",
@@ -355,7 +355,7 @@
     "day": "channel-outage",
     "estimator_mae_kw": 0.4,
     "floor_violations": 0,
-    "head": "5e7ad04bae900ad3b2f7314c1724d7fbf550e35195b78b789bae9fea542322e4",
+    "head": "9cd17366f5bd976288d6c6175b0b35ea88c86efb3f96e6171be8a30e676e714e",
     "households": 96,
     "households_reduced": 54,
     "metered_share": 0.3,
@@ -380,7 +380,7 @@
     "releases": 54,
     "required_share": 0.3,
     "retries": 9,
-    "rule_set": "bk6-22-300/netzorientiert/fnn-2025-03",
+    "rule_set": "bk6-22-300/netzorientiert/2026-12",
     "seed": 1,
     "steuve": 76,
     "title": "Cold snap with a lost CLS channel on branch 2",
@@ -437,7 +437,7 @@
     "releases": 0,
     "required_share": 0.3,
     "retries": 0,
-    "rule_set": "bk6-22-300/netzorientiert/fnn-2025-03",
+    "rule_set": "bk6-22-300/netzorientiert/2026-12",
     "seed": 1,
     "steuve": 62,
     "title": "A mild evening and a sensor that lies",
@@ -484,9 +484,9 @@
     "curtailed_kwh": 888.1,
     "date": "2026-01-21",
     "day": "beyond-14a",
-    "estimator_mae_kw": 0.7,
+    "estimator_mae_kw": 0.6,
     "floor_violations": 0,
-    "head": "0f22b391648c8d40a7675ac5d481e0a7bc3f0aaa76ea8bbaab69f57e9da6e314",
+    "head": "881787e16ff68f988716b6e0c627b1c5600eda03b635858d25ef1b131e6596c4",
     "households": 96,
     "households_reduced": 73,
     "metered_share": 0.3,
@@ -511,7 +511,7 @@
     "releases": 73,
     "required_share": 0.3,
     "retries": 27,
-    "rule_set": "bk6-22-300/netzorientiert/fnn-2025-03",
+    "rule_set": "bk6-22-300/netzorientiert/2026-12",
     "seed": 1,
     "steuve": 109,
     "title": "Deep frost on a dense estate: more than § 14a can give",
@@ -565,7 +565,7 @@
     "releases": 0,
     "required_share": 0.7,
     "retries": 0,
-    "rule_set": "bk6-22-300/netzorientiert/fnn-2025-03",
+    "rule_set": "bk6-22-300/netzorientiert/2026-12",
     "seed": 1,
     "steuve": 76,
     "title": "Cold snap with a dark Ortsnetzstation: the grid state is not determinable",
@@ -602,17 +602,17 @@
     },
     "below_minimum": 0,
     "commands": {
-      "plan": 54,
+      "plan": 79,
       "renew": 67,
-      "restore": 133
+      "restore": 141
     },
-    "coverage_95": 0.882,
-    "curtailed_kwh": 276.6,
+    "coverage_95": 0.92,
+    "curtailed_kwh": 279.8,
     "date": "2026-01-15",
     "day": "blind-feeder",
-    "estimator_mae_kw": 18.1,
+    "estimator_mae_kw": 16.4,
     "floor_violations": 0,
-    "head": "9c1d89fbae8ca3e69548efe2e7b70b387ea016bd6480de72a04953db0b536607",
+    "head": "63f5f35bd10131f845792240340ccc44aa99a2a1c0cdfe9449bb86d6e3728068",
     "households": 96,
     "households_reduced": 54,
     "metered_share": 0.0,
@@ -632,12 +632,12 @@
         "steuve": 76
       }
     ],
-    "records": 886,
+    "records": 933,
     "rejected": 0,
-    "releases": 54,
+    "releases": 3,
     "required_share": 0.7,
     "retries": 14,
-    "rule_set": "bk6-22-300/praeventiv/fnn-2025-03",
+    "rule_set": "bk6-22-300/praeventiv/2026-12",
     "seed": 1,
     "steuve": 76,
     "title": "Cold snap on a feeder without measurement: präventive Steuerung",
@@ -649,11 +649,11 @@
     "with": {
       "below_095_share": 0.0,
       "congested_minutes": 65.0,
-      "curtailed_kwh": 276.6,
+      "curtailed_kwh": 279.8,
       "ev_unserved_kwh": 0.0,
-      "min_voltage": 0.964,
+      "min_voltage": 0.963,
       "peak_asset": "T1",
-      "peak_loading_percent": 130.5,
+      "peak_loading_percent": 131.1,
       "voltage_band_share": 0.0
     },
     "without": {
@@ -666,6 +666,6 @@
       "peak_loading_percent": 126.0,
       "voltage_band_share": 0.0
     },
-    "worst_household_kwh": 19.8
+    "worst_household_kwh": 20.0
   }
 ]

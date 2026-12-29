@@ -4,6 +4,7 @@ description = "fms- und fmsd-Befehle für Simulation, Nachweis, Berichtswesen, S
 weight = 40
 
 [extra]
+seo_title = "Befehlsreferenz für fms und fmsd"
 group = "reference"
 +++
 
@@ -48,15 +49,15 @@ group = "reference"
 | `fmsd example baseline --out NEW.json` | Ein mitgeliefertes Beispiel in eine neue Datei schreiben. `fmsd example --help` listet sie auf. |
 | `fmsd import-cim --model FILE --bindings FILE` | Vorschau eines radialen Strangs aus CGMES 3.0. `--locations GL.xml` platziert die Betriebsmittel auf der Karte des Desks, `--out NEW.json` schreibt das Strangmodell. |
 | `fmsd commission BUNDLE --on YYYY-MM-DD` | Den Bestand eines Strangs prüfen und die Mindestleistung jedes Ziels für ein Berliner Kalenderdatum zeigen. |
-| `fmsd monitor --model FILE --map FILE --station ADDR --capture NEW.json` | IEC-104-Messwerte empfangen und Entscheidungen im Schattenbetrieb aufzeichnen. `--tls-dir DIR` für IEC 62351-3, `--msb FILE`, um Begrenzungen an einen in Betrieb genommenen MSB zu senden. [An einen MSB senden](@/docs/telemetry.de.md#send-limits-to-a-commissioned-msb) |
-| `fmsd monitor … --cluster FILE` | Ein Journal mit mindestens zwei weiteren Knoten teilen, sodass der Verlust eines Knotens nur Sekunden kostet. `--form-cluster` bildet die Gruppe, einmal, auf einem Knoten; `--capture` ist nicht nötig. [Ausfallsicherheit](@/docs/failover.de.md) |
-| `fmsd replay-input BUNDLE --evidence NEW.jsonl` | Die Entscheidungen reproduzieren und einen JSON-Bericht ausgeben. |
+| `fmsd monitor --model FILE --map FILE --station ADDR --recording DIR` | IEC-104-Messwerte empfangen, entscheiden und aufzeichnen, solange der Monitor läuft; nach einem Neustart die Aufzeichnung fortsetzen. [Aufzeichnung](@/docs/telemetry.de.md#recording). `--tls-dir DIR` für IEC 62351-3, `--msb FILE`, um Begrenzungen an einen in Betrieb genommenen MSB zu senden. [An einen MSB senden](@/docs/telemetry.de.md#send-limits-to-a-commissioned-msb) |
+| `fmsd monitor … --cluster FILE` | Ein Journal mit mindestens zwei weiteren Knoten teilen, sodass der Verlust eines Knotens nur Sekunden kostet. `--form-cluster` bildet die Gruppe, einmal, auf einem Knoten; `--recording` ist nicht nötig. [Ausfallsicherheit](@/docs/failover.de.md) |
+| `fmsd replay-input BUNDLE --evidence NEW.jsonl` | Die Entscheidungen eines Exports oder eines Aufzeichnungsverzeichnisses reproduzieren und einen JSON-Bericht ausgeben. `--since ZEITPUNKT` beginnt eine Aufzeichnung dort. |
 | `fmsd compare BASELINE CANDIDATE --json` | Die erste geänderte Entscheidung oder Beobachtung finden. Exit-Code 0 bedeutet gleich, 1 einen wesentlichen Unterschied, 2 ungültige oder nicht vergleichbare Eingaben. |
 | `fmsd shadow LOG` | Ein Protokoll prüfen und seine Dispatch-Datensätze als JSON Lines ausgeben. |
 | `fmsd reconcile-ingress LOG TRANSCRIPT --json` | Aufträge mit den Annahmen beim Empfänger abgleichen. Exit-Code 0 bedeutet abgeglichen, 1 eine Abweichung, 2 ungültige Eingaben. |
 | `fmsd market --register FILE --parties FILE --tls-dir DIR --listen ADDR --inbox FILE` | Das Register an hinterlegte Zertifikate ausliefern und die signierten Angebote und Prognosen der Aggregatoren in den Posteingang übernehmen. [Marktdienst](@/docs/flexibility-market.de.md#run-the-market-service) |
 | `fmsd flex request BUNDLE --forecast FILE --expiration TIME` | Eine Engpassprognose für den Folgetag bewerten und das `flex-request@1`-Ereignis ausgeben, oder nichts, wenn keine Anfrage nötig ist. |
-| `fmsd flex order BUNDLE --forecast FILE --expiration TIME --inbox FILE` | Die günstigsten Angebote aus dem Posteingang (oder `--offer FILE`, wiederholt) beauftragen, die den Bedarf decken; die `flex-order@1`-Ereignisse, die Unterdeckung und die übergangenen Angebote ausgeben. |
+| `fmsd flex order BUNDLE --forecast FILE --expiration TIME --inbox FILE` | Angebote aus dem Posteingang (oder `--offer FILE`, wiederholt) vom günstigsten an beauftragen, bis der Bedarf gedeckt ist; die `flex-order@1`-Ereignisse, die Unterdeckung und die übergangenen Angebote ausgeben. |
 | `fmsd flex settle --order FILE --inbox FILE --actual FILE` | Einen Auftrag mit D-Prognose gegen die empfangenen `flex-prognosis@1`-Ereignisse (oder `--prognosis EVENT`, wiederholt) abrechnen und das `flex-settlement@1`-Ereignis ausgeben. `--d-prognosis FILE` ersetzt die Ereignisse im Labor. |
 | `fmsd erasure EVENT --export FILE --evidence FILE` | Ein `erasure@1`-Ereignis beantworten. Exit-Code 0 mit der endgültigen Bestätigung, 3 mit einer `pending`-Antwort, solange ein Export den Netzanschluss noch enthält. [Löschanfrage beantworten](@/docs/operator.de.md#answer-an-erasure) |
 | `fmsd probe [ADDR]` | Exit-Code 0, wenn der Ops-Listener unter ADDR (Standard `127.0.0.1:9464`) bereit ist: ein Healthcheck für Container. |

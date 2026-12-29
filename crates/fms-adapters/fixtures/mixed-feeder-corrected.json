@@ -4,7 +4,7 @@
   "topology_revision": "north-v1",
   "assignments_revision": "mixed-v1",
   "power_unit": "kW",
-  "rule_set": "bk6-22-300/netzorientiert/fnn-2025-03",
+  "rule_set": "bk6-22-300/netzorientiert/2026-12",
   "grid": {
     "v_nom_kv": 0.4,
     "transformer": {
@@ -85,7 +85,7 @@
         "reading": {
           "kind": "connection",
           "connection": "H1",
-          "total": 21,
+          "total": 25,
           "steuve": 21
         }
       }
@@ -116,7 +116,7 @@
         "reading": {
           "kind": "connection",
           "connection": "H1",
-          "total": 21,
+          "total": 25,
           "steuve": 21
         }
       }

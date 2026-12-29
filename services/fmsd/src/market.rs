@@ -1,4 +1,4 @@
-//! `fmsd market` (spec 044, after 041): the grid operator's one listener for its market
+//! `fmsd market`: the grid operator's one listener for its market
 //! partners, TLS 1.3 only.
 //!
 //! - `GET /api/v1/flex/register` serves `flex-register@1` to a pinned client certificate: a
@@ -6,7 +6,7 @@
 //!   certificate the answer is 401, with one of the issuer that is not pinned 403; a foreign
 //!   issuer's certificate fails the handshake.
 //! - `POST /api/v1/events` takes the aggregators' `flex-offer@1` and `flex-prognosis@1`
-//!   CloudEvents, signed with Standard Webhooks (G8). The provider whose secret verifies is the
+//!   CloudEvents, signed with Standard Webhooks. The provider whose secret verifies is the
 //!   sender; the document must come from its UFTP domain. Accepted events go to the
 //!   [inbox], deduplicated on (sender, `source`, `id`). Nothing is ordered because
 //!   an event arrived: ordering stays the planner's command.
@@ -23,7 +23,6 @@ use axum::{
 };
 use clap::Args;
 use fms_service::webhook::{self, Keys};
-use hyper_util::{rt::TokioIo, server::conn::auto, service::TowerToHyperService};
 use prometheus_client::{
     encoding::EncodeLabelSet,
     metrics::{counter::Counter, family::Family, gauge::Gauge},
@@ -40,7 +39,6 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// The largest event body accepted.
 const MAX_EVENT_BYTES: usize = 1024 * 1024;
-/// Standard Webhooks' tolerance, either way of fms's clock.
 /// Where each problem `type` is explained.
 const PROBLEMS: &str = "https://hupe1980.github.io/fms/docs/problems/";
 /// Every problem code this service answers with; each has a section on the problems page.
@@ -322,15 +320,26 @@ pub(super) async fn serve(mut o: Options) -> Result<()> {
     let stop = crate::ops::shutdown();
     tokio::pin!(stop);
     let mut open = tokio::task::JoinSet::new();
+    let slots = Arc::new(tokio::sync::Semaphore::new(crate::connection::MAX_CONNECTIONS));
     loop {
-        let (stream, peer) = tokio::select! {
+        let accepted = tokio::select! {
             () = &mut stop => break,
-            accepted = listener.accept() => accepted?,
+            accepted = async {
+                let slot = Arc::clone(&slots).acquire_owned().await;
+                (slot, listener.accept().await)
+            } => accepted,
+        };
+        let (Ok(slot), Ok((stream, peer))) = accepted else {
+            // Out of file descriptors, for example: it passes when a connection closes.
+            eprintln!("market: a connection could not be accepted; trying again");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            continue;
         };
         while open.try_join_next().is_some() {}
         let (acceptor, pins, ops, connections, routes) = (acceptor.clone(), Arc::clone(&pins), Arc::clone(&ops), connections.clone(), routes.clone());
         let count = move |outcome| connections.get_or_create(&Outcome { outcome }).inc();
         open.spawn(async move {
+            let _slot = slot;
             let Ok(Ok(tls)) = tokio::time::timeout(std::time::Duration::from_secs(10), acceptor.accept(stream)).await else {
                 count("handshake-refused");
                 eprintln!("market: {peer}: handshake refused");
@@ -351,8 +360,7 @@ pub(super) async fn serve(mut o: Options) -> Result<()> {
                 .layer(Extension(who))
                 .layer(axum::middleware::from_fn(crate::review::trace_context))
                 .layer(axum::middleware::from_fn_with_state(ops, crate::ops::track));
-            let served = auto::Builder::new(hyper_util::rt::TokioExecutor::new()).serve_connection(TokioIo::new(tls), TowerToHyperService::new(app)).await;
-            if let Err(e) = served {
+            if let Err(e) = crate::connection::serve(tls, app, Some(std::time::Duration::from_secs(60))).await {
                 eprintln!("market: {peer}: {e}");
             }
         });

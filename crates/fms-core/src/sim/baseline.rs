@@ -82,7 +82,7 @@ impl Comparison {
     #[must_use]
     pub fn cost_per_minute(&self, o: &Outcome) -> Option<f64> {
         let avoided = self.none.congested_minutes - o.congested_minutes;
-        (avoided > 0.0).then(|| o.curtailed_kwh / avoided)
+        (avoided > 0.0).then_some(o.curtailed_kwh / avoided)
     }
 }
 

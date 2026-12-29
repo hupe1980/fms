@@ -30,6 +30,11 @@ Ein Messwert am Anfang eines Abgangs enthält die Verluste von allem, was dahint
 vorhergesagten Verluste werden abgezogen, bevor der Wert die Lasten aktualisiert, damit sie nicht
 doppelt zählen.
 
+Die eigenen Begrenzungen sind Teil der Schätzung. Ein Profil kennt sie nicht, und ein Zählerwert
+kennt die nicht, die nach ihm kamen. Was sie wegnehmen, wird abgezogen, mit seiner Unsicherheit,
+solange ein Haushalt noch reagieren kann. So gilt ein Stationswert nach einem Auftrag nicht als
+Fehler.
+
 Lastflüsse und Spannungen sind linear in den Lasten: Ein Kabel trägt alles, was hinter ihm liegt,
 und die Spannung fällt entlang des Pfads um `R · P / V²`. Mittelwert und Standardabweichung
 folgen daher exakt aus der A-posteriori-Verteilung. Ein Term zweiter Ordnung ergänzt die
@@ -57,7 +62,9 @@ mittlere Fehler der Transformatorschätzung bei 0,2–1,3 kW auf einem 400-kVA-T
 das ausgewiesene 95-%-Intervall enthält die Wahrheit in mindestens 98 % der Zyklen; ein Test
 schlägt fehl, wenn es weniger als 95 % abdeckt. Gemessen an den FNN-Schranken liegt das
 99. Perzentil des Stromfehlers bei 4–6 % des Bemessungswerts und des Spannungsfehlers bei
-0,2–0,3 % von U<sub>n</sub> ([Benchmarks](@/docs/benchmark.de.md)).
+0,2–0,3 % von U<sub>n</sub> ([Benchmarks](@/docs/benchmark.de.md)). Der Spannungswert gilt für einen
+symmetrischen Strang mit richtigen Leitungsdaten; an gemessenen Häusern ist der Fehler größer
+([Gemessene Haushalte](@/docs/benchmark.de.md#measured-households)).
 
 ## Ermittelt oder nicht {#determined-or-not}
 
@@ -93,10 +100,17 @@ den ±10 % um 230 V, die EN 50160 zulässt. Liegt ein Knoten mit 95 % Sicherheit
 Desk eine offene Meldung. Sie schließt, sobald alle Knoten wieder 1 % innerhalb liegen. Ein Wert unter
 115 V oder über 345 V wird zurückgewiesen.
 
-**Keine Begrenzung stützt sich darauf.** Spannungsbedingte Begrenzungen folgen dem Abfall entlang des
-Strangs ab einer Sammelschiene mit Nennspannung, wie das Regelwerk ihn festlegt, ob die Station ihre
-Spannung misst oder nicht. Eine niedrige Sammelschiene kann vom Mittelspannungsnetz oder vom
-Stufensteller kommen; Kunden zu begrenzen wäre darauf die falsche Antwort.
+**Begrenzungen gehen vom selben Messwert aus.** Eine Station bei 1,02 p.u. hat Spielraum, den eine
+angenommene Nennspannung verdeckt; eine bei 0,98 p.u. erreicht ihre Grenze früher. Drei Regeln gelten:
+
+- **Alle drei Leiter, aktuell gemessen.** Der niedrigste entscheidet. Fehlen sie, rechnet das FMS mit
+  Nennspannung, und die Begründung jeder Begrenzung sagt, welche von beiden galt.
+- **Kunden stehen nur für ihren eigenen Strang ein.** Liegt schon die Sammelschiene bei 0,91 p.u. oder
+  darunter, sind das Mittelspannungsnetz oder der Stufensteller die Ursache. Dann zählt nur der
+  Abfall im Strang, und die Meldung verweist auf die Station.
+- **Ein ausgefallener Messwert ändert nichts.** Geltende Begrenzungen bleiben und laufen bis zu ihrem
+  Ende. Keine wird geändert oder verlängert, bis der Messwert zurück ist oder sie abgelaufen sind.
+
 [Einen Sammelschienenpunkt anbinden](@/docs/telemetry.de.md#commission-a-source)
 
 ## Wenn alle Profile zugleich irren {#shared-error}
@@ -111,9 +125,11 @@ gemessenes Dach korrigiert nie ein anderes. Ohne die Angabe gelten die Fehler al
 
 Ein Smart Meter ist die einzige direkte Beobachtung seines Anschlusses; es gibt nichts
 Redundantes, gegen das er sich prüfen ließe. Er wird stattdessen auf Plausibilität geprüft:
-endlich, höchstens 1,1 × seiner Absicherung, und sein SteuVE-Anteil schlüssig. Ein Messwert der
-Ortsnetzstation *ist* redundant: Überschreitet seine normierte Innovation gegenüber allem anderen
-5 σ, wird er vor der Verwendung zurückgewiesen. Wird er in zwei Zyklen zurückgewiesen, ohne dass
+endlich, höchstens 1,1 × seiner Absicherung, und sein SteuVE-Anteil nicht größer als das
+Installierte. Messwerte der Ortsnetzstation *sind* redundant: Sie werden gemeinsam gegen alles andere
+geprüft, und solange einer mehr als 5 σ abweicht, wird der mit der größten Abweichung vor der
+Verwendung zurückgewiesen. Widersprechen sich zwei und nichts zeigt, welcher falsch ist, entfallen
+beide. Wird er in zwei Zyklen zurückgewiesen, ohne dass
 dazwischen ein Wert angenommen wurde, fordert ein Alarm `inconsistent` dazu auf, nachzusehen; der
 nächste angenommene Wert schließt ihn. An `lying-sensor` ist der
 Transformatorwert um 80 % zu hoch gefälscht und ein Zähler meldet 120 kW: Beide werden

@@ -24,7 +24,7 @@ Der Desk spricht Deutsch, und Englisch, wenn der Browser es verlangt. `?lang=de`
 Adresse legt es fest. Er folgt den Systemeinstellungen für hell, dunkel und hohen Kontrast. Was der
 Dienst aufgezeichnet hat, etwa Gründe und Diagnosen, steht dort, wie es geschrieben wurde.
 
-![Die Netzübersicht Riverside im dunklen Design: Netzzustand ermittelbar, das Schema des Strangs und der Messverlauf des Transformators.](../../../images/operator-desk-dark.png)
+![Der Vorfall am Anschluss H304c im dunklen Design: seine geschützte Mindestleistung von 7,56 kW und der verknüpfte Bestätigungsdatensatz.](../../../images/operator-desk-dark.png)
 
 ## Messverlauf prüfen {#inspect-a-measurement-trend}
 
@@ -134,6 +134,10 @@ Das Skript liest das öffentliche Netz `1-LV-urban6--0-no_sw` lokal ein: 7 Abgä
 
 Jede Zahl wird aus dem Datensatz übernommen, nichts wird neu berechnet. Wurde ein Vorfall nicht mit einer Begrenzung eröffnet, sagt die Erklärung das.
 
+### Wenn eine Begrenzung nicht eingehalten wird {#limit-not-kept}
+
+**Begrenzung nicht eingehalten** öffnet sich, wenn der eigene Zähler eines Anschlusses nach fünf Minuten noch mehr als die Begrenzung zeigt. Der Vorfall nennt Begrenzung und Messwert und bleibt offen, bis ein Messwert die Begrenzung einhält. FMS verlangt das Fehlende von den anderen Haushalten. Prüfen Sie der Reihe nach: Hat der MSB den Auftrag bestätigt, gehört der Zähler zu diesem Ziel, und steuert der Energiemanager das Gerät, das gerade bezieht? [Wie FMS Entlastung zählt](@/docs/decision.de.md#delivered)
+
 REST-Clients lesen dieselbe Erklärung unter `GET /api/v1/incidents/{id}/explanation`; MCP-Clients rufen `explain_limit` mit `{"incident": "<id>"}` auf (Stufe `read`). Das JSON enthält die strukturierten Felder und den Text als deutsche (`de`) und englische (`en`) Sätze. Es liegt hinter derselben Zugangsprüfung wie die Vorfalldetails; ein unbekannter Vorfall ergibt 404.
 
 ## Leitstelle oder KI-Client anbinden {#integrate-a-control-room-or-ai-client}
@@ -184,7 +188,7 @@ fms hält Netzanschlüsse, keine Personen. Es gleicht die Referenzen per ID mit 
 | nur ältere Datensätze | 0 | `anonymised` |
 | nichts | 0 | `none-held` |
 
-Das Nachweisprotokoll ist hashverkettet und bleibt unverändert. Die Löschung entfernt die Zuordnung, nicht den Datensatz: Sobald kein Export eine Anschluss-ID mehr mit ihrem Netzanschluss, Gebiet und ihrer Postleitzahl verbindet, nennt das Protokoll einen Anschluss, den fms niemandem mehr zuordnen kann. Leiten Sie `confirmation.json`, ein CloudEvent `de.fms.erasure.confirmed` mit der Einstufung `confidential` / `GDPR` / `standard`, an das `confirm_to` der Löschanfrage weiter. Leiten Sie eine `pending`-Antwort sofort weiter, entfernen Sie den Netzanschluss aus dem Export und führen Sie den Befehl für die endgültige Antwort erneut aus.
+Das Nachweisprotokoll ist hashverkettet und bleibt unverändert. Die Löschung entfernt die Zuordnung, nicht den Datensatz: Sobald kein Export eine Anschluss-ID mehr mit ihrem Netzanschluss, Gebiet und ihrer Postleitzahl verbindet, nennt das Protokoll einen Anschluss, den fms niemandem mehr zuordnen kann. Ob das im Sinne der DSGVO anonym ist, hängt davon ab, wer die Zuordnung sonst noch hat, in der Regel der Messstellenbetreiber. Ob `anonymised` das richtige Wort zum Weiterleiten ist, entscheiden die Datenschutzverantwortlichen Ihres Hauses. Leiten Sie `confirmation.json`, ein CloudEvent `de.fms.erasure.confirmed` mit der Einstufung `confidential` / `GDPR` / `standard`, an das `confirm_to` der Löschanfrage weiter. Leiten Sie eine `pending`-Antwort sofort weiter, entfernen Sie den Netzanschluss aus dem Export und führen Sie den Befehl für die endgültige Antwort erneut aus.
 
 ## fmsd aus dem Image betreiben {#run-fmsd-from-the-image}
 
@@ -228,8 +232,8 @@ readinessProbe: {httpGet: {path: /readyz, port: ops}}
 | `fms_build_info{version,command}`, `fms_http_requests_total{route,status}`, `fms_http_request_duration_seconds{route}` | alle; `route` ist die Routenvorlage |
 | `fms_incidents`, `fms_evidence_records`, `fms_webhook_backlog`, `fms_webhook_attempts_total{outcome}` | `serve` |
 | `fms_telemetry_link_up`, `fms_telemetry_points{freshness}`, `fms_decision_ticks_total`, `fms_proposals_total`, `fms_open_alarms`, `fms_capture_failed` | `monitor` |
-| `fms_dispatch_issue_seconds`, `fms_dispatch_answer_seconds`, `fms_dispatch_unresolved_total` | `monitor --msb` |
+| `fms_dispatch_issue_seconds`, `fms_dispatch_answer_seconds`, `fms_dispatch_unresolved_total`, `fms_dispatch_release_failed_total` | `monitor --msb` |
 | `fms_cluster_leading`, `fms_cluster_spare_nodes` | `monitor --cluster` ([Ausfallsicherheit](@/docs/failover.de.md#watch-it)) |
 | `fms_market_connections_total{outcome}`, `fms_market_deliveries_total{outcome}`, `fms_market_inbox_events` | `market` |
 
-Bei SIGTERM nehmen `serve` und `market` keine neuen Verbindungen mehr an und beenden offene Anfragen; `monitor` zeichnet einen letzten Takt und seine Aufzeichnung auf.
+Bei SIGTERM nehmen `serve` und `market` keine neuen Verbindungen mehr an und beenden offene Anfragen; `monitor` hält fest, was aus seinen offenen Aufträgen wurde, und schließt seine Aufzeichnung.

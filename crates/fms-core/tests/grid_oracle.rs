@@ -52,7 +52,8 @@ fn agree_with(oracle: &str, module: &str, script: &str) {
         let topo = Topology::new(f.grid.clone()).unwrap();
         let on = jiff::civil::date(2026, 1, 15);
         // An evening near the transformer rating: base load plus a third of the installed SteuVE power.
-        let loads: BTreeMap<ConnectionId, f64> = f.connections.iter().map(|c| (c.id.clone(), 1.0 + 0.3 * c.steuve_nominal(on).0)).collect();
+        let loads: BTreeMap<ConnectionId, f64> =
+            f.connections.iter().map(|c| (c.id.clone(), 1.0 + 0.3 * c.steuve_nominal(on, fms_core::model::Grouping::Operator).0)).collect();
 
         let mut node_kw: BTreeMap<String, f64> = BTreeMap::new();
         for c in &f.connections {
@@ -88,6 +89,7 @@ fn agree_with(oracle: &str, module: &str, script: &str) {
             meters: &meters,
             assets: &BTreeMap::new(),
             busbar: &BTreeMap::new(),
+            limits: &BTreeMap::new(),
             profiles: &BTreeMap::new(),
             rules: &rules,
         };

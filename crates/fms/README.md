@@ -1,14 +1,15 @@
 # fms
 
-The FMS command line, on [`fms-core`](https://crates.io/crates/fms-core): simulate a feeder
-day with and without control, verify and report the evidence log, prove one record to its
-customer without the rest of the log (RFC 9162, signed C2SP checkpoints), time each limit against the
-five minutes of Ziff. 4.2, compute a connection's Mindestleistung, check an SR-ID, publish the
-§ 14a figures and document each measure, plan a phase rotation from a
-station's per-phase currents and check its result, and benchmark: the estimate against an AC
-power flow, a sparse field study and measured households; limits on measured FeederBW feeder load;
-a voltage-feedback controller; hidden phase overloads, faults and operating envelopes; and the
-day-ahead feeder forecast against an open foundation model.
+The FMS command line, on [`fms-core`](https://crates.io/crates/fms-core):
+
+- **Simulate** a feeder day with and without § 14a control.
+- **Verify, report and prove** the evidence log: one record for its customer without the rest of
+  the log (RFC 9162, signed C2SP checkpoints), each limit against its five minutes, each measure
+  documented, the § 14a figures published.
+- **Compute** a connection's Mindestleistung, check an SR-ID, plan a phase rotation from a
+  station's per-phase currents and check its result.
+- **Benchmark** the estimate against an AC power flow, limits on measured feeder load, and the
+  day-ahead forecast against an open foundation model.
 
 ```sh
 cargo install fms

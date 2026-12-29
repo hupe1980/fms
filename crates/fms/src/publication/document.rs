@@ -7,9 +7,9 @@
 //! Every measure is kept until two German years after its end (Ziff. 7.3, [`keep_until`]).
 
 use super::{Inputs, RegisterSpan};
-use fms_core::command::{Cause, InputRef};
+use fms_core::command::{BusbarVoltage, Cause, InputRef};
 use fms_core::engine::Output;
-use fms_core::evidence::{Intervention, interventions};
+use fms_core::evidence::{Intervention, Outcome, interventions};
 use fms_core::rules::Regime;
 use fms_core::state::CongestionKind;
 use fms_core::time::{berlin, keep_until, local_date};
@@ -38,6 +38,10 @@ struct Addressee {
     from: Timestamp,
     until: Timestamp,
     hours: f64,
+    /// What became of the orders that count; `refused` only if every one of them was.
+    outcome: Outcome,
+    /// Orders the target refused. They limited nobody and are not part of the other values.
+    refused: usize,
 }
 
 #[derive(Serialize)]
@@ -47,6 +51,9 @@ struct Trigger {
     asset: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     voltage_node: Option<String>,
+    /// The measured busbar a voltage was reckoned from; without it, a busbar at nominal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    busbar: Option<BusbarVoltage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     author: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -185,6 +192,9 @@ fn measures(i: &Inputs, all: &[Intervention]) -> Vec<Measure> {
                         Output::Command(c) => c.assignment.clone(),
                         _ => None,
                     });
+                    let (counted, refused): (Vec<&Intervention>, Vec<&Intervention>) = ivs.into_iter().partition(|iv| iv.counts());
+                    let refusals = refused.len();
+                    let ivs = if counted.is_empty() { refused } else { counted };
                     let deepest = ivs.iter().map(|iv| iv.limit.0).fold(f64::INFINITY, f64::min);
                     let floor = ivs.iter().map(|iv| iv.floor.0).fold(0.0, f64::max);
                     let from = ivs.iter().map(|iv| iv.start).min()?;
@@ -199,7 +209,10 @@ fn measures(i: &Inputs, all: &[Intervention]) -> Vec<Measure> {
                         intensity_percent: installed.filter(|v| *v > 0.0).map(|v| round(((v - deepest) / v * 100.0).max(0.0), 1)),
                         from,
                         until: ivs.iter().map(|iv| iv.end).max()?,
-                        hours: round(ivs.iter().map(|iv| hours(iv.end.duration_since(iv.start))).sum(), 2),
+                        hours: round(ivs.iter().filter(|iv| iv.counts()).map(|iv| hours(iv.duration())).sum(), 2),
+                        // One order nobody could settle is worth a look, even among confirmed ones.
+                        outcome: ivs.iter().map(|iv| iv.outcome).find(|o| *o == Outcome::Unresolved).or_else(|| ivs.iter().map(|iv| iv.outcome).min())?,
+                        refused: refusals,
                     })
                 })
                 .collect();
@@ -216,6 +229,7 @@ fn measures(i: &Inputs, all: &[Intervention]) -> Vec<Measure> {
                     kind: (first.cause != Cause::Operator).then_some(r.kind),
                     asset: r.asset.clone(),
                     voltage_node: r.voltage_node.as_ref().map(|n| n.0.clone()),
+                    busbar: r.busbar,
                     author: r.author.clone(),
                     note: r.note.clone(),
                     estimate: r.estimate.mean,
@@ -253,7 +267,7 @@ fn praeventiv(i: &Inputs, all: &[Intervention]) -> Result<(Vec<Area>, Vec<Findin
     let area_of: BTreeMap<&str, &str> = i.spans.iter().map(|s| (s.target.as_str(), s.area.as_str())).collect();
     let mut findings = Vec::new();
     let mut per_area: BTreeMap<&str, Vec<&Intervention>> = BTreeMap::new();
-    for iv in all.iter().filter(|iv| iv.regime == Regime::Praeventiv) {
+    for iv in all.iter().filter(|iv| iv.regime == Regime::Praeventiv && iv.counts()) {
         match area_of.get(iv.connection.0.as_str()) {
             Some(area) => per_area.entry(area).or_default().push(iv),
             None => findings.push(Finding {
@@ -348,6 +362,16 @@ fn day(d: Date) -> String {
     d.strftime("%d.%m.%Y").to_string()
 }
 
+fn outcome(a: &Addressee) -> String {
+    let word = match a.outcome {
+        Outcome::Sent => "ohne Antwort",
+        Outcome::Unresolved => "ungeklärt",
+        Outcome::Confirmed => "bestätigt",
+        Outcome::Refused => return "abgelehnt".to_owned(),
+    };
+    if a.refused == 0 { word.to_owned() } else { format!("{word}, {} abgelehnt", a.refused) }
+}
+
 /// The German Markdown, deterministic for one input.
 pub(super) fn markdown(d: &Document) -> String {
     let mut s = String::new();
@@ -395,14 +419,15 @@ pub(super) fn markdown(d: &Document) -> String {
         } else {
             let _ = writeln!(
                 s,
-                "Anlass: Schätzwert {} {} (σ {}) gegen Grenze {} {}; benötigte Entlastung {} {}.",
+                "Anlass: Schätzwert {} {} (σ {}) gegen Grenze {} {}; benötigte Entlastung {} {}{}.",
                 de(t.estimate, places),
                 t.unit,
                 de(t.sd, places),
                 de(t.threshold, places),
                 t.unit,
                 de(t.needed, places),
-                t.unit
+                t.unit,
+                t.busbar.map_or_else(String::new, |b| format!("; Sammelschiene {} gemessen mit {} p.u.", b.phase, de(b.pu, 3)))
             );
         }
         let _ = writeln!(
@@ -413,12 +438,12 @@ pub(super) fn markdown(d: &Document) -> String {
             t.inputs.len(),
             t.evidence_seq
         );
-        let _ = writeln!(s, "| Steuerbare Ressource | SR-ID | tiefste Grenze | Mindestleistung | installiert | Intensität | von | bis | Dauer |");
-        let _ = writeln!(s, "|---|---|---:|---:|---:|---:|---|---|---:|");
+        let _ = writeln!(s, "| Steuerbare Ressource | SR-ID | tiefste Grenze | Mindestleistung | installiert | Intensität | von | bis | Dauer | Ausgang |");
+        let _ = writeln!(s, "|---|---|---:|---:|---:|---:|---|---|---:|---|");
         for a in &m.addressees {
             let _ = writeln!(
                 s,
-                "| {} | {} | {} kW | {} kW | {} | {} | {} | {} | {} h |",
+                "| {} | {} | {} kW | {} kW | {} | {} | {} | {} | {} h | {} |",
                 a.target,
                 a.sr_id.as_deref().unwrap_or("–"),
                 de(a.deepest_kw, 1),
@@ -427,7 +452,8 @@ pub(super) fn markdown(d: &Document) -> String {
                 a.intensity_percent.map_or_else(|| "–".to_owned(), |v| format!("{} %", de(v, 1))),
                 local(a.from),
                 local(a.until),
-                de(a.hours, 2)
+                de(a.hours, 2),
+                outcome(a)
             );
         }
         let _ = writeln!(s, "\nAufzubewahren bis {}.\n", day(m.keep_until));

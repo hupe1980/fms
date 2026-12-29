@@ -94,7 +94,7 @@ impl fmt::Display for TopologyError {
 impl std::error::Error for TopologyError {}
 
 /// An asset with a thermal limit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AssetRef {
     /// The transformer.
     Transformer,
@@ -242,6 +242,15 @@ impl Topology {
     #[must_use]
     pub fn depth(&self, node: &NodeId) -> usize {
         self.paths.get(node).map_or(0, Vec::len)
+    }
+
+    /// Depth of an asset: 0 for the transformer.
+    #[must_use]
+    pub fn asset_depth(&self, a: AssetRef) -> usize {
+        match a {
+            AssetRef::Transformer => 0,
+            AssetRef::Line(i) => self.spec.lines.get(i).map_or(0, |l| self.depth(&l.to)),
+        }
     }
 
     /// For each line, the I²R losses of that line and every line beyond it, given each line's

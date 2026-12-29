@@ -9,17 +9,20 @@
 //! 1. dispatch bookkeeping — retries, timeouts, expiry;
 //! 2. the grid state ([`crate::state::estimate`]) and the congestions it is confident about;
 //! 3. one controller per congested asset solves a depth `α`: every SteuVE it draws on may take
-//!    `floor + (1 − α) · (installed − floor)`; relay-only resources switch whole;
+//!    `floor + (1 − α) · (installed − floor)`; relay-only resources switch whole. It relies only
+//!    on households that answer and whose meter shows the limit kept, and on as much of the
+//!    ordered reduction as arrives at the asset;
 //! 4. `α` deepens at once and returns stepwise, one slot at a time, with hysteresis;
 //! 5. at most a rule-set share of a feeder's resources changes state per cycle.
 
-use crate::command::{Cause, Command, InputRef, MessageId, ReadingTarget, Reason, Release};
+use crate::command::{BusbarVoltage, Cause, Command, InputRef, MessageId, ReadingTarget, Reason, Release};
 use crate::curtail::{Curtailment, Utopia};
 use crate::dispatch::{Delivery, State, Tracker, Transition};
 use crate::grid::{AssetRef, Topology};
-use crate::model::{Connection, ConnectionId, ControlMode, NodeId};
+use crate::held::{self, LimitHistory};
+use crate::model::{Connection, ConnectionId, ControlMode, Device, NodeId};
 use crate::phases::Phase;
-use crate::rules::{Regime, RuleSet};
+use crate::rules::{Regime, RuleSet, VoltageReference};
 use crate::state::{self, Congestion, CongestionKind, Determination, Estimate, Measurement, MeteringSetup, Profile, Quality, Reading, Rejection, Snapshot};
 use crate::time::local_date;
 use crate::units::{Kw, PerUnit};
@@ -100,7 +103,7 @@ pub enum Alarm {
     },
     /// With the busbar as the station measured it, this node leaves the ±10 % customers are owed
     /// ([`state::VOLTAGE_BAND`]). For the operator: the cause may lie in the medium-voltage grid
-    /// or the transformer tap, and no limit rests on it.
+    /// or the transformer tap. It limits nobody by itself.
     VoltageBand {
         /// Below or above the band.
         side: BandSide,
@@ -110,6 +113,9 @@ pub enum Alarm {
         phase: Phase,
         /// The voltage there, p.u. of nominal.
         estimate: Estimate,
+        /// The busbar on that phase, p.u. of nominal: how much of it the station itself brings.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        busbar: Option<PerUnit>,
     },
     /// Every node is back inside the band on this side.
     VoltageBandCleared {
@@ -164,6 +170,21 @@ pub enum Alarm {
         connection: ConnectionId,
         /// Its reason.
         why: String,
+    },
+    /// The meter shows the SteuVE above the limit five minutes and more after the order, whether or
+    /// not it was acknowledged. Their relief is no longer relied on; the others make up for it.
+    LimitNotKept {
+        /// Resource.
+        connection: ConnectionId,
+        /// The limit ordered.
+        limit: Kw,
+        /// What the meter shows.
+        measured: Kw,
+    },
+    /// The resource keeps its limit again, or has none any more.
+    LimitKept {
+        /// Resource.
+        connection: ConnectionId,
     },
     /// An Ortsnetzstation measurement keeps contradicting everything else: a faulty sensor, a
     /// spoofed value — or meters that under-report. Someone should look.
@@ -248,6 +269,8 @@ pub enum SetupError {
     RuleSet(Vec<String>),
     /// The curtailment rule is not valid.
     Curtailment(String),
+    /// The state to resume belongs to another feeder.
+    State,
 }
 
 impl std::fmt::Display for SetupError {
@@ -257,6 +280,7 @@ impl std::fmt::Display for SetupError {
             SetupError::UnknownNode(c, n) => write!(f, "connection {c} hangs at node {n}, which the topology does not have"),
             SetupError::RuleSet(e) => write!(f, "the rule set is not lawful: {}", e.join("; ")),
             SetupError::Curtailment(e) => write!(f, "the curtailment rule is not valid: {e}"),
+            SetupError::State => f.write_str("the state to resume belongs to another feeder: its control targets differ"),
         }
     }
 }
@@ -277,18 +301,14 @@ pub struct CycleView {
     pub determination: Option<Determination>,
 }
 
-/// The engine for one radial feeder.
-#[derive(Debug)]
-pub struct Engine {
-    topo: Topology,
-    conns: BTreeMap<ConnectionId, Connection>,
-    // The grid estimator always sees physical connections. Commissioned orders use
-    // independent resource IDs for tracking, retries, limits and daily budgets.
-    controls: Option<BTreeMap<ConnectionId, Connection>>,
-    parents: BTreeMap<ConnectionId, ConnectionId>,
-    children: BTreeMap<ConnectionId, Vec<ConnectionId>>,
-    rules: RuleSet,
-    curtailment: Curtailment,
+/// Everything the engine carries from one input to the next.
+///
+/// [`Engine::state`] and [`Engine::resume`] move it to another process: an engine built from the
+/// same feeder and rules continues as if nothing had happened. It is a checkpoint, not evidence:
+/// replaying the inputs gives the same state, and that is how to check it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineState {
     meters: BTreeMap<ConnectionId, Measurement>,
     assets: BTreeMap<String, Measurement>,
     busbar: BTreeMap<Phase, Measurement>,
@@ -304,14 +324,51 @@ pub struct Engine {
     undetermined: Option<MeteringSetup>,
     inactive: bool,
     shortfall: BTreeSet<ShortfallSite>,
-    /// Consecutive bad-data refusals per source.
     /// Per source: cycles with a refused value, and the assets still without an accepted one.
     bad_data: BTreeMap<String, (u32, BTreeSet<String>)>,
     /// Assets whose feed-in is above their rating.
     feed_in: BTreeSet<String>,
-    /// Depth and last restore step per thermal asset. `None` is the feeder-wide voltage controller.
-    controllers: BTreeMap<Option<AssetRef>, (f64, Timestamp)>,
+    /// Per thermal asset. `None` is the feeder-wide voltage controller.
+    #[serde(with = "pairs")]
+    controllers: BTreeMap<Option<AssetRef>, Control>,
+    /// Which limits each premises was under in the last minutes.
+    held: BTreeMap<ConnectionId, LimitHistory>,
+    /// Premises whose meter shows more than their limit allows.
+    not_kept: BTreeSet<ConnectionId>,
     voltage_node: Option<NodeId>,
+    /// The voltage controller acts on a measured busbar.
+    on_busbar: bool,
+    /// The measured busbar lies at the trigger by itself.
+    busbar_low: bool,
+}
+
+/// A map whose keys are no JSON strings, as a list of pairs.
+mod pairs {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+
+    pub fn serialize<K: Serialize, V: Serialize, S: Serializer>(map: &BTreeMap<K, V>, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_seq(map)
+    }
+
+    pub fn deserialize<'de, K: Deserialize<'de> + Ord, V: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<BTreeMap<K, V>, D::Error> {
+        Ok(Vec::<(K, V)>::deserialize(from)?.into_iter().collect())
+    }
+}
+
+/// The engine for one radial feeder.
+#[derive(Debug)]
+pub struct Engine {
+    topo: Topology,
+    conns: BTreeMap<ConnectionId, Connection>,
+    // The grid estimator always sees physical connections. Commissioned orders use
+    // independent resource IDs for tracking, retries, limits and daily budgets.
+    controls: Option<BTreeMap<ConnectionId, Connection>>,
+    parents: BTreeMap<ConnectionId, ConnectionId>,
+    children: BTreeMap<ConnectionId, Vec<ConnectionId>>,
+    rules: RuleSet,
+    curtailment: Curtailment,
+    state: EngineState,
     view: CycleView,
 }
 
@@ -341,23 +398,7 @@ impl Engine {
             children: BTreeMap::new(),
             rules,
             curtailment: Curtailment::default(),
-            meters: BTreeMap::new(),
-            assets: BTreeMap::new(),
-            busbar: BTreeMap::new(),
-            off_band: BTreeSet::new(),
-            profiles: BTreeMap::new(),
-            tracker,
-            operator_held: BTreeSet::new(),
-            budget: BTreeMap::new(),
-            last_tick: None,
-            next_msg: 1,
-            undetermined: None,
-            inactive: false,
-            shortfall: BTreeSet::new(),
-            bad_data: BTreeMap::new(),
-            feed_in: BTreeSet::new(),
-            controllers: BTreeMap::new(),
-            voltage_node: None,
+            state: EngineState { tracker, next_msg: 1, ..EngineState::default() },
             view: CycleView::default(),
         })
     }
@@ -369,15 +410,39 @@ impl Engine {
     pub fn commissioned(topo: Topology, layout: crate::commission::Commissioning, rules: RuleSet) -> Result<Self, SetupError> {
         let mut e = Self::new(topo, layout.electrical, rules)?;
         let mut targets = BTreeMap::new();
-        e.tracker = Tracker::default();
+        e.state.tracker = Tracker::default();
         for (parent, target) in layout.targets {
-            e.tracker.register(target.id.clone(), target.failsafe, target.failsafe_for);
+            e.state.tracker.register(target.id.clone(), target.failsafe, target.failsafe_for);
             e.children.entry(parent.clone()).or_default().push(target.id.clone());
             e.parents.insert(target.id.clone(), parent);
             targets.insert(target.id.clone(), target);
         }
         e.controls = Some(targets);
         Ok(e)
+    }
+
+    /// What this engine carries to the next input.
+    #[must_use]
+    pub fn state(&self) -> &EngineState {
+        &self.state
+    }
+
+    /// Continue from the `state` of an engine built from the same feeder and rules.
+    ///
+    /// # Errors
+    /// [`SetupError::State`] if the state follows other control targets than this engine.
+    pub fn resume(&mut self, state: EngineState) -> Result<(), SetupError> {
+        if !self.state.tracker.follows_same(&state.tracker) {
+            return Err(SetupError::State);
+        }
+        self.state = state;
+        Ok(())
+    }
+
+    /// The readings the next cycle starts from: the last accepted one of each connection, asset and
+    /// busbar phase.
+    pub fn readings(&self) -> impl Iterator<Item = &Measurement> {
+        self.state.meters.values().chain(self.state.assets.values()).chain(self.state.busbar.values())
     }
 
     /// Share reductions by `curtailment` instead of fms's default (utopia = installed power).
@@ -423,13 +488,13 @@ impl Engine {
     /// The dispatch state of a resource.
     #[must_use]
     pub fn state_of(&self, c: &ConnectionId) -> State {
-        self.tracker.state(c)
+        self.state.tracker.state(c)
     }
 
-    /// The limit planning assumes at a resource.
+    /// The limit that may be in force at a resource, confirmed or not.
     #[must_use]
-    pub fn effective_limit(&self, c: &ConnectionId) -> Option<Kw> {
-        self.tracker.effective(c)
+    pub fn possible_limit(&self, c: &ConnectionId) -> Option<Kw> {
+        self.state.tracker.may_hold(c)
     }
 
     /// What the last cycle saw.
@@ -443,8 +508,8 @@ impl Engine {
     }
 
     fn msg(&mut self) -> MessageId {
-        let m = MessageId(self.next_msg);
-        self.next_msg += 1;
+        let m = MessageId(self.state.next_msg);
+        self.state.next_msg += 1;
         m
     }
 
@@ -453,14 +518,14 @@ impl Engine {
     pub fn withdraw_measurement(&mut self, input: &InputRef) {
         let matches = |m: &Measurement| m.at == input.at && m.source == input.source;
         match &input.target {
-            ReadingTarget::Connection(id) if self.meters.get(id).is_some_and(matches) => {
-                self.meters.remove(id);
+            ReadingTarget::Connection(id) if self.state.meters.get(id).is_some_and(matches) => {
+                self.state.meters.remove(id);
             }
-            ReadingTarget::Asset(id) if self.assets.get(id).is_some_and(matches) => {
-                self.assets.remove(id);
+            ReadingTarget::Asset(id) if self.state.assets.get(id).is_some_and(matches) => {
+                self.state.assets.remove(id);
             }
-            ReadingTarget::Busbar(phase) if self.busbar.get(phase).is_some_and(matches) => {
-                self.busbar.remove(phase);
+            ReadingTarget::Busbar(phase) if self.state.busbar.get(phase).is_some_and(matches) => {
+                self.state.busbar.remove(phase);
             }
             _ => {}
         }
@@ -478,8 +543,8 @@ impl Engine {
                     }
                     match &m.reading {
                         Reading::Connection { connection, .. } => {
-                            if self.meters.get(connection).is_none_or(|old| old.at <= m.at) {
-                                self.meters.insert(connection.clone(), m);
+                            if self.state.meters.get(connection).is_none_or(|old| old.at <= m.at) {
+                                self.state.meters.insert(connection.clone(), m);
                             }
                         }
                         Reading::Asset { asset, .. } => {
@@ -487,16 +552,16 @@ impl Engine {
                                 out.push(Output::Rejected { input: InputRef::from_reading(&m.source, m.at, &m.reading), reason: Rejection::UnknownAsset });
                                 continue;
                             }
-                            if self.assets.get(asset).is_none_or(|old| old.at <= m.at) {
-                                self.assets.insert(asset.clone(), m);
+                            if self.state.assets.get(asset).is_none_or(|old| old.at <= m.at) {
+                                self.state.assets.insert(asset.clone(), m);
                             }
                         }
                         Reading::Busbar { phase, volts } => {
                             // Half of nominal is a fault, twice as much a wrong unit or a phase-to-phase value.
                             if !(0.5..1.5).contains(&(volts / state::nominal_volts(&self.topo))) {
                                 out.push(Output::Rejected { input: InputRef::from_reading(&m.source, m.at, &m.reading), reason: Rejection::Implausible });
-                            } else if self.busbar.get(phase).is_none_or(|old| old.at <= m.at) {
-                                self.busbar.insert(*phase, m);
+                            } else if self.state.busbar.get(phase).is_none_or(|old| old.at <= m.at) {
+                                self.state.busbar.insert(*phase, m);
                             }
                         }
                     }
@@ -505,24 +570,24 @@ impl Engine {
             Input::Profiles(ps) => {
                 for p in ps {
                     if self.conns.contains_key(&p.connection) {
-                        self.profiles.insert(p.connection.clone(), p);
+                        self.state.profiles.insert(p.connection.clone(), p);
                     }
                 }
             }
-            Input::Ack { connection, msg } => match self.tracker.ack(&connection, msg) {
+            Input::Ack { connection, msg } => match self.state.tracker.ack(&connection, msg) {
                 Ok(t) => out.extend(t.map(Output::Transition)),
                 Err(why) => out.push(Output::IgnoredAck { connection, msg, why }),
             },
             Input::Refused { connection, msg, why } => {
-                if self.tracker.current(&connection).is_some_and(|c| c.msg == msg) {
-                    out.extend(self.tracker.release(&connection, msg).map(Output::Transition));
+                if self.state.tracker.current(&connection).is_some_and(|c| c.msg == msg) {
+                    out.extend(self.state.tracker.refuse(&connection, msg, now).map(Output::Transition));
                     out.push(Output::Alarm(Alarm::Refused { connection, why }));
                 } else {
                     out.push(Output::IgnoredAck { connection, msg, why: format!("refusal of unknown message: {why}") });
                 }
             }
-            Input::ChannelLost(c) => out.extend(self.tracker.channel_lost(&c, now).map(Output::Transition)),
-            Input::ChannelRestored(c) => out.extend(self.tracker.channel_restored(&c).map(Output::Transition)),
+            Input::ChannelLost(c) => out.extend(self.state.tracker.channel_lost(&c, now).map(Output::Transition)),
+            Input::ChannelRestored(c) => out.extend(self.state.tracker.channel_restored(&c).map(Output::Transition)),
             Input::Operator { author, connection, limit, note } => self.operator(author, connection, limit, note, now, &mut out),
             Input::Tick => return self.tick_with_snapshot(now, |_| {}),
         }
@@ -530,12 +595,12 @@ impl Engine {
     }
 
     fn emit_release(&mut self, connection: &ConnectionId, asset: String, projected: Estimate, out: &mut Vec<Output>) {
-        let Some(current) = self.tracker.current(connection) else { return };
+        let Some(current) = self.state.tracker.current(connection) else { return };
         let assignment = current.assignment.clone();
         let voltage_node = current.reason.voltage_node.clone();
         let msg = self.msg();
         out.push(Output::Release(Release { assignment, msg, connection: connection.clone(), asset, voltage_node, projected }));
-        out.extend(self.tracker.release(connection, msg).map(Output::Transition));
+        out.extend(self.state.tracker.release(connection, msg).map(Output::Transition));
     }
 
     fn operator(&mut self, author: String, connection: ConnectionId, limit: Option<Kw>, note: String, now: Timestamp, out: &mut Vec<Output>) {
@@ -543,7 +608,7 @@ impl Engine {
         let Some(c) = self.targets().get(&connection) else { return };
         match limit {
             None => {
-                self.operator_held.remove(&connection);
+                self.state.operator_held.remove(&connection);
                 let projected = Estimate { mean: 0.0, sd: 0.0, quality: Quality::Pseudo };
                 self.emit_release(&connection, format!("operator:{author}"), projected, out);
             }
@@ -552,12 +617,18 @@ impl Engine {
                     out.push(Output::Alarm(Alarm::RuleSetInactive { rule_set: self.rules.name.clone() }));
                     return;
                 }
+                if !self.budget_left(&connection, on) {
+                    let why = "the two hours of präventive Steuerung a day are used up (Ziff. 10.5 c)".to_owned();
+                    out.push(Output::Alarm(Alarm::Refused { connection, why }));
+                    return;
+                }
                 let Some(lim) = self.rules.limit(c, requested, on) else { return };
                 let reason = Reason {
                     cause: Cause::Operator,
                     asset: format!("operator:{author}"),
                     kind: CongestionKind::Thermal,
                     voltage_node: None,
+                    busbar: None,
                     limit: requested.0,
                     estimate: Estimate { mean: 0.0, sd: 0.0, quality: Quality::Pseudo },
                     needed: 0.0,
@@ -568,7 +639,7 @@ impl Engine {
                     curtailment: None,
                 };
                 let cmd = self.command(c.clone(), lim.value(), lim.floor(), lim.raised(), reason, now);
-                self.operator_held.insert(connection);
+                self.state.operator_held.insert(connection);
                 self.emit(cmd, now, out);
             }
         }
@@ -578,7 +649,7 @@ impl Engine {
         let on = local_date(now);
         let per_device = if c.mode == ControlMode::Direct {
             // Above-floor headroom split in proportion to each device's own headroom.
-            let steuve = c.steuve(on);
+            let steuve = c.steuve(on, self.rules.grouping);
             let heads: Vec<(String, Kw, Kw)> =
                 steuve.iter().map(|d| (d.id.clone(), self.rules.device_floor(d), d.nominal - self.rules.device_floor(d))).collect();
             let total_head: Kw = heads.iter().map(|h| h.2).sum();
@@ -594,18 +665,12 @@ impl Engine {
                     premises: parent.clone(),
                     resource: c.resource.clone(),
                     mode: c.mode,
-                    units: c.steuve(on),
+                    units: c.steuve(on, self.rules.grouping),
                     calculation: f.explanation,
                 })
                 .map(Box::new)
         });
-        let mut valid_until = now.saturating_add(self.rules.command_duration).unwrap_or(now);
-        // An order can otherwise survive a dated transfer and undercut the new group floor.
-        if let Some(change) = c.devices.iter().filter_map(|d| d.active_from()).filter(|d| *d > on && *d <= local_date(valid_until)).min()
-            && let Ok(boundary) = change.at(0, 0, 0, 0).to_zoned_datetime(crate::time::berlin())
-        {
-            valid_until = boundary.timestamp();
-        }
+        let valid_until = self.valid_until(&c, now);
         Command {
             assignment,
             msg: self.msg(),
@@ -622,9 +687,99 @@ impl Engine {
         }
     }
 
+    /// When an order decided now ends: after the rule set's duration, but not past anything that
+    /// takes away its basis.
+    fn valid_until(&self, c: &Connection, now: Timestamp) -> Timestamp {
+        let on = local_date(now);
+        let mut until = now.saturating_add(self.rules.command_duration).unwrap_or(now);
+        let midnight = |d: Date| d.at(0, 0, 0, 0).to_zoned_datetime(crate::time::berlin()).ok().map(|z| z.timestamp());
+        // An order can otherwise survive a dated transfer and undercut the new group floor.
+        let transfer = c.devices.iter().filter_map(Device::active_from).filter(|d| *d > on).min().and_then(midnight);
+        let regime_over = self.rules.valid_until.and_then(|d| d.tomorrow().ok()).and_then(midnight);
+        let budget_over = self.rules.daily_budget.and_then(|b| now.checked_add(b.saturating_sub(self.used(&c.id, on))).ok());
+        for end in [transfer, regime_over, budget_over].into_iter().flatten() {
+            until = until.min(end);
+        }
+        until
+    }
+
+    /// Time under a präventiv limit today.
+    fn used(&self, c: &ConnectionId, on: Date) -> SignedDuration {
+        self.state.budget.get(c).filter(|(d, _)| *d == on).map_or(SignedDuration::ZERO, |(_, used)| *used)
+    }
+
+    /// Record which limit each premises may be under from now on.
+    fn remember(&mut self, now: Timestamp) {
+        let on = local_date(now);
+        let keep = self.rules.max_data_age.saturating_add(held::SETTLE);
+        for (id, c) in &self.conns {
+            let own = std::slice::from_ref(id);
+            let targets = self.children.get(id).map_or(own, Vec::as_slice);
+            let limits: Vec<_> = targets.iter().map(|t| (t, self.state.tracker.may_hold(t))).collect();
+            let limit = limits.iter().any(|(_, l)| l.is_some()).then(|| {
+                limits.iter().map(|(t, l)| l.unwrap_or_else(|| self.targets().get(*t).unwrap_or(c).steuve_nominal(on, self.rules.grouping))).sum::<Kw>()
+            });
+            let confirmed = limits.iter().all(|(t, l)| l.is_none() || matches!(self.state.tracker.state(t), State::Confirmed | State::Failsafe));
+            if limit.is_some() || self.state.held.contains_key(id) {
+                self.state.held.entry(id.clone()).or_default().note(now, limit, confirmed, keep);
+            }
+        }
+    }
+
+    /// Hold each premises' own SteuVE meter against its limit, once it had time to follow.
+    fn check_kept(&mut self, now: Timestamp, out: &mut Vec<Output>) {
+        for (id, history) in &self.state.held {
+            let measured = self.state.meters.get(id).filter(|m| now.duration_since(m.at) <= self.rules.max_data_age).and_then(|m| match &m.reading {
+                Reading::Connection { steuve: Some(s), .. } => history.at(m.at).loosest.map(|limit| (*s, limit)),
+                _ => None,
+            });
+            let kept = match measured {
+                Some((s, limit)) => {
+                    if s > limit + tolerance(limit) {
+                        if self.state.not_kept.insert(id.clone()) {
+                            out.push(Output::Alarm(Alarm::LimitNotKept { connection: id.clone(), limit, measured: s }));
+                        }
+                        continue;
+                    }
+                    true
+                }
+                // Without a value the suspicion stays as long as a limit does.
+                None => history.at(now).tightest.is_none(),
+            };
+            if kept && self.state.not_kept.remove(id) {
+                out.push(Output::Alarm(Alarm::LimitKept { connection: id.clone() }));
+            }
+        }
+    }
+
+    /// Of the reduction our limits should bring by now, the share the estimate shows. `None` while
+    /// too little of it could be seen yet.
+    fn delivered(&self, snap: &Snapshot, weight: impl Fn(&Connection) -> f64) -> Option<f64> {
+        let station = snap.assets.iter().map(|(_, at, _)| *at).min();
+        let (mut all, mut due, mut seen) = (0.0, 0.0, 0.0);
+        for c in self.conns.values() {
+            let w = weight(c);
+            let Some(l) = snap.loads.get(&c.id).filter(|_| w > 0.0 && !self.state.not_kept.contains(&c.id)) else { continue };
+            let own = std::slice::from_ref(&c.id);
+            if !self.children.get(&c.id).map_or(own, Vec::as_slice).iter().all(|t| self.state.tracker.answers(t)) {
+                continue;
+            }
+            all += w * l.steuve_demand.0;
+            let at = l.source.as_ref().map(|(_, at)| *at).or(station);
+            if let Some(limit) = at.and_then(|at| self.state.held.get(&c.id)?.at(at).loosest)
+                && limit < l.steuve_demand
+            {
+                due += w * (l.steuve_demand - limit).0;
+                seen += w * (l.steuve_demand - l.steuve).0;
+            }
+        }
+        // Nine tenths is as good as the estimate can tell.
+        (due > 0.05 * all).then(|| (seen / due).max(0.05)).map(|d| if d < 0.9 { d } else { 1.0 })
+    }
+
     fn emit(&mut self, cmd: Command, now: Timestamp, out: &mut Vec<Output>) {
         let d = self.delivery();
-        let t = self.tracker.send(&cmd, now, d);
+        let t = self.state.tracker.send(&cmd, now, d);
         out.push(Output::Command(cmd));
         out.extend(t.map(Output::Transition));
     }
@@ -632,48 +787,70 @@ impl Engine {
     /// Run the same decision cycle as `Input::Tick` and inspect the estimator snapshot
     /// used by that cycle. An inactive rule set skips estimation and supplies `None`.
     pub fn tick_with_snapshot(&mut self, now: Timestamp, observe: impl FnOnce(Option<&Snapshot>)) -> Vec<Output> {
+        self.remember(now);
+        let out = self.cycle(now, observe);
+        self.remember(now);
+        out
+    }
+
+    fn cycle(&mut self, now: Timestamp, observe: impl FnOnce(Option<&Snapshot>)) -> Vec<Output> {
         let mut out = Vec::new();
         let on = local_date(now);
         let d = self.delivery();
-        let tick = self.tracker.tick(now, d);
+        // Präventiv budget: time each resource spent reduced today. An order that ran out since the
+        // last cycle counts until its end.
+        if let Some(prev) = self.state.last_tick {
+            for id in self.controls.as_ref().unwrap_or(&self.conns).keys() {
+                let Some(order) = self.state.tracker.current(id).filter(|c| c.regime == Regime::Praeventiv) else { continue };
+                if self.state.tracker.may_hold(id).is_none() {
+                    continue;
+                }
+                let dt = now.min(order.valid_until).duration_since(prev).max(SignedDuration::ZERO);
+                let e = self.state.budget.entry(id.clone()).or_insert((on, SignedDuration::ZERO));
+                if e.0 != on {
+                    *e = (on, SignedDuration::ZERO);
+                }
+                e.1 = e.1.saturating_add(dt);
+            }
+        }
+        self.state.last_tick = Some(now);
+
+        let tick = self.state.tracker.tick(now, d);
         // A rule set past its validity authorises nothing — not even a retry of an older command.
         if self.rules.valid_on(on) {
             out.extend(tick.resend.into_iter().map(Output::Command));
         }
         out.extend(tick.transitions.into_iter().map(Output::Transition));
-
-        // Präventiv budget: time each resource spent reduced today.
-        if let Some(prev) = self.last_tick {
-            let dt = now.duration_since(prev);
-            for id in self.controls.as_ref().unwrap_or(&self.conns).keys() {
-                if self.tracker.effective(id).is_some() && self.tracker.current(id).is_some_and(|c| c.regime == Regime::Praeventiv) {
-                    let e = self.budget.entry(id.clone()).or_insert((on, SignedDuration::ZERO));
-                    if e.0 != on {
-                        *e = (on, SignedDuration::ZERO);
-                    }
-                    e.1 = e.1.saturating_add(dt);
-                }
-            }
-        }
-        self.last_tick = Some(now);
+        // An operator's hold lasts as long as the order it stands for.
+        let tracker = &self.state.tracker;
+        self.state.operator_held.retain(|c| tracker.current(c).is_some_and(|k| k.reason.cause == Cause::Operator));
 
         if !self.rules.valid_on(on) {
-            if !self.inactive {
+            if !self.state.inactive {
                 out.push(Output::Alarm(Alarm::RuleSetInactive { rule_set: self.rules.name.clone() }));
+                // No basis, no limit.
+                let bound: Vec<_> =
+                    self.targets().keys().filter_map(|c| self.state.tracker.current(c)).map(|c| (c.connection.clone(), c.reason.asset.clone())).collect();
+                for (c, asset) in bound {
+                    self.emit_release(&c, asset, Estimate { mean: 0.0, sd: 0.0, quality: Quality::Pseudo }, &mut out);
+                }
+                self.state.operator_held.clear();
+                self.state.controllers.clear();
             }
-            self.inactive = true;
+            self.state.inactive = true;
             observe(None);
             return out;
         }
-        self.inactive = false;
+        self.state.inactive = false;
 
         let inputs = state::Inputs {
             topology: &self.topo,
             connections: &self.conns,
-            meters: &self.meters,
-            assets: &self.assets,
-            busbar: &self.busbar,
-            profiles: &self.profiles,
+            meters: &self.state.meters,
+            assets: &self.state.assets,
+            busbar: &self.state.busbar,
+            profiles: &self.state.profiles,
+            limits: &self.state.held,
             rules: &self.rules,
         };
         let (snap, rejected) = state::estimate(&inputs, now);
@@ -681,9 +858,9 @@ impl Engine {
         let mut refused_now = BTreeSet::new();
         for state::RejectedAsset { asset, source, at, reason } in rejected {
             // A refused value is dropped, so it is refused once, not on every cycle it stays fresh.
-            self.assets.remove(&asset);
+            self.state.assets.remove(&asset);
             if matches!(reason, Rejection::BadData { .. }) {
-                let (n, without) = self.bad_data.entry(source.clone()).or_default();
+                let (n, without) = self.state.bad_data.entry(source.clone()).or_default();
                 without.insert(asset.clone());
                 if refused_now.insert(source.clone()) {
                     *n += 1;
@@ -695,8 +872,8 @@ impl Engine {
             out.push(Output::Rejected { input: InputRef { source, at, target: ReadingTarget::Asset(asset) }, reason });
         }
         // A cycle without a new reading says nothing: only an accepted one ends the suspicion.
-        let accepted = &self.assets;
-        self.bad_data.retain(|source, (n, without)| {
+        let accepted = &self.state.assets;
+        self.state.bad_data.retain(|source, (n, without)| {
             without.retain(|asset| !accepted.contains_key(asset));
             let suspect = !without.is_empty();
             if !suspect && *n >= 2 {
@@ -705,19 +882,20 @@ impl Engine {
             suspect
         });
 
+        self.check_kept(now, &mut out);
         self.watch_band(&snap, &mut out);
 
         let determination = self.rules.require_determined.then(|| snap.determination(&self.topo));
         if let Some(d) = determination {
             if !d.met() {
-                if self.undetermined != Some(d.setup) {
+                if self.state.undetermined != Some(d.setup) {
                     out.push(Output::Alarm(Alarm::NotDeterminable { setup: d.setup, share: d.share, required: d.required }));
                 }
-                self.undetermined = Some(d.setup);
+                self.state.undetermined = Some(d.setup);
                 self.view = CycleView { transformer: None, congestions: Vec::new(), reduced: self.reduced(), determination };
                 return out;
             }
-            if self.undetermined.take().is_some() {
+            if self.state.undetermined.take().is_some() {
                 out.push(Output::Alarm(Alarm::Determinable { setup: d.setup, share: d.share }));
             }
         }
@@ -744,16 +922,22 @@ impl Engine {
             let Some((node, phase, e)) = seen.iter().max_by(|a, b| beyond(&a.2).total_cmp(&beyond(&b.2))) else { continue };
             // The node furthest out is not always the one most surely out.
             let sure = seen.iter().any(|(_, _, e)| beyond(e) - z * e.sd > 0.0);
-            if sure && self.off_band.insert(side) {
-                out.push(Output::Alarm(Alarm::VoltageBand { side, node: (*node).clone(), phase: *phase, estimate: *e }));
-            } else if beyond(e) < -BACK && self.off_band.remove(&side) {
+            if sure && self.state.off_band.insert(side) {
+                out.push(Output::Alarm(Alarm::VoltageBand {
+                    side,
+                    node: (*node).clone(),
+                    phase: *phase,
+                    estimate: *e,
+                    busbar: snap.busbar.get(phase.index()).copied().flatten().map(PerUnit),
+                }));
+            } else if beyond(e) < -BACK && self.state.off_band.remove(&side) {
                 out.push(Output::Alarm(Alarm::VoltageBandCleared { side }));
             }
         }
     }
 
     fn reduced(&self) -> usize {
-        self.targets().keys().filter(|c| self.tracker.effective(c).is_some()).count()
+        self.targets().keys().filter(|c| self.state.tracker.may_hold(c).is_some()).count()
     }
 
     fn inputs_for(&self, snap: &Snapshot, involved: impl Fn(&NodeId) -> bool) -> Vec<InputRef> {
@@ -780,14 +964,16 @@ impl Engine {
     fn budget_left(&self, c: &ConnectionId, on: Date) -> bool {
         match self.rules.daily_budget {
             None => true,
-            Some(b) => self.budget.get(c).is_none_or(|(d, used)| *d != on || *used < b),
+            Some(b) => self.state.budget.get(c).is_none_or(|(d, used)| *d != on || *used < b),
         }
     }
 
     /// What a reduced resource would draw back if released.
     fn restore(&self, snap: &Snapshot, c: &ConnectionId) -> f64 {
-        let reduced =
-            self.children.get(c).map_or_else(|| self.tracker.effective(c).is_some(), |targets| targets.iter().any(|t| self.tracker.effective(t).is_some()));
+        let reduced = self
+            .children
+            .get(c)
+            .map_or_else(|| self.state.tracker.may_hold(c).is_some(), |targets| targets.iter().any(|t| self.state.tracker.may_hold(t).is_some()));
         match (snap.loads.get(c), reduced) {
             (Some(l), true) => (l.steuve_demand - l.steuve).0.max(0.0),
             _ => 0.0,
@@ -810,37 +996,41 @@ impl Engine {
     }
 
     fn member(&self, snap: &Snapshot, c: &Connection, weight: f64, on: Date) -> Option<Member> {
-        if weight < 0.0 || self.operator_held.contains(&c.id) || self.tracker.state(&c.id) == State::Failsafe || !self.budget_left(&c.id, on) {
+        if weight < 0.0 || self.state.operator_held.contains(&c.id) || self.state.tracker.state(&c.id) == State::Failsafe || !self.budget_left(&c.id, on) {
             return None;
         }
         let floor = self.rules.floor(c, on)?.total;
         let parent = self.parents.get(&c.id).unwrap_or(&c.id);
         let load = snap.loads.get(parent)?;
-        let installed = c.steuve_nominal(on);
-        // With a single aggregate meter, siblings can account for up to their full
-        // installed power. Only the remaining demand is attributable to this target.
-        let sibling_capacity = if parent == &c.id { 0.0 } else { (self.conns.get(parent)?.steuve_nominal(on) - installed).0.max(0.0) };
+        let installed = c.steuve_nominal(on, self.rules.grouping);
+        // One meter for several targets: each accounts for its part of the installed power.
+        let part = if parent == &c.id { 1.0 } else { installed.0 / self.conns.get(parent)?.steuve_nominal(on, self.rules.grouping).0.max(f64::MIN_POSITIVE) };
         // Präventiv: the depth tapers over the last half hour of the daily budget, so the end of
         // the budget is a step-down rather than a load step.
         let cap = match self.rules.daily_budget {
             None => 1.0,
-            Some(b) => {
-                let used = self.budget.get(&c.id).filter(|(d, _)| *d == on).map_or(SignedDuration::ZERO, |(_, u)| *u);
-                (b.saturating_sub(used).as_secs_f64() / 1800.0).clamp(0.0, 1.0)
-            }
+            Some(b) => (b.saturating_sub(self.used(&c.id, on)).as_secs_f64() / 1800.0).clamp(0.0, 1.0),
         };
-        let demand = (load.steuve_demand.max(load.steuve).0 - sibling_capacity).max(0.0);
+        let premises = load.steuve_demand.max(load.steuve).0;
+        let demand = premises * part;
         let utopia = match self.curtailment.utopia {
             Utopia::Installed => installed.0,
-            Utopia::Demand => demand.clamp(floor.0, installed.0.max(floor.0)),
+            // Any one of them may be the one that draws.
+            Utopia::Demand => premises.clamp(floor.0, installed.0.max(floor.0)),
         };
-        Some(Member { id: c.id.clone(), weight, demand, utopia, floor: floor.0, relay: c.relay_only, cap })
+        // A resource that stayed silent or refused is asked like the others but relied on only
+        // while its own meter shows that it keeps the limit. Its share falls to the others.
+        let observed =
+            load.source.is_some() && self.state.tracker.current(&c.id).is_some_and(|cur| load.steuve.0 <= cur.limit.0 + state::meter_sigma(cur.limit));
+        let counted = !self.state.not_kept.contains(parent) && (self.state.tracker.answers(&c.id) || observed);
+        Some(Member { id: c.id.clone(), weight, demand, utopia, floor: floor.0, relay: c.relay_only, base: 0.0, cap, counted })
     }
 
     /// One controller per congested asset (and one for voltage). Each holds a depth `α`: every
     /// SteuVE behind it may draw `floor + (1 − α) · (installed − floor)`. The same `α` for all of
     /// them is the non-discriminatory share of Ziff. 4.3; it is solved each cycle against the
-    /// projected *unconstrained* flow, and it falls back stepwise.
+    /// projected *unconstrained* flow, and it falls back stepwise. Where assets lie one behind the
+    /// other, the one furthest out decides first and the next counts on its relief.
     fn control(&mut self, snap: &Snapshot, now: Timestamp, out: &mut Vec<Output>) -> (Plan, Vec<Congestion>) {
         const P99: f64 = 2.326;
         let on = local_date(now);
@@ -848,7 +1038,9 @@ impl Engine {
         let z = r.confidence_z;
 
         let mut acc = Acc::default();
-        for a in self.topo.assets() {
+        let mut assets: Vec<AssetRef> = self.topo.assets().collect();
+        assets.sort_by_key(|a| std::cmp::Reverse(self.topo.asset_depth(*a)));
+        for a in assets {
             let e = snap.flow(&self.topo, &self.conns, a);
             let rating = self.topo.rating(a).0;
             let limit = r.trigger * rating;
@@ -856,18 +1048,19 @@ impl Engine {
             let congested = determined && e.mean - z * e.sd > limit;
             let id = self.topo.asset_id(a);
             if determined && -e.mean - z * e.sd > rating {
-                if self.feed_in.insert(id.to_owned()) {
+                if self.state.feed_in.insert(id.to_owned()) {
                     out.push(Output::Alarm(Alarm::FeedIn { asset: id.to_owned() }));
                 }
-            } else if determined && -e.mean < rating && self.feed_in.remove(id) {
+            } else if determined && -e.mean < rating && self.state.feed_in.remove(id) {
                 out.push(Output::Alarm(Alarm::FeedInCleared { asset: id.to_owned() }));
             }
-            if !congested && !self.controllers.contains_key(&Some(a)) {
+            if !congested && !self.state.controllers.contains_key(&Some(a)) {
                 continue;
             }
             let downstream = |c: &Connection| self.topo.downstream(a, &c.node);
             let restore: f64 = self.conns.values().filter(|c| downstream(c)).map(|c| self.restore(snap, &c.id)).sum();
-            let members = self.members(snap, on, |c| f64::from(u8::from(downstream(c))));
+            let weight = |c: &Connection| f64::from(u8::from(downstream(c)));
+            let members = self.members(snap, on, weight);
             let inputs = self.inputs_for(snap, |n| self.topo.downstream(a, n));
             let spec = Spec {
                 controller: Controller::Thermal(a),
@@ -877,6 +1070,8 @@ impl Engine {
                 target: limit * (1.0 - r.margin),
                 determined,
                 congested,
+                delivered: self.delivered(snap, weight),
+                hold: false,
                 members,
                 inputs,
             };
@@ -885,59 +1080,97 @@ impl Engine {
 
         // Voltage: one controller, at the worst node — or where it was already acting.
         let v_trigger = self.rules.v_trigger();
-        let mut worst: Option<(NodeId, Estimate)> = self.voltage_node.clone().map(|n| {
-            let e = snap.voltage(&self.topo, &self.conns, &n);
+        let (busbar, hold) = self.voltage_reference(snap, v_trigger);
+        let voltage = |n: &NodeId| {
+            let below_nominal = snap.voltage(&self.topo, &self.conns, n);
+            busbar.map_or(below_nominal, |b| b.at(below_nominal))
+        };
+        let mut worst: Option<(NodeId, Estimate)> = self.state.voltage_node.clone().map(|n| {
+            let e = voltage(&n);
             (n, e)
         });
         for n in self.topo.nodes() {
-            let e = snap.voltage(&self.topo, &self.conns, n);
+            let e = voltage(n);
             if worst.as_ref().is_none_or(|(_, w)| e.mean < w.mean) && e.mean + z * e.sd < v_trigger {
                 worst = Some((n.clone(), e));
             }
         }
-        self.voltage_node = None;
+        self.state.voltage_node = None;
         if let Some((n, e)) = worst {
-            let determined = !r.require_determined || P99 * e.sd <= r.accuracy_voltage;
+            let determined = !hold && (!r.require_determined || P99 * e.sd <= r.accuracy_voltage);
             let congested = determined && e.mean + z * e.sd < v_trigger;
             let sens = |c: &Connection| -self.topo.voltage_sensitivity(&n, &c.node);
             let restore: f64 = self.conns.values().map(|c| sens(c) * self.restore(snap, &c.id)).sum();
             let members = self.members(snap, on, |c| sens(c).max(0.0));
-            let inputs = self.inputs_for(snap, |m| self.topo.voltage_sensitivity(&n, m) != 0.0);
+            let mut inputs = self.inputs_for(snap, |m| self.topo.voltage_sensitivity(&n, m) != 0.0);
+            if busbar.is_some() {
+                inputs.extend(self.state.busbar.values().map(|m| InputRef::from_reading(&m.source, m.at, &m.reading)));
+            }
             let spec = Spec {
-                controller: Controller::Voltage(n.clone()),
+                controller: Controller::Voltage(n.clone(), busbar),
                 limit: v_trigger,
                 estimate: e,
                 unconstrained: e.mean - restore,
                 target: v_trigger + 0.005,
                 determined,
                 congested,
+                delivered: self.delivered(snap, sens),
+                hold,
                 members,
                 inputs,
             };
             if self.run_controller(&mut acc, spec, now, out) {
-                self.voltage_node = Some(n);
+                self.state.voltage_node = Some(n);
             }
         }
+        self.state.on_busbar = self.state.voltage_node.is_some() && (busbar.is_some() || hold);
 
-        for a in self.shortfall.difference(&acc.short) {
+        for a in self.state.shortfall.difference(&acc.short) {
             out.push(Output::Alarm(match a {
                 ShortfallSite::Thermal(asset) => Alarm::ShortfallCleared { asset: asset.clone() },
                 ShortfallSite::Voltage(node) => Alarm::VoltageShortfallCleared { node: node.clone() },
             }));
         }
-        self.shortfall = acc.short;
-        self.controllers = acc.next;
+        self.state.shortfall = acc.short;
+        self.state.controllers = acc.next;
         (acc.plan, acc.congestions)
     }
 
+    /// What voltages are reckoned from in this cycle, and whether the voltage controller holds:
+    /// it acts on a measured busbar and that reading is missing. Its limits then stand as they
+    /// are and run out at their end; after that the feeder's own drop decides.
+    ///
+    /// The measured busbar counts unless it lies at the trigger by itself: then the cause is the
+    /// medium voltage or the tap, a feeder without any load would not help the customers, and
+    /// only the drop the feeder adds justifies a limit (Ziff. 4.2: suitable and necessary).
+    fn voltage_reference(&mut self, snap: &Snapshot, v_trigger: f64) -> (Option<BusbarVoltage>, bool) {
+        /// Above the trigger by this much, p.u., before a busbar that lay at it counts again.
+        const BACK: f64 = 0.01;
+        if self.rules.voltage_reference == VoltageReference::Nominal {
+            return (None, false);
+        }
+        let Some(b) = snap.lowest_busbar() else { return (None, self.state.on_busbar) };
+        self.state.busbar_low = b.pu <= if self.state.busbar_low { v_trigger + BACK } else { v_trigger };
+        ((!self.state.busbar_low).then_some(b), false)
+    }
+
     /// Advance one controller; `true` if it stays active.
-    fn run_controller(&self, acc: &mut Acc, s: Spec, now: Timestamp, out: &mut Vec<Output>) -> bool {
+    fn run_controller(&self, acc: &mut Acc, mut s: Spec, now: Timestamp, out: &mut Vec<Output>) -> bool {
         let r = &self.rules;
-        let (key, kind, asset, voltage_node) = match &s.controller {
-            Controller::Thermal(a) => (Some(*a), CongestionKind::Thermal, self.topo.asset_id(*a), None),
-            Controller::Voltage(node) => (None, CongestionKind::Voltage, "voltage", Some(node)),
+        let (key, kind, asset, voltage_node, busbar) = match &s.controller {
+            Controller::Thermal(a) => (Some(*a), CongestionKind::Thermal, self.topo.asset_id(*a), None, None),
+            Controller::Voltage(node, busbar) => (None, CongestionKind::Voltage, "voltage", Some(node), *busbar),
         };
-        let (prev, last_back) = self.controllers.get(&key).copied().unwrap_or((0.0, now));
+        let mut state = self.state.controllers.get(&key).copied().unwrap_or(Control { alpha: 0.0, stepped: now, delivered: 1.0 });
+        // A depth nobody holds any more is history: after a gap in the data it starts from zero.
+        if !s.members.iter().any(|m| self.state.tracker.may_hold(&m.id).is_some()) {
+            state.alpha = 0.0;
+        }
+        let Control { alpha: prev, stepped: last_back, .. } = state;
+        let delivered = s.delivered.unwrap_or(state.delivered);
+        for m in &mut s.members {
+            m.base = acc.plan.get(&m.id).map_or(0.0, |p| p.alpha);
+        }
         if !s.congested && prev == 0.0 {
             return false;
         }
@@ -945,41 +1178,46 @@ impl Engine {
             CongestionKind::Thermal => s.unconstrained - s.target,
             CongestionKind::Voltage => s.target - s.unconstrained,
         };
-        let (star, _) = solve(&s.members, needed);
+        let (star, _) = solve(&s.members, needed, delivered);
         // A shortfall is about the hard limit — the rating, the voltage band — not the trigger:
         // the floors may fail to reach the target and still hold the asset.
         let hard = match kind {
             CongestionKind::Thermal => s.unconstrained - s.limit / r.trigger.max(f64::EPSILON),
             CongestionKind::Voltage => r.v_min.0 - s.unconstrained,
         };
-        let (_, missing) = solve(&s.members, hard);
+        let (_, missing) = solve(&s.members, hard, delivered);
         // Stepping back aims below the target by the hysteresis, so it does not invite the next step down.
         let margin = match kind {
             CongestionKind::Thermal => r.hysteresis * s.limit,
             CongestionKind::Voltage => 0.01,
         };
-        let (star_back, _) = solve(&s.members, needed + margin);
+        let (star_back, _) = solve(&s.members, needed + margin, delivered);
+        // Nor is it taken back for an estimate that wavers around the target: until the asset is
+        // congested, a deeper step needs as much of a reason.
+        let (star_down, _) = if s.congested { (star, 0.0) } else { solve(&s.members, needed - margin, delivered) };
         let slot_over = now.duration_since(last_back) >= r.release_interval;
         // Deeper at once; back only stepwise, one slot at a time (Ziff. 4.3, FNN 2c);
         // hold while the state is not determined.
         let (mut alpha, mut stepped) = (prev, last_back);
         if !s.determined {
-        } else if star >= prev {
+        } else if star_down >= prev {
             alpha = star;
-        } else if slot_over && star_back < prev {
+        } else if slot_over && star_back < prev && !s.congested {
             alpha = star_back.max(prev * (1.0 - r.release_step));
             stepped = now;
         }
+        // What the controllers further down bring by themselves.
+        let already = relief(&s.members, 0.0) * delivered;
         let release_ok = match kind {
-            CongestionKind::Thermal => s.unconstrained + r.confidence_z * s.estimate.sd < s.limit * (1.0 - r.hysteresis),
-            CongestionKind::Voltage => s.unconstrained - r.confidence_z * s.estimate.sd > s.limit + 0.01,
+            CongestionKind::Thermal => s.unconstrained - already + r.confidence_z * s.estimate.sd < s.limit * (1.0 - r.hysteresis),
+            CongestionKind::Voltage => s.unconstrained + already - r.confidence_z * s.estimate.sd > s.limit + 0.01,
         };
         if alpha < 0.03 {
-            alpha = if release_ok { 0.0 } else { 0.03 };
+            alpha = if release_ok || (prev == 0.0 && star == 0.0) { 0.0 } else { 0.03 };
         }
         if missing > 0.0 && alpha >= 1.0 {
             let site = voltage_node.map_or_else(|| ShortfallSite::Thermal(asset.to_owned()), |node| ShortfallSite::Voltage(node.clone()));
-            if !self.shortfall.contains(&site) {
+            if !self.state.shortfall.contains(&site) {
                 out.push(Output::Alarm(match &site {
                     ShortfallSite::Thermal(id) => Alarm::Shortfall { asset: id.clone(), missing: Kw(missing).round_w() },
                     ShortfallSite::Voltage(node) => Alarm::VoltageShortfall { node: node.clone(), missing_pu: PerUnit(missing) },
@@ -990,13 +1228,14 @@ impl Engine {
         if alpha <= 0.0 {
             return false;
         }
-        acc.next.insert(key, (alpha, stepped));
+        acc.next.insert(key, Control { alpha, stepped, delivered });
         let cause = if r.regime == Regime::Praeventiv { Cause::Plan } else { Cause::Relieve };
         let reason = Reason {
             cause,
             asset: asset.to_owned(),
             kind,
             voltage_node: voltage_node.cloned(),
+            busbar,
             limit: s.limit,
             estimate: s.estimate,
             needed: match kind {
@@ -1011,8 +1250,11 @@ impl Engine {
         };
         for m in &s.members {
             let a = alpha.min(m.cap);
-            if a > 0.0 && acc.plan.get(&m.id).is_none_or(|(x, _, _)| a > *x) {
-                acc.plan.insert(m.id.clone(), (a, reason.clone(), m.utopia));
+            if s.hold && self.state.tracker.may_hold(&m.id).is_none() {
+                continue;
+            }
+            if a > 0.0 && acc.plan.get(&m.id).is_none_or(|p| a > p.alpha) {
+                acc.plan.insert(m.id.clone(), Planned { alpha: a, reason: reason.clone(), utopia: m.utopia, urgent: s.congested, hold: s.hold });
             }
         }
         acc.congestions.push(Congestion { asset: asset.to_owned(), kind, voltage_node: voltage_node.cloned(), limit: s.limit, estimate: s.estimate });
@@ -1021,7 +1263,7 @@ impl Engine {
 
     fn apply(&mut self, snap: &Snapshot, plan: &Plan, now: Timestamp, out: &mut Vec<Output>) {
         let on = local_date(now);
-        let controllable = self.targets().values().filter(|c| !c.steuve(on).is_empty()).count();
+        let controllable = self.targets().values().filter(|c| !c.steuve(on, self.rules.grouping).is_empty()).count();
         let mut cap = ((controllable as f64) * self.rules.max_switch_share).ceil().max(1.0) as usize;
 
         enum Change {
@@ -1032,12 +1274,13 @@ impl Engine {
         let mut changes: Vec<(u8, f64, Change)> = Vec::new();
         let mut renewals = Vec::new();
         for c in self.targets().values() {
-            if self.operator_held.contains(&c.id) {
+            if self.state.operator_held.contains(&c.id) {
                 continue;
             }
-            let cur = self.tracker.current(&c.id).cloned();
+            let cur = self.state.tracker.current(&c.id).cloned();
             match (plan.get(&c.id), cur) {
-                (Some((alpha, reason, utopia)), cur) => {
+                (Some(Planned { hold: true, .. }), _) => {}
+                (Some(Planned { alpha, reason, utopia, urgent, .. }), cur) => {
                     let Some(floor) = self.rules.floor(c, on) else { continue };
                     if c.relay_only && *alpha < 0.5 {
                         if let Some(cur) = cur {
@@ -1045,14 +1288,20 @@ impl Engine {
                         }
                         continue;
                     }
-                    let installed = c.steuve_nominal(on);
+                    let installed = c.steuve_nominal(on, self.rules.grouping);
                     let requested = floor.total + (Kw(*utopia) - floor.total) * (1.0 - alpha);
                     let Some(lim) = self.rules.limit(c, requested, on) else { continue };
                     match cur {
+                        None if self.state.tracker.held_back(&c.id, now) => {}
                         None => changes.push((0, installed.0 - lim.value().0, Change::Command(Box::new((c.clone(), lim, reason.clone()))))),
                         Some(cur) => {
+                            // The limit in force stands while a refusal holds back the order that would replace it.
+                            if self.state.tracker.held_back(&c.id, now) {
+                                continue;
+                            }
                             let delta = lim.value().0 - cur.limit.0;
-                            if delta.abs() > (0.5f64).max(cur.limit.0 * 0.05) {
+                            // Small changes wait — unless the asset is congested and this is what is missing.
+                            if delta.abs() > tolerance(cur.limit).0 || (*urgent && delta <= -0.05) {
                                 let mut reason = reason.clone();
                                 let prio = if delta < 0.0 {
                                     0
@@ -1061,7 +1310,11 @@ impl Engine {
                                     1
                                 };
                                 changes.push((prio, -delta, Change::Command(Box::new((c.clone(), lim, reason)))));
-                            } else if cur.valid_until.duration_since(now) < self.rules.command_duration / 4 {
+                            } else if self.state.tracker.state(&c.id) == State::Unknown
+                                || (cur.valid_until.duration_since(now) < self.rules.command_duration / 4
+                                    && self.valid_until(c, now).duration_since(cur.valid_until) > SignedDuration::from_mins(1))
+                            {
+                                // An order nobody answered is decided afresh: it may never have arrived.
                                 let reason = Reason { cause: Cause::Renew, ..reason.clone() };
                                 // A renewal goes through the floor computation like any other command.
                                 if let Some(lim) = self.rules.limit(c, cur.limit, on) {
@@ -1111,18 +1364,47 @@ impl Engine {
 /// The point at which this cycle's thermal or voltage estimate was calculated.
 enum Controller {
     Thermal(AssetRef),
-    Voltage(NodeId),
+    Voltage(NodeId, Option<BusbarVoltage>),
 }
 
 /// An open shortfall is tied to a physical location for its entire lifetime.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) enum ShortfallSite {
     Thermal(String),
     Voltage(NodeId),
 }
 
-/// Per connection: the depth α, the reason, and the utopia the depth applies to.
-type Plan = BTreeMap<ConnectionId, (f64, Reason, f64)>;
+/// What a cycle asks of each target.
+type Plan = BTreeMap<ConnectionId, Planned>;
+
+struct Planned {
+    /// The depth α.
+    alpha: f64,
+    reason: Reason,
+    /// The utopia the depth applies to.
+    utopia: f64,
+    /// The asset is congested now.
+    urgent: bool,
+    /// The order in force stands as it is: no change, no renewal.
+    hold: bool,
+}
+
+/// What a controller carries from one cycle to the next.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Control {
+    /// Its depth α.
+    alpha: f64,
+    /// The last step back.
+    stepped: Timestamp,
+    /// The share of the ordered reduction that shows in the grid.
+    delivered: f64,
+}
+
+/// How far a meter may read above a limit that is kept, and by how much a limit moves before it is
+/// worth a new order.
+fn tolerance(limit: Kw) -> Kw {
+    Kw(0.5).max(limit * 0.05)
+}
 
 /// What one cycle's controllers decided.
 #[derive(Default)]
@@ -1130,11 +1412,13 @@ struct Acc {
     plan: Plan,
     congestions: Vec<Congestion>,
     short: BTreeSet<ShortfallSite>,
-    next: BTreeMap<Option<AssetRef>, (f64, Timestamp)>,
+    next: BTreeMap<Option<AssetRef>, Control>,
 }
 
 /// One controller's inputs this cycle.
 struct Spec {
+    /// Its measurement is missing: what it ordered stands, and nothing new is decided.
+    hold: bool,
     controller: Controller,
     limit: f64,
     estimate: Estimate,
@@ -1142,6 +1426,8 @@ struct Spec {
     target: f64,
     determined: bool,
     congested: bool,
+    /// The share of the ordered reduction that shows, where it can be seen.
+    delivered: Option<f64>,
     members: Vec<Member>,
     inputs: Vec<InputRef>,
 }
@@ -1157,23 +1443,33 @@ struct Member {
     utopia: f64,
     floor: f64,
     relay: bool,
+    /// The depth a controller further down already asks of it.
+    base: f64,
     /// The deepest `α` this member may take (below 1 only for a präventiv budget running out).
     cap: f64,
+    /// Whether its relief may be relied on.
+    counted: bool,
 }
 
 impl Member {
     fn allowed(&self, alpha: f64) -> f64 {
-        let alpha = alpha.min(self.cap);
+        let alpha = alpha.max(self.base).min(self.cap);
         if self.relay { if alpha >= 0.5 { self.floor } else { f64::INFINITY } } else { self.floor + (1.0 - alpha) * (self.utopia - self.floor).max(0.0) }
     }
 }
 
-/// The smallest `α` whose relief covers `needed`, and what is missing at `α = 1`.
-fn solve(members: &[Member], needed: f64) -> (f64, f64) {
+/// What the members that count draw less at depth `alpha`, weighted.
+fn relief(members: &[Member], alpha: f64) -> f64 {
+    members.iter().filter(|m| m.counted).map(|m| m.weight * (m.demand - m.allowed(alpha)).max(0.0)).sum()
+}
+
+/// The smallest `α` whose relief covers `needed`, and what is missing at `α = 1`, when `delivered`
+/// is the share of a reduction that arrives.
+fn solve(members: &[Member], needed: f64, delivered: f64) -> (f64, f64) {
     if needed <= 0.0 {
         return (0.0, 0.0);
     }
-    let relief = |alpha: f64| -> f64 { members.iter().map(|m| m.weight * (m.demand - m.allowed(alpha)).max(0.0)).sum() };
+    let relief = |alpha: f64| relief(members, alpha) * delivered;
     let full = relief(1.0);
     if full < needed {
         return (1.0, needed - full);

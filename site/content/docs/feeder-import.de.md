@@ -4,6 +4,7 @@ description = "Einen radialen CGMES-3.0-Strangauszug mit den freigegebenen Bemes
 weight = 11
 
 [extra]
+seo_title = "CGMES-3.0-Netzmodell eines Niederspannungsstrangs importieren"
 group = "operate"
 +++
 

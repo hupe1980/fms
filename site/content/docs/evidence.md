@@ -20,9 +20,9 @@ hash.
 
 ```console
 $ fms verify evidence.jsonl
-✓ 1351 records, chain intact
-  head       9a193cb78d6b1c181262d06a0023badece33d80d655c5abe10df5c84fd1b041a
-  tree head  1351:bf3d07a8d9f3a1d48004f93edbb4615676aef4b576c01dc8c040307ff9fa5fd6
+✓ 1274 records, chain intact
+  head       70f414fc7db6b2ba6b657a5a382de951332880c649d629a268da3ecafcef7b9d
+  tree head  1274:31b06253ffb9ef5c1dcaa6e884e7b978a351e743fd73d2d8a4362d3b25a79609
 $ fms verify evidence.jsonl --expect-head 9f3a…
 ✗ the anchored head is not in this log — records were removed from its end, or it is another log
 ```
@@ -46,7 +46,8 @@ hard voltage floor, a `voltage-shortfall` alarm records the remaining gap as `mi
 
 An alarm about the grid or a measurement has a second one that ends it, such as `feed-in` and
 `feed-in-cleared`, so the log also tells how long it lasted. `voltage-band` carries the estimate, node
-and phase behind it; it comes from the busbar reading and no limit refers to it.
+and phase behind it; it comes from the busbar reading and no limit refers to it. `limit-not-kept`
+names the connection, the limit and the reading above it, and `limit-kept` ends it.
 
 ## Prove one record
 
@@ -58,8 +59,8 @@ anchor that the way you keep the head.
 
 ```console
 $ fms prove evidence.jsonl --record 1 > limit.json
-$ fms check-proof limit.json --head 1351:bf3d07a8…
-✓ record 1 is in the log of 1351 records with root bf3d07a8…
+$ fms check-proof limit.json --head 1274:31b06253…
+✓ record 1 is in the log of 1274 records with root 31b06253…
   command 2026-01-15T17:00:00Z  connection=H405c  floor=10.5  limit=10.5  regime=netzorientiert  valid_until=2026-01-15T18:00:00Z
 ```
 
@@ -72,10 +73,10 @@ To show that the log only grew since an anchored head, without handing over the 
 
 ```console
 $ fms prove evidence.jsonl --extends 100 > grew.json
-$ fms check-proof grew.json --old 100:6d26… --head 1351:bf3d07a8…
-✓ the log of 1351 records extends the anchored first 100: none of them changed
-$ fms verify evidence.jsonl --anchor 100:6d26…
-✓ extends the anchored tree head; 1251 records after it are not covered by the anchor
+$ fms check-proof grew.json --old 100:ea88… --head 1274:31b06253…
+✓ the log of 1274 records extends the anchored first 100: none of them changed
+$ fms verify evidence.jsonl --anchor 100:ea88…
+✓ extends the anchored tree head; 1174 records after it are not covered by the anchor
 ```
 
 **Disclosure.** A proof discloses no other record, but the proven record is shown whole. A limit's
@@ -97,10 +98,10 @@ $ fms keygen --out evidence.key --origin fms.example-dso.de/evidence
   For a verifier that cannot check ML-DSA-44 yet, the Ed25519 key of the same log:
   fms.example-dso.de/evidence+9ac752d9+AbVclUtc…
 $ fms checkpoint evidence.jsonl --origin fms.example-dso.de/evidence --key evidence.key --state checkpoints/ > checkpoint.note
-✓ signed 1351 records as fms.example-dso.de/evidence (new publisher state)
+✓ signed 1274 records as fms.example-dso.de/evidence (new publisher state)
 $ fms prove evidence.jsonl --record 1 --checkpoint checkpoint.note --log-key evidence.key.vkey > limit.proof
 $ fms check-proof limit.proof --log-key evidence.key.vkey
-✓ record 1 is in fms.example-dso.de/evidence's log of 1351 records, as signed
+✓ record 1 is in fms.example-dso.de/evidence's log of 1274 records, as signed
 ```
 
 Publish the verifier key once, on your website or in the customer contract. The
@@ -119,10 +120,10 @@ recipient needs nothing else. The proof is a standard
 
 ```console
 $ fms explain evidence.jsonl H101c
-H101c — 6 reductions
+H101c — 5 reductions
 
   15.01. 18:00–21:05  ≤ 4.200 kW  floor 4.200 kW  relieve · netzorientiert  on T1 · 30 measurements  acknowledged 18:05:00
-  15.01. 21:05–21:15  ≤ 7.600 kW  floor 4.200 kW  restore · netzorientiert  on T1 · 30 measurements  acknowledged 21:10:00
+  15.01. 21:05–21:35  ≤ 7.600 kW  floor 4.200 kW  restore · netzorientiert  on T1 · 30 measurements  acknowledged 21:10:00
   …
 ```
 
@@ -159,13 +160,13 @@ fms publish document --manifest day/reporting-month.json --out day/measures.md
 ```
 
 ```text
-### M001 · 14.10.2026 18:10 – 14.10.2026 22:45 · netzorientiert · Auslastung von L4-01
+### M001 · 14.10.2026 18:10 – 14.10.2026 22:55 · netzorientiert · Auslastung von L4-01
 
 Anlass: Schätzwert 177,8 kW (σ 1,8) gegen Grenze 171,0 kW; benötigte Entlastung 15,4 kW.
-Regelwerk bk6-22-300/netzorientiert/fnn-2025-03; 9 Messwerte; Nachweis #1.
+Regelwerk bk6-22-300/netzorientiert/2026-12; 9 Messwerte; Nachweis #1.
 
-| Steuerbare Ressource | SR-ID | tiefste Grenze | Mindestleistung | installiert | Intensität | von | bis | Dauer |
-| H401a | – | 7,6 kW | 7,6 kW | 19,0 kW | 60,2 % | 14.10.2026 18:10 | 14.10.2026 22:45 | 4,58 h |
+| Steuerbare Ressource | SR-ID | tiefste Grenze | Mindestleistung | installiert | Intensität | von | bis | Dauer | Ausgang |
+| H401a | – | 7,6 kW | 7,6 kW | 19,0 kW | 60,2 % | 14.10.2026 18:10 | 14.10.2026 22:55 | 4,75 h | bestätigt |
 …
 ```
 
@@ -173,7 +174,18 @@ Regelwerk bk6-22-300/netzorientiert/fnn-2025-03; 9 Messwerte; Nachweis #1.
   instruction, under one regime, whose intervals overlap, is one measure. Its trigger is the
   first limit's reason, with the evidence sequence number to reopen it.
 - **Addressees** are the controlled resources with their SR-ID, deepest limit, floor, installed
-  power, intensity (the share of installed power above the floor that was withheld) and hours.
+  power, intensity (the share of installed power above the floor that was withheld), hours and outcome.
+- **Outcome.** What counts is the instruction, as Ziff. 8.4 asks for the power "zur Kürzung
+  angewiesen":
+
+  | Outcome | Meaning | Hours and intensity |
+  |---|---|---|
+  | bestätigt | accepted by the receiver | counted |
+  | ohne Antwort | sent, nothing heard yet | counted |
+  | ungeklärt | the receiver may have acted | counted |
+  | abgelehnt | refused; the earlier limit went on | listed, not counted |
+
+  An order withheld before it left instructed nobody and does not appear.
 - **Retention**: each measure states the last day it must be kept: the Berlin date of its end,
   two years on. Erasure uses the same date.
 - **Präventiv** limits are checked per Netzbereich against Ziff. 10.5: within 24 months of the

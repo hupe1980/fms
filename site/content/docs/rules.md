@@ -13,13 +13,16 @@ every command records the edition it was made under, and a recording replays und
 Because a rule set is configuration, and configuration can be edited, `RuleSet::validate` refuses
 any value outside the legal bounds.
 
-| Edition | Valid from | Voltage control acts below |
-|---|---|---|
-| `bk6-22-300/netzorientiert/fnn-2025-03` (current) | 1 March 2025 | 0.91 p.u. (−9 %) |
-| `bk6-22-300/netzorientiert` | 1 January 2024 | 0.928 p.u. (−7.2 %) |
+| Edition | Valid from | Voltage control acts below | Voltage from | Heat pumps are summed |
+|---|---|---|---|---|
+| `bk6-22-300/netzorientiert/2026-12` (current) | 1 March 2025 | 0.91 p.u. (−9 %) | the measured busbar | per operator |
+| `bk6-22-300/netzorientiert/fnn-2025-03` | 1 March 2025 | 0.91 p.u. (−9 %) | a nominal busbar | per connection |
+| `bk6-22-300/netzorientiert` | 1 January 2024 | 0.928 p.u. (−7.2 %) | a nominal busbar | per connection |
 
-The first edition took the −8 % of FNN Hinweis 2c for the whole permitted voltage drop. It is 80 %
-of the 10 % that DIN EN 50160 permits. The current edition corrects that; new decisions use it.
+Each edition corrects the one below it, and new decisions use the current one. The first took the
+−8 % of FNN Hinweis 2c for the whole permitted voltage drop; it is 80 % of the 10 % that DIN EN 50160
+permits. The second summed the heat pumps of different operators and ignored what the station
+measures at its busbar.
 
 ## Who is controllable
 
@@ -27,17 +30,29 @@ of the 10 % that DIN EN 50160 permits. The current edition corrects that; new de
 |---|---|
 | Non-public charging points, heat pumps incl. Heizstab, space cooling, storage when charging | Ziff. 2.4.1 |
 | Netzanschlussleistung **above** 4.2 kW, on low voltage | Ziff. 2.4.1 |
-| Several heat pumps (or cooling units) behind one connection are **one** SteuVE if their sum is above 4.2 kW, whoever operates them | Ziff. 2.4.2 |
+| Several heat pumps (or cooling units) **of one operator** behind one connection are **one** SteuVE if their sum is above 4.2 kW | Ziff. 2.4.2 |
 | Qualifying devices commissioned from 1 January 2024 participate, subject to the documented special-rights and space-use exceptions | Ziff. 3.1.b |
 | Eligible pre-2024 devices with a prior § 14a reduced charge enter by 1 January 2029. Other eligible legacy devices can transfer voluntarily. Night storage keeps its separate regime. | Ziff. 10.1–10.4 |
 | Technical exemption requires evidenced inability to control, unreasonable retrofit effort and commissioning by 31 December 2026 | Ziff. 10.6 |
+
+**Two operators behind one connection.** Ziff. 2.4.2 speaks only of the connection; the
+Bundesnetzagentur [reads it per operator](https://www.bundesnetzagentur.de/DE/Vportal/Energie/SteuerbareVBE/artikel.html),
+for the Mindestleistung too. FMS follows that reading, and it never lowers a floor:
+
+| Heat pumps of two operators | Summed | Per operator |
+|---|---|---|
+| 8 + 8 kW, direct control | 6.4 kW | 8.4 kW |
+| 8 + 8 kW, one EMS | 6.4 kW | 7.56 kW |
+| 3 + 3 kW | one SteuVE, 4.2 kW | not controllable |
+
+The operator is a field of each device in the feeder model, so check it when you commission.
 
 ## What is owed: the Mindestleistung
 
 | Mode | Floor | Clause |
 |---|---|---|
 | Direktansteuerung | 4.2 kW per SteuVE; 0.4 × power for heat pumps or cooling above 11 kW | Ziff. 4.5.1 |
-| One EMS | Base + (n − 1) · GZF · 4.2 kW, GZF 0.8 … 0.45. The base is 4.2 kW, or 0.4 × the larger thermal category total (heat pumps or cooling) when either exceeds 11 kW. | Ziff. 4.5.2 |
+| One EMS | Base + (n − 1) · GZF · 4.2 kW, GZF 0.8 … 0.45. The base is 4.2 kW, or 0.4 × the largest thermal SteuVE (heat pumps or cooling) when it exceeds 11 kW. | Ziff. 4.5.2 |
 | Relay (W4) | holds every SteuVE at the minimum | FNN Hinweis 2a |
 
 The operator chooses direct or EMS control per eligible unit. Each commissioned target receives
@@ -70,6 +85,9 @@ to it, and the command records that it was.
   (temperature-dependent) or of the permitted voltage drop, which is −8 % of nominal. FMS acts at
   90 % by default, for voltage at −9 %, and a rule set that acts earlier than −8 % is refused. For
   loading it aims 5 % below the trigger.
+- **Which voltage** (DIN EN 50160). The band holds at the customer, so a station that measures its
+  busbar decides from there. Limits still answer only for the feeder's own drop.
+  [The voltage band](@/docs/grid-state.md#voltage-band)
 - **Präventiv** (Ziff. 10.5). Planning data are allowed only where netzorientierte control is
   not yet possible:
   - at most two hours per day;

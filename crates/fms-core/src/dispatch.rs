@@ -7,9 +7,14 @@
 //!                Unknown ──next command──▶ Commanded
 //! ```
 //!
-//! Planning uses [`Tracker::effective`]: the commanded value while commanded or confirmed, the
-//! failsafe value in failsafe, and *nothing* when unknown — the conservative assumption for the
-//! grid. Evidence keeps the unknown state, the conservative assumption for the customer.
+//! Silence is not failure: a held-back order can still arrive (arXiv 2608.03751), so a limit
+//! nobody confirmed is neither in force nor gone. Planning asks two questions and takes the side
+//! that is safe for the grid in each:
+//!
+//! - [`Tracker::may_hold`]: which limit may be in force? Its load comes back when it ends, so an
+//!   unanswered limit counts until its end time, and so does one whose release nobody confirmed.
+//! - [`Tracker::answers`]: may the resource's reduction be relied on? Not after silence or a
+//!   refusal, until it acknowledges an order again.
 
 use crate::command::{Command, MessageId};
 use crate::model::ConnectionId;
@@ -50,15 +55,34 @@ pub struct Transition {
     pub why: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Resource {
     state: State,
     current: Option<Command>,
+    /// The order `current` replaced and whether it was acknowledged. It applies again if the new
+    /// one is refused or never leaves.
+    replaced: Option<(Command, bool)>,
     deadline: Option<Timestamp>,
     failsafe: Option<Kw>,
     failsafe_for: jiff::SignedDuration,
     /// When the failsafe began; `None` once it has lapsed and the device is unbound.
     failsafe_since: Option<Timestamp>,
+    /// A released limit whose release is not confirmed yet.
+    released: Option<Released>,
+    /// The last order went unanswered or was refused; an acknowledgement clears it.
+    unreliable: bool,
+    /// When the first order without an answer went out; newer orders do not restart the wait.
+    unanswered: Option<Timestamp>,
+    /// After a refusal: no new order before this instant.
+    not_before: Option<Timestamp>,
+}
+
+/// A limit that stays possible until its release is confirmed or it ends by itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Released {
+    limit: Kw,
+    until: Timestamp,
+    release: MessageId,
 }
 
 /// Parameters of delivery.
@@ -70,8 +94,13 @@ pub struct Delivery {
     pub max_attempts: u32,
 }
 
+/// The least time between a refused order's decision and the next order to that resource. An order
+/// withheld as five minutes old (BK6-22-300 Anlage 1 Ziff. 4.2) is thus replaced at once.
+pub const RETRY_AFTER: jiff::SignedDuration = jiff::SignedDuration::from_mins(5);
+
 /// The per-resource state machines.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct Tracker {
     res: BTreeMap<ConnectionId, Resource>,
 }
@@ -86,9 +115,27 @@ pub struct TickOutcome {
 }
 
 impl Tracker {
+    /// Whether both follow the same resources, each with the same failsafe.
+    pub(crate) fn follows_same(&self, other: &Tracker) -> bool {
+        self.res.len() == other.res.len()
+            && self.res.iter().zip(&other.res).all(|((a, x), (b, y))| (a, x.failsafe, x.failsafe_for) == (b, y.failsafe, y.failsafe_for))
+    }
+
     /// Register a connection and its failsafe value.
     pub fn register(&mut self, c: ConnectionId, failsafe: Option<Kw>, failsafe_for: jiff::SignedDuration) {
-        self.res.entry(c).or_insert(Resource { state: State::Idle, current: None, deadline: None, failsafe, failsafe_for, failsafe_since: None });
+        self.res.entry(c).or_insert(Resource {
+            state: State::Idle,
+            current: None,
+            replaced: None,
+            deadline: None,
+            failsafe,
+            failsafe_for,
+            failsafe_since: None,
+            released: None,
+            unreliable: false,
+            unanswered: None,
+            not_before: None,
+        });
     }
 
     /// The state of a resource.
@@ -103,22 +150,37 @@ impl Tracker {
         self.res.get(c).and_then(|r| r.current.as_ref())
     }
 
-    /// The limit planning should assume.
+    /// The limit that may be in force: ordered and not refused, whether or not it was confirmed,
+    /// or released without a confirmation yet.
     #[must_use]
-    pub fn effective(&self, c: &ConnectionId) -> Option<Kw> {
+    pub fn may_hold(&self, c: &ConnectionId) -> Option<Kw> {
         let r = self.res.get(c)?;
         match r.state {
-            State::Commanded | State::Confirmed => r.current.as_ref().map(|c| c.limit),
+            State::Commanded | State::Confirmed | State::Unknown => r.current.as_ref().map(|c| c.limit),
             // After its duration the EMS is no longer bound by the failsafe value.
             State::Failsafe => r.failsafe.filter(|_| r.failsafe_since.is_some()),
-            State::Idle | State::Unknown => None,
+            State::Idle => r.released.as_ref().map(|l| l.limit),
         }
+    }
+
+    /// Whether planning may count on the resource to follow an order.
+    #[must_use]
+    pub fn answers(&self, c: &ConnectionId) -> bool {
+        self.res.get(c).is_none_or(|r| !r.unreliable)
+    }
+
+    /// Whether a refusal still holds back the next order.
+    #[must_use]
+    pub fn held_back(&self, c: &ConnectionId, now: Timestamp) -> bool {
+        self.res.get(c).and_then(|r| r.not_before).is_some_and(|t| now < t)
     }
 
     /// Record that a command is being sent.
     pub fn send(&mut self, cmd: &Command, now: Timestamp, d: Delivery) -> Option<Transition> {
         let r = self.res.get_mut(&cmd.connection)?;
-        r.current = Some(cmd.clone());
+        r.replaced = r.current.replace(cmd.clone()).map(|old| (old, r.state == State::Confirmed));
+        r.released = None;
+        r.unanswered.get_or_insert(now);
         r.deadline = Some(now.saturating_add(d.ack_timeout).unwrap_or(now));
         if r.state == State::Failsafe {
             // The channel is down: the Steuerbox rejects whatever arrives during the fault (FNN 2a).
@@ -145,13 +207,41 @@ impl Tracker {
     /// Record that a reduction ended (released by the engine).
     pub fn release(&mut self, c: &ConnectionId, msg: MessageId) -> Option<Transition> {
         let r = self.res.get_mut(c)?;
-        r.current = None;
+        let ended = r.current.take();
+        r.replaced = None;
         r.deadline = None;
+        r.unanswered = None;
         if r.state == State::Failsafe {
             return None;
         }
+        r.released = ended.map(|l| Released { limit: l.limit, until: l.valid_until, release: msg });
         let from = std::mem::replace(&mut r.state, State::Idle);
         (from != State::Idle).then(|| Transition { connection: c.clone(), from, to: State::Idle, msg: Some(msg), why: "released".into() })
+    }
+
+    /// The order was refused or never left: it is not in force, and the limit it was to replace
+    /// still is, until its own end. The next order waits until [`RETRY_AFTER`] the decision, so a
+    /// resource that refuses is not asked again on every cycle.
+    pub fn refuse(&mut self, c: &ConnectionId, msg: MessageId, now: Timestamp) -> Option<Transition> {
+        let r = self.res.get_mut(c)?;
+        r.not_before = r.current.take().and_then(|cur| cur.decided_at.checked_add(RETRY_AFTER).ok());
+        let still = r.replaced.take().filter(|(old, _)| old.valid_until > now);
+        r.deadline = None;
+        r.unreliable = true;
+        r.unanswered = None;
+        let (to, msg, why) = match still {
+            Some((old, confirmed)) => {
+                let msg = old.msg;
+                r.current = Some(old);
+                (if confirmed { State::Confirmed } else { State::Unknown }, msg, "refused; the earlier limit still applies")
+            }
+            None => (State::Idle, msg, "refused"),
+        };
+        if r.state == State::Failsafe {
+            return None;
+        }
+        let from = std::mem::replace(&mut r.state, to);
+        (from != to).then(|| Transition { connection: c.clone(), from, to, msg: Some(msg), why: why.into() })
     }
 
     /// An acknowledgement arrived. `Err` names why it was ignored.
@@ -160,12 +250,22 @@ impl Tracker {
     /// When the message is unknown or superseded — it is never applied.
     pub fn ack(&mut self, c: &ConnectionId, msg: MessageId) -> Result<Option<Transition>, String> {
         let r = self.res.get_mut(c).ok_or_else(|| "unknown resource".to_owned())?;
+        if r.released.as_ref().is_some_and(|l| l.release == msg) {
+            r.released = None;
+            r.unreliable = false;
+            r.unanswered = None;
+            return Ok(None);
+        }
         match &r.current {
             Some(cur) if cur.msg == msg => {}
             Some(_) => return Err("superseded message".into()),
             None => return Err("no command in flight".into()),
         }
+        r.replaced = None;
         r.deadline = None;
+        r.unreliable = false;
+        r.unanswered = None;
+        r.not_before = None;
         if r.state == State::Confirmed || r.state == State::Failsafe {
             return Ok(None);
         }
@@ -191,6 +291,11 @@ impl Tracker {
         }
         r.state = State::Idle;
         r.current = None;
+        r.replaced = None;
+        r.released = None;
+        r.unreliable = false;
+        r.unanswered = None;
+        r.not_before = None;
         r.deadline = None;
         r.failsafe_since = None;
         Some(Transition { connection: c.clone(), from: State::Failsafe, to: State::Idle, msg: None, why: "channel restored".into() })
@@ -200,6 +305,9 @@ impl Tracker {
     pub fn tick(&mut self, now: Timestamp, d: Delivery) -> TickOutcome {
         let mut out = TickOutcome::default();
         for (id, r) in &mut self.res {
+            if r.released.as_ref().is_some_and(|l| l.until <= now) {
+                r.released = None;
+            }
             if r.state == State::Failsafe
                 && let Some(since) = r.failsafe_since
                 && since.saturating_add(r.failsafe_for).unwrap_or(since) <= now
@@ -213,11 +321,18 @@ impl Tracker {
                     why: "failsafe duration over; the EMS is unbound".into(),
                 });
             }
+            // Orders that replace one another within the wait would otherwise hide the silence.
+            let patience = d.ack_timeout * i32::try_from(d.max_attempts * (d.max_attempts + 1) / 2).unwrap_or(1);
+            if r.state == State::Commanded && r.unanswered.is_some_and(|since| now.duration_since(since) >= patience) {
+                r.unreliable = true;
+            }
             let Some(cur) = r.current.as_mut() else { continue };
             if cur.valid_until <= now {
                 let from = r.state;
                 r.current = None;
+                r.replaced = None;
                 r.deadline = None;
+                r.unanswered = None;
                 if matches!(from, State::Commanded | State::Confirmed | State::Unknown) {
                     r.state = State::Idle;
                     out.transitions.push(Transition { connection: id.clone(), from, to: State::Idle, msg: None, why: "expired".into() });
@@ -231,6 +346,7 @@ impl Tracker {
                     out.resend.push(cur.clone());
                 } else {
                     r.state = State::Unknown;
+                    r.unreliable = true;
                     r.deadline = None;
                     out.transitions.push(Transition {
                         connection: id.clone(),

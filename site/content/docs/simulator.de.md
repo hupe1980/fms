@@ -138,7 +138,7 @@ Jeder der beiden Peers lässt sich durch eine kompatible externe LPC-Implementie
 `fms sim` vergleicht denselben Bedarf mit und ohne Steuerung. Lesen Sie Engpassminuten,
 Spitzenauslastung, abgeregelte Energie und den am stärksten betroffenen Haushalt zusammen. An
 `cold-snap` mit Seed 1 senkt die Steuerung die Engpassminuten von 135 auf null und die
-Spitzenauslastung von 125,8 % auf 93,5 %. Sie regelt über den Strang 513,3 kWh ab, ohne eine
+Spitzenauslastung von 125,8 % auf 93,5 %. Sie regelt über den Strang 510,1 kWh ab, ohne eine
 Begrenzung unter einer Mindestleistung.
 
 Das Protokolllabor sendet solche Begrenzungen über Control Measures v1 an einen
@@ -165,13 +165,13 @@ Spitzenauslastung auf L4-01.
 |---|---:|---:|
 | Engpassminuten mit Steuerung | 0 | 0 |
 | Spitzenauslastung mit Steuerung | 92,9 % | 92,9 % |
-| Abgeregelte Energie, alle Haushalte | 430,4 kWh | 262,0 kWh |
-| Am stärksten abgeregelter Haushalt | 23,6 kWh | 24,5 kWh |
+| Abgeregelte Energie, alle Haushalte | 413,3 kWh | 251,2 kWh |
+| Am stärksten abgeregelter Haushalt | 23,3 kWh | 23,9 kWh |
 | Verletzungen der Mindestleistung | 0 | 0 |
-| Befehle Entlastung / Verlängerung / Rückführung | 147 / 230 / 267 | 102 / 83 / 151 |
+| Befehle Entlastung / Verlängerung / Rückführung | 147 / 215 / 267 | 77 / 84 / 147 |
 
-Die Auswahl `downstream` regelt insgesamt 168,4 kWh weniger ab, ihr am stärksten betroffener
-Haushalt gibt dafür 0,9 kWh mehr ab: ein Zielkonflikt, den Engpassminuten allein verbergen
+Die Auswahl `downstream` regelt insgesamt 162,1 kWh weniger ab, ihr am stärksten betroffener
+Haushalt gibt dafür 0,6 kWh mehr ab: ein Zielkonflikt, den Engpassminuten allein verbergen
 würden.
 
 ## Eine CLS.EEDI-Zustellung prüfen {#check-a-cls-eedi-dispatch}

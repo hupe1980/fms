@@ -46,7 +46,8 @@ function serve(cmd, args, env, pattern = /(http:\/\/127\.0\.0\.1:\d+)/) {
 
 async function shot(browser, url, file, { path = "/", dark, credentials, wait, action, prepare, part } = {}) {
   const context = await browser.newContext({
-    viewport,
+    // A part taller than the window would scroll under the header.
+    viewport: part ? { ...viewport, height: 1600 } : viewport,
     deviceScaleFactor: 1,
     httpCredentials: credentials,
     colorScheme: dark ? "dark" : "light",
@@ -95,16 +96,17 @@ try {
   const outage = await desk(["--demo", "channel-outage"]);
   await shot(browser, outage, "feeder-overview.png", { wait: "Feeder topology" });
   // The incident register searched to H304c, as the operator guide describes it.
-  await shot(browser, outage, "operator-desk.png", {
+  const incident = {
     path: "/incidents?q=H304c",
     action: async (page) => {
       await page.getByRole("link", { name: /Power limit Confirmed H304c/i }).click();
       await page.getByText("Protected floor").first().waitFor();
     },
-  });
+  };
+  await shot(browser, outage, "operator-desk.png", incident);
+  await shot(browser, outage, "operator-desk-dark.png", { ...incident, dark: true });
 
   const trends = await desk(["--demo", "feeder-trends"]);
-  await shot(browser, trends, "operator-desk-dark.png", { dark: true, wait: "Measured trend" });
   await shot(browser, trends, "measurement-trend.png", {
     part: region("Measured trend"),
     action: async (page) => {

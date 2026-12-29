@@ -40,6 +40,8 @@
   <meta property="og:description" content="{{ meta_description }}">
   <meta property="og:url" content="{{ canonical }}">
   <meta property="og:image" content="{{ get_url(path='images/operator-desk.png') }}">
+  <meta property="og:image:width" content="1440">
+  <meta property="og:image:height" content="900">
   <meta property="og:image:alt" content="{% if de %}Der FMS-Desk: Trafoauslastung eines Strangs, Vorfälle und gesendete Begrenzungen{% else %}The FMS operator desk: a feeder's transformer loading, incidents and the limits sent{% endif %}">
   <meta name="twitter:card" content="summary_large_image">
   <script type="application/ld+json">
@@ -55,6 +57,7 @@
     "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
     "codeRepository": {{ config.extra.repo | json_encode() | safe }}, "programmingLanguage": "Rust",
     "featureList": [{% for f in here.extra.features %}{{ f.title | json_encode() | safe }}{% if not loop.last %}, {% endif %}{% endfor %}],
+    "downloadUrl": "{{ config.extra.repo }}/releases/latest",
     "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"},
     "keywords": {{ here.extra.keywords | json_encode() | safe }},
     "sameAs": [{{ config.extra.repo | json_encode() | safe }}, {{ config.extra.crate | json_encode() | safe }}]}
@@ -71,6 +74,7 @@
     "description": {{ meta_description | json_encode() | safe }},
     "url": {{ canonical | json_encode() | safe }}, "inLanguage": "{{ lang }}",
     {%- if page is defined and page.updated %} "dateModified": "{{ page.updated }}",{% endif %}
+    "author": {"@type": "Person", "name": "hupe1980", "url": "https://github.com/hupe1980"},
     "about": {"@type": "SoftwareApplication", "name": "FMS", "url": {{ root | json_encode() | safe }}},
     "isPartOf": {"@type": "WebSite", "name": "FMS", "url": {{ root | json_encode() | safe }}}},
    {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [

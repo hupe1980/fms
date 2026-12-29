@@ -9,7 +9,7 @@ mod rotation;
 mod timing;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use fms_core::evidence::{Log, documentation};
+use fms_core::evidence::{Log, Outcome, documentation};
 use fms_core::model::{Connection, ConnectionId, ControlMode, Device, DeviceKind, SrId};
 use fms_core::rules::RuleSet;
 use fms_core::sim::{self, Report};
@@ -352,7 +352,7 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
                 fuse: Kw(100.0),
             };
             let rules = RuleSet::current();
-            let steuve = c.steuve(on);
+            let steuve = c.steuve(on, rules.grouping);
             for s in &steuve {
                 println!("  {} {:<18} {}", st.good("●"), s.id, st.dim(&format!("{} · {:.1} kW", s.kind.label(), s.nominal.0)));
             }
@@ -448,14 +448,16 @@ fn run(cmd: Cmd, st: &Style) -> Result<ExitCode, String> {
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            println!("{} — {} reductions\n", st.bold(&connection), ivs.len());
+            println!("{} — {} reductions\n", st.bold(&connection), ivs.iter().filter(|iv| iv.counts()).count());
             let tz = fms_core::time::berlin();
             for iv in &ivs {
                 let (s, e) = (iv.start.to_zoned_datetime(tz.clone()), iv.end.to_zoned_datetime(tz.clone()));
-                let proof = iv.confirmed.map_or_else(
-                    || st.paint("33", "not acknowledged"),
-                    |c| st.good(&format!("acknowledged {}", c.to_zoned_datetime(tz.clone()).strftime("%H:%M:%S"))),
-                );
+                let proof = match (iv.outcome, iv.confirmed) {
+                    (Outcome::Refused, _) => st.paint("31", "refused"),
+                    (_, Some(c)) => st.good(&format!("acknowledged {}", c.to_zoned_datetime(tz.clone()).strftime("%H:%M:%S"))),
+                    (Outcome::Unresolved, None) => st.paint("33", "unresolved, may have applied"),
+                    _ => st.paint("33", "not acknowledged"),
+                };
                 println!(
                     "  {} {}–{}  {}  floor {:.3} kW  {}  {}  {}",
                     s.strftime("%d.%m."),
@@ -494,7 +496,8 @@ fn constraint_location(reason: &fms_core::command::Reason) -> String {
     match reason.kind {
         fms_core::state::CongestionKind::Thermal => format!("on {}", reason.asset),
         fms_core::state::CongestionKind::Voltage => {
-            reason.voltage_node.as_ref().map_or_else(|| "voltage at unrecorded node".to_owned(), |node| format!("voltage at node {node}"))
+            let node = reason.voltage_node.as_ref().map_or_else(|| "voltage at unrecorded node".to_owned(), |node| format!("voltage at node {node}"));
+            reason.busbar.map_or_else(|| node.clone(), |b| format!("{node} from a busbar measured at {:.3} p.u.", b.pu))
         }
     }
 }

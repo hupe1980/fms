@@ -1,4 +1,4 @@
-//! The grid operator's side of a local flexibility market, as UFTP 3.1 messages (spec 040):
+//! The grid operator's side of a local flexibility market, as UFTP 3.1 messages:
 //! a FlexRequest from forecast congestion, then FlexOrders from the offers in merit order.
 //! Deterministic throughout: message ids and order references are UUIDv5 over the inputs, so
 //! the same forecast and offers give the same documents, and no agent decides.

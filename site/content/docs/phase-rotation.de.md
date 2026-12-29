@@ -31,7 +31,7 @@ $ fms rotation station.csv
 station      asset         rated  phase-only      peak L1 / L2 / L3    mean  measure
 ONS          T1            577 A       0 min         98 / 76 / 70 %    80 %  none needed
 …
-ONS          L4-01         274 A      55 min        109 / 78 / 75 %    87 %  rotate: move 3 single-phase chargers off L1: 1 to L2, 2 to L3 → 91.7 %
+ONS          L4-01         274 A      55 min        109 / 78 / 75 %    87 %  rotate: move 3 single-phase chargers: 1 L1→L2, 2 L1→L3 → 91.7 %
 ```
 
 | Ausgabe | Bedeutung |

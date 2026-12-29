@@ -24,11 +24,11 @@ Kabels.
 $ fms bench accuracy --day cold-snap --seeds 3
 Grid state accuracy · cold-snap · cos φ 1 · AC truth (gridflow)
   configuration          seed   current P99 (≤ 10 %)   voltage P99 (≤ 2 %)      voltage error MAE / RMSE / max
-  feeders + 15 %            1         4.17 %                0.182 %         ✓     0.03 / 0.09 / 0.95 V
+  feeders + 15 %            1         4.17 %                0.171 %         ✓     0.03 / 0.09 / 0.99 V
   …
-  transformer + 30 %        1         5.48 %                0.302 %         ✓     0.07 / 0.16 / 1.20 V
+  transformer + 30 %        1         5.41 %                0.285 %         ✓     0.06 / 0.14 / 1.20 V
   …
-  none + 70 %               1         5.92 %                0.283 %         ✓     0.07 / 0.15 / 0.99 V
+  none + 70 %               1         5.86 %                0.283 %         ✓     0.06 / 0.15 / 0.99 V
   …
   transformer + 12 % ¹      1         8.54 %                0.398 %         ·     0.08 / 0.20 / 1.56 V
   …
@@ -107,10 +107,10 @@ $ fms bench baseline
 day                  policy  congested    band   <0.95   curtailed      kWh/min
 cold-snap            none      135 min   0.0 %   0.0 %     0.0 kWh
                      vfbr      135 min   0.0 %   0.0 %     0.0 kWh            –
-                     fms         0 min   0.0 %   0.0 %   513.3 kWh          3.8   ✓ fms
+                     fms         0 min   0.0 %   0.0 %   510.1 kWh          3.8   ✓ fms
 wallbox-evening      none       50 min   0.0 %   0.4 %     0.0 kWh
                      vfbr       20 min   0.0 %   0.4 %   109.9 kWh          3.7
-                     fms         0 min   0.0 %   0.0 %   430.4 kWh          8.6   ✓ fms
+                     fms         0 min   0.0 %   0.1 %   413.3 kWh          8.3   ✓ fms
 …
 beyond-14a           none      215 min   0.0 %   0.9 %     0.0 kWh
                      vfbr      225 min   0.0 %   0.7 %   340.0 kWh            –
@@ -164,8 +164,8 @@ The FMS left hidden minutes on 2 of 2 seed(s): § 14a's 4.2 kW minimum is above 
 Rotation · planned from the station's per-phase currents and each charger's phase, carried out on the truth without control
 1    L4-01  L1/L2/L3 109/78/75 %, 55 min phase-only  move H401b L1→L2, H401c L1→L3, H402a L1→L3
             → 91/84/87 %, 0 min phase-only ✓
-2    L4-01  L1/L2/L3 115/51/78 %, 110 min phase-only  move H401b L1→L2, H403a L1→L2, H403b L1→L3, H404b L1→L3
-            → 88/58/91 %, 0 min phase-only ✓
+2    L4-01  L1/L2/L3 115/51/78 %, 110 min phase-only  move H401b L1→L2, H403a L1→L2, H403b L1→L2, H404b L1→L2
+            → 89/70/78 %, 0 min phase-only ✓
 
 ⚠ engineering judgement: a single-phase charger draws 16 A (3.7 kW at 230 V); a moved charger is assumed to draw it whenever that hurts its new phase, and only in the overloaded minutes on its old one
 ⚠ from grid operators' summaries, not the text itself: VDE-AR-N 4100 bounds single-phase connection at 4.6 kVA and since 2026 asks for alternating phases from a site's second charger on
@@ -234,9 +234,8 @@ Vier Fehler, weil eine einzige Zahl die anderen verbergen würde:
 - **Mit gelesener Sammelschiene** 0,82 V: die drei Leiterspannungen der Station mit dem Fehler eines
   Zählers der Klasse 0,5. Diese Zahl gehört neben eine Feldstudie (RMSE 0,84–1,14 V).
 
-Der Messwert der Sammelschiene dient der Leitstelle. Verlässt ein Knoten 230 V ± 10 %, meldet das
-FMS `voltage-band`. Keine Begrenzung stützt sich darauf, denn die Ursache kann im Mittelspannungsnetz
-oder am Stufensteller liegen. [Das Spannungsband](@/docs/grid-state.de.md#voltage-band)
+Spannungsbedingte Begrenzungen gehen deshalb von der Sammelschiene aus, wo die Station sie misst.
+Verlässt ein Knoten 230 V ± 10 %, meldet das FMS `voltage-band`. [Das Spannungsband](@/docs/grid-state.de.md#voltage-band)
 
 Der Stromfehler bleibt am 99. Perzentil innerhalb der 10 % des FNN. Der Auszug umfasst den
 10.–23. Februar 2020 und liegt in `crates/fms/tests/data/wpuq/`.
@@ -349,6 +348,10 @@ Wetter für beide:
 | fms gegen Chronos-3 tiny | 1,053 (1,017–1,092): Chronos-3 gewinnt | 0,965 (0,924–1,000) |
 | fms gegen denselben Tag der Vorwoche | 0,597 | |
 
+Diese Intervalle behandeln Tage als unabhängig. Die Tafel unten berücksichtigt abhängige Tage, was sie
+verbreitert; der Vorsprung von tiny (1,017) hält dann vielleicht nicht. Die 37 Netze liegen nicht im
+Repository.
+
 Das 80-%-Intervall von fms deckt mit Wetter 80,0 % der Viertelstunden ab, ohne Wetter 79,7 %. Die 13 %
 beim WIS sind der gemessene Preis einer Prognose, die man lesen und nachrechnen kann.
 
@@ -357,30 +360,30 @@ $ fms bench forecast --load F168-15min.csv --load F184-15min.csv --load F190-15m
     --weather weather-day-ahead.csv \
     --open-model F168-chronos3-weather.csv --open-model F184-chronos3-weather.csv --open-model F190-chronos3-weather.csv
 Feeder load forecast · day-ahead, issued 10:00 · 2025-02-24 to 2025-03-23 · 3 feeders · probcast
-Loss relative to open-model (lower is better; 95 % interval from 200 paired day resamples). WIS over deciles; peak: the median's error at the observed daily maximum. Alarm F1: hours above 40 % of the feeder's maximum, alarmed by the median / the 90 % quantile (higher is better).
+Loss relative to open-model (lower is better; 95 % interval that allows for dependent days). WIS over deciles; peak: the median's error at the observed daily maximum. Alarm F1: hours above 40 % of the feeder's maximum, alarmed by the median / the 90 % quantile (higher is better).
 
   model                   days  WIS                    peak error                alarm F1  80 % cover
   open-model                84  1.000 (1.000–1.000)    1.000 (1.000–1.000)    0.73 / 0.59       86 %
-  fms                       84  1.243 (1.153–1.337)    1.092 (0.953–1.218)    0.67 / 0.57       81 %
-  naive-two-day             82  1.681 (1.481–1.915)    1.182 (0.976–1.495)              –       80 %
-  climatology               84  1.873 (1.594–2.299)    0.923 (0.768–1.106)    0.61 / 0.46       65 %
-  fms-profile               84  1.956 (1.642–2.411)    0.877 (0.702–1.082)    0.59 / 0.45       65 %
-  pooled-vanilla            84  2.000 (1.620–2.371)    1.348 (1.174–1.530)    0.64 / 0.55       68 %
-  calendar-climatology      84  2.042 (1.699–2.507)    0.775 (0.636–0.917)    0.58 / 0.46       58 %
-  naive-week                79  2.624 (2.243–3.090)    1.512 (1.237–1.837)              –       72 %
+  fms                       84  1.243 (1.108–1.394)    1.092 (0.962–1.240)    0.67 / 0.57       81 %
+  naive-two-day             82  1.681 (1.532–1.845)    1.182 (0.837–1.671)              –       80 %
+  climatology               84  1.873 (1.277–2.748)    0.923 (0.695–1.225)    0.61 / 0.46       65 %
+  fms-profile               84  1.956 (1.305–2.930)    0.877 (0.628–1.224)    0.59 / 0.45       65 %
+  pooled-vanilla            84  2.000 (1.425–2.809)    1.348 (1.075–1.690)    0.64 / 0.55       68 %
+  calendar-climatology      84  2.042 (1.330–3.137)    0.775 (0.566–1.060)    0.58 / 0.46       58 %
+  naive-week                79  2.624 (2.168–3.176)    1.512 (1.025–2.232)              –       72 %
   Feeder-days not forecast: naive-two-day 2, naive-week 5. --json gives each reason.
   Alarm F1 leaves out 10 hour windows with a missing quarter hour.
   Peak scores leave out 2 feeder-days with a missing quarter hour.
 
-fms does not beat the open model: it loses (WIS relative to it 1.243 (1.153–1.337)).
-At the daily peak: fms does not beat the open model: no significant difference (peak error relative to it 1.092 (0.953–1.218)).
+fms does not beat the open model: it loses (WIS relative to it 1.243 (1.108–1.394)).
+At the daily peak: fms does not beat the open model: no significant difference (peak error relative to it 1.092 (0.962–1.240)).
 Weather: as forecast, each value hidden until it was available; every model reads the same. vanilla: Hong's weather regression (pooled-vanilla, without month terms, on less than a year). Holidays: Baden-Württemberg's.
 fms is not first on this board.
 ```
 
 Diese drei Stränge liegen im Repository; die Rangliste ist also ohne torch nachrechenbar. Für fms sind
-sie schwerer als die 37: Es verliert mit Wetter um 24 % und ohne um 40 % (Spitzenfehler 1,155,
-ebenfalls verloren). Das reine Profil hat hier den kleineren Spitzenfehler, deckt aber nur 65 % ab.
+sie schwerer als die 37: Es verliert mit Wetter um 24 % und ohne um 40 %.
+In der Spitze ist der Unterschied beide Male nicht signifikant (1,092 und 1,155). Das reine Profil hat hier den kleineren Spitzenfehler, deckt aber nur 65 % ab.
 
 **Was den Vergleich fair macht**
 

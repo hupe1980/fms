@@ -2,6 +2,7 @@
 pub(super) mod compare;
 
 use crate::hex;
+use crate::recording::{self, Start, Window};
 use fms_adapters::feeder_export::{Event, Row};
 use fms_core::{
     command::{InputRef, ReadingTarget},
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs::File,
     io::{Read, Write},
     path::Path,
@@ -128,9 +129,10 @@ fn validate_locations(grid: &GridSpec, locations: &BTreeMap<String, Vec<[f64; 2]
     Ok(())
 }
 
-fn validate_event(row: &Row, b: &Bundle, sources: &mut Sources) -> std::result::Result<(), String> {
+/// `continued`: rows before these may have brought what they refer to.
+fn validate_event(row: &Row, b: &Bundle, sources: &mut Sources, continued: bool) -> std::result::Result<(), String> {
     if let Event::Withdraw { observation, reason } = &row.event
-        && (!sources.contains_key(observation) || reason.trim().is_empty())
+        && (!(continued || sources.contains_key(observation)) || reason.trim().is_empty())
     {
         return Err("withdrawal requires an earlier matching observation and a reason".into());
     }
@@ -157,7 +159,7 @@ fn validate_event(row: &Row, b: &Bundle, sources: &mut Sources) -> std::result::
     Ok(())
 }
 
-fn validate_rows(b: &Bundle) -> Result<(Vec<Row>, Sources)> {
+fn validate_rows(b: &Bundle, continued: bool) -> Result<(Vec<Row>, Sources)> {
     let mut first_index = BTreeMap::<String, usize>::new();
     let mut ordered = Vec::<Row>::new();
     let mut sources = Sources::new();
@@ -183,7 +185,7 @@ fn validate_rows(b: &Bundle) -> Result<(Vec<Row>, Sources)> {
             }
             Err("conflicting duplicate ID".into())
         } else {
-            validate_event(&row, b, &mut sources)
+            validate_event(&row, b, &mut sources, continued)
         };
         match status {
             Ok(()) => {
@@ -211,12 +213,55 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn read(bytes: &[u8], expected: Option<&str>) -> Result<(Bundle, String)> {
-    let digest = hex(&Sha256::digest(bytes));
+fn expect(digest: &str, expected: Option<&str>) -> Result<()> {
     if expected.is_some_and(|h| !digest.eq_ignore_ascii_case(h)) {
         return Err("export SHA-256 differs from expected digest".into());
     }
-    Ok((decode(bytes)?, digest))
+    Ok(())
+}
+
+/// What a monitor's recording has beside its rows.
+struct Recorded {
+    /// Where each file after the first begins, and the state it says it continues from.
+    starts: VecDeque<(usize, Start)>,
+    base: Option<(Start, Log)>,
+    first: u32,
+    files: usize,
+    records: Vec<String>,
+}
+
+/// An export file or a recording directory, before its rows are checked.
+struct Input {
+    bundle: Bundle,
+    digest: String,
+    /// The export's object, without its rows.
+    model: serde_json::Map<String, Value>,
+    recorded: Option<Recorded>,
+}
+
+impl Input {
+    fn open(path: &Path) -> Result<Self> {
+        Self::since(path, None)
+    }
+
+    /// `since` begins a recording at the file that holds this instant.
+    fn since(path: &Path, since: Option<Timestamp>) -> Result<Self> {
+        if !path.is_dir() {
+            return if since.is_some() { Err("--since takes a recording directory".into()) } else { Self::bytes(&read_bytes(path)?) };
+        }
+        let Window { model, rows, sha256, starts, base, first, files, recorded } = recording::read(path, since)?;
+        let mut bundle = decode(&serde_json::to_vec(&model)?)?;
+        bundle.rows = rows;
+        let recorded = Recorded { starts: starts.into(), base, first, files, records: recorded };
+        Ok(Self { bundle, digest: sha256, model, recorded: Some(recorded) })
+    }
+
+    fn bytes(bytes: &[u8]) -> Result<Self> {
+        let bundle = decode(bytes)?;
+        let mut model: serde_json::Map<String, Value> = serde_json::from_slice(bytes)?;
+        model.remove("rows");
+        Ok(Self { bundle, digest: hex(&Sha256::digest(bytes)), model, recorded: None })
+    }
 }
 
 fn decode(bytes: &[u8]) -> Result<Bundle> {
@@ -234,13 +279,18 @@ fn decode(bytes: &[u8]) -> Result<Bundle> {
     Ok(bundle)
 }
 
-fn model_engine(bundle: Bundle) -> Result<Engine> {
+/// The engine a bundle commissions, with its curtailment rule.
+fn engine(bundle: &mut Bundle, layout: Commissioning) -> Result<Engine> {
+    let topology = Topology::new(bundle.grid.clone())?;
+    Ok(Engine::commissioned(topology, layout, bundle.rules()?)?.with_curtailment(bundle.curtailment.take().unwrap_or_default())?)
+}
+
+fn model_engine(mut bundle: Bundle) -> Result<Engine> {
     if !bundle.rows.is_empty() {
         return Err("the commissioning model must have empty or omitted rows".into());
     }
-    let rules = bundle.rules()?;
-    let curtailment = bundle.curtailment.unwrap_or_default();
-    Ok(Engine::commissioned(Topology::new(bundle.grid)?, Commissioning::resolve(&bundle.connections)?, rules)?.with_curtailment(curtailment)?)
+    let layout = Commissioning::resolve(&bundle.connections, bundle.rules()?.grouping)?;
+    engine(&mut bundle, layout)
 }
 
 pub(super) fn validate_commissioning_model(bytes: &[u8]) -> Result<()> {
@@ -276,8 +326,7 @@ pub(super) fn monitor_model(path: &Path, map: &fms_adapters::iec104::PointMap) -
 /// The feeder of an export, checked like any replay input, with each premises' node, and the
 /// SHA-256 of the export's bytes.
 pub(super) fn feeder(path: &Path) -> Result<(Topology, BTreeMap<String, NodeId>, String)> {
-    let (bundle, digest) = read(&read_bytes(path)?, None)?;
-    let p = prepare(bundle, digest)?;
+    let p = prepare(Input::open(path)?)?;
     let nodes = p.bundle.connections.iter().map(|c| (c.id.0.clone(), c.node.clone())).collect();
     Ok((Topology::new(p.bundle.grid)?, nodes, p.digest))
 }
@@ -286,13 +335,12 @@ pub(super) fn feeder(path: &Path) -> Result<(Topology, BTreeMap<String, NodeId>,
 /// targets and their market resources, its devices and their operators, and reading targets.
 /// The export is checked like any replay input first.
 pub(super) fn identities(path: &Path) -> Result<BTreeMap<String, String>> {
-    let bytes = read_bytes(path)?;
-    let (bundle, digest) = read(&bytes, None)?;
-    let p = prepare(bundle, digest)?;
-    let raw: Value = serde_json::from_slice(&bytes)?;
+    let mut input = Input::open(path)?;
+    let model = std::mem::take(&mut input.model);
+    let p = prepare(input)?;
     let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
     let mut ids = BTreeMap::new();
-    for premises in raw.get("connections").and_then(Value::as_array).into_iter().flatten() {
+    for premises in model.get("connections").and_then(Value::as_array).into_iter().flatten() {
         let Some(id) = text(premises, "id") else { continue };
         let list = |key: &str| premises.get(key).and_then(Value::as_array).into_iter().flatten();
         let names =
@@ -310,13 +358,13 @@ pub(super) fn identities(path: &Path) -> Result<BTreeMap<String, String>> {
 }
 
 pub(super) fn commission(path: &Path, on: jiff::civil::Date) -> Result<Value> {
-    let (bundle, digest) = read(&read_bytes(path)?, None)?;
-    let layout = Commissioning::resolve(&bundle.connections)?;
+    let Input { mut bundle, digest, .. } = Input::open(path)?;
+    let layout = Commissioning::resolve(&bundle.connections, bundle.rules()?.grouping)?;
     let rules = bundle.rules()?;
     let curtailment = bundle.curtailment.clone().unwrap_or_default();
     let report = json!({"status":"ready","input_sha256":digest,"feeder":bundle.feeder,"assignments_revision":bundle.assignments_revision,"rule_set":rules.name,
         "curtailment":{"label":curtailment.label(),"rule":curtailment.sentence_de()},"commissioning":layout.preview(&rules,on)});
-    Engine::commissioned(Topology::new(bundle.grid)?, layout, rules)?.with_curtailment(curtailment)?;
+    engine(&mut bundle, layout)?;
     Ok(report)
 }
 
@@ -326,12 +374,16 @@ struct Prepared {
     layout: Commissioning,
     ordered: Vec<Row>,
     sources: Sources,
+    recorded: Option<Recorded>,
 }
 
-fn prepare(bundle: Bundle, digest: String) -> Result<Prepared> {
-    let layout = Commissioning::resolve(&bundle.connections)?;
-    let (ordered, sources) = validate_rows(&bundle)?;
-    Ok(Prepared { bundle, digest, layout, ordered, sources })
+fn prepare(Input { bundle, digest, recorded, .. }: Input) -> Result<Prepared> {
+    let layout = Commissioning::resolve(&bundle.connections, bundle.rules()?.grouping)?;
+    let (ordered, sources) = validate_rows(&bundle, recorded.as_ref().is_some_and(|r| r.base.is_some()))?;
+    if recorded.is_some() && ordered.len() != bundle.rows.len() {
+        return Err("a recording holds a row twice".into());
+    }
+    Ok(Prepared { bundle, digest, layout, ordered, sources, recorded })
 }
 
 impl Bundle {
@@ -349,15 +401,17 @@ impl Bundle {
     }
 }
 
-pub(super) fn review_bundle(path: &Path, expected: Option<&str>) -> Result<crate::review::Review> {
-    let (mut bundle, digest) = read(&read_bytes(path)?, expected)?;
-    if !bundle.rows.is_empty() {
-        return Ok(crate::review::Review::from_run(replay_prepared(prepare(bundle, digest)?)?));
+pub(super) fn review_bundle(path: &Path, expected: Option<&str>, since: Option<Timestamp>) -> Result<crate::review::Review> {
+    let input = Input::since(path, since)?;
+    expect(&input.digest, expected)?;
+    if !input.bundle.rows.is_empty() {
+        return Ok(crate::review::Review::from_run(replay_prepared(prepare(input)?)?));
     }
+    let Input { mut bundle, digest, .. } = input;
     let rules = bundle.rules()?;
-    let layout = Commissioning::resolve(&bundle.connections)?;
+    let layout = Commissioning::resolve(&bundle.connections, rules.grouping)?;
     let catalog = bundle.catalog(&rules, &layout);
-    Engine::commissioned(Topology::new(bundle.grid)?, layout, rules)?.with_curtailment(bundle.curtailment.unwrap_or_default())?;
+    engine(&mut bundle, layout)?;
     let mut review = crate::review::Review::build(Log::new(), bundle.feeder, false, false);
     review.commissioning_only = true;
     review.mode = "Commissioning model · no observations";
@@ -371,21 +425,41 @@ fn executable_digest() -> Result<String> {
     Ok(hex(&Sha256::digest(std::fs::read(std::env::current_exe()?)?)))
 }
 
-pub(super) fn replay(path: &Path, expected: Option<&str>) -> Result<Run> {
-    replay_bytes(&read_bytes(path)?, expected)
+pub(super) fn replay(path: &Path, expected: Option<&str>, since: Option<Timestamp>) -> Result<Run> {
+    let input = Input::since(path, since)?;
+    expect(&input.digest, expected)?;
+    replay_prepared(prepare(input)?)
 }
 
-pub(super) fn replay_bytes(bytes: &[u8], expected: Option<&str>) -> Result<Run> {
-    let (bundle, digest) = read(bytes, expected)?;
-    replay_prepared(prepare(bundle, digest)?)
+pub(super) fn replay_bytes(bytes: &[u8]) -> Result<Run> {
+    replay_prepared(prepare(Input::bytes(bytes)?)?)
+}
+
+/// A file of a recording must begin where the one before it ends.
+fn check_start(start: &Start, engine: &Engine, log: &Log) -> Result<()> {
+    if engine.state() == &start.state && log.head() == start.position.head && log.records().len() as u64 == start.position.records {
+        return Ok(());
+    }
+    Err(format!("the file that begins after row {} does not begin with the state the rows before it derive", start.position.rows).into())
 }
 
 fn replay_prepared(prepared: Prepared) -> Result<Run> {
-    let Prepared { mut bundle, digest, layout, ordered, sources } = prepared;
+    let Prepared { mut bundle, digest, layout, ordered, sources, recorded } = prepared;
     let rules = bundle.rules()?;
     let catalog = bundle.catalog(&rules, &layout);
-    let mut engine = Engine::commissioned(Topology::new(bundle.grid)?, layout, rules)?.with_curtailment(bundle.curtailment.take().unwrap_or_default())?;
+    let mut engine = engine(&mut bundle, layout)?;
     let mut log = Log::new();
+    let (mut starts, recording, records) = match recorded {
+        Some(r) => (r.starts, Some(json!({"files":r.files,"first_file":r.first,"records_on_disk":r.records.len()})), Some((r.base, r.records))),
+        None => (VecDeque::new(), None, None),
+    };
+    let (base, on_disk) = records.unwrap_or_default();
+    let continued = base.is_some();
+    if let Some((start, before)) = base {
+        engine.resume(start.state)?;
+        log = before;
+    }
+    let first_record = log.records().len();
     let mut gaps = Vec::new();
     let mut rejections = Vec::new();
     let mut proposals = Vec::new();
@@ -395,8 +469,15 @@ fn replay_prepared(prepared: Prepared) -> Result<Run> {
     let mut stale_on_arrival = Vec::new();
     let mut trends = crate::trends::Store::new(engine.rules().max_data_age);
     let mut coverage = crate::coverage::Coverage::new(digest.clone(), engine.connections().keys().cloned());
-    let source_id = |r: &InputRef| sources.get(r).map(|s| &s.id).ok_or_else(|| format!("missing source row for observation {r:?}"));
-    for row in &ordered {
+    let source_id = |r: &InputRef| match sources.get(r) {
+        Some(s) => Ok(s.id.as_str()),
+        None if continued => Ok("in an earlier file"),
+        None => Err(format!("missing source row for observation {r:?}")),
+    };
+    for (i, row) in ordered.iter().enumerate() {
+        while let Some((_, start)) = starts.pop_front_if(|(at, _)| *at == i) {
+            check_start(&start, &engine, &log)?;
+        }
         trends.row(row);
         match &row.event {
             Event::Withdraw { .. } | Event::Dispatch(_) => {}
@@ -441,8 +522,18 @@ fn replay_prepared(prepared: Prepared) -> Result<Run> {
             log.append(row.arrived_at, event);
         }
     }
+    for (_, start) in starts {
+        check_start(&start, &engine, &log)?;
+    }
+    let derived = log.records().get(first_record..).unwrap_or_default();
+    if let Some((r, _)) = derived.iter().zip(&on_disk).find(|(r, hash)| r.hash != **hash) {
+        return Err(format!("evidence.jsonl record {} is not what the rows derive", r.seq).into());
+    }
+    if on_disk.len() > derived.len() {
+        return Err("evidence.jsonl holds records that no row derives".into());
+    }
     coverage.evidence_head = log.head().into();
-    let report = json!({
+    let mut report = json!({
         "schema_version":2,"mode":"offline-proposals","input_sha256":digest,"build_version":env!("CARGO_PKG_VERSION"),
         "executable_sha256":executable_digest()?,"feeder":bundle.feeder,"topology_revision":bundle.topology_revision,
         "assignments_revision":bundle.assignments_revision,"rule_set":bundle.rule_set,"max_data_age":engine.rules().max_data_age,
@@ -450,6 +541,9 @@ fn replay_prepared(prepared: Prepared) -> Result<Run> {
         "coverage":coverage,"ticks":coverage.ticks,"clock_gaps":clock_gaps,"stale_on_arrival":stale_on_arrival,"coverage_changes":gaps,"rejections":rejections,"proposed_limits":proposals,"proposed_releases":releases,"observed_responses":[],
         "records":log.records().len(),"evidence_head":log.head()
     });
+    if let (Some(recording), Some(report)) = (recording, report.as_object_mut()) {
+        report.insert("recording".into(), recording);
+    }
     Ok(Run { log, feeder: bundle.feeder, sources, input_sha256: digest, report, coverage, catalog, trends })
 }
 

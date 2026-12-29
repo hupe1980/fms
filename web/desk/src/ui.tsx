@@ -64,6 +64,7 @@ const OUTCOME_TONE: Record<string, Tone> = {
   "Feed-in": "soon",
   Shortfall: "critical",
   "Out of band": "critical",
+  "Not kept": "critical",
   Refused: "critical",
   "Release refused": "critical",
   "Limit unresolved": "critical",

@@ -181,6 +181,8 @@ fn a_measured_feeder_head_drives_a_synthetic_feeder_with_and_without_control() {
         data.join("F168.csv").to_str().unwrap(),
         "--meta",
         data.join("metadata.csv").to_str().unwrap(),
+        "--transformer-kva",
+        "160",
         "--out",
         dir.to_str().unwrap(),
     ]);
@@ -190,12 +192,15 @@ fn a_measured_feeder_head_drives_a_synthetic_feeder_with_and_without_control() {
     assert!(summary["load"].as_str().unwrap().contains("CC BY 4.0"));
     assert_eq!(summary["days"], 7);
     assert_eq!(summary["floor_violations"], 0);
+    // January 2025 predates the current rule set: the edition of the day controls.
+    assert!(summary["commands"].as_u64().unwrap() > 0 && summary["congested_minutes"]["without"].as_f64().unwrap() > 0.0, "{summary}");
+    assert_eq!(summary["congested_minutes"]["with"], 0.0, "{summary}");
     let run = std::fs::read_to_string(dir.join("run.jsonl")).unwrap();
     assert_eq!(run.lines().count(), 7 * 288);
     // At night, before the synthetic wallboxes and heat pumps peak, the uncontrolled feeder
     // draws what the feeder head measured.
     for line in run.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).filter(|v| v["t"].as_str().unwrap()[11..13] < *"04") {
-        let (head, drawn) = (line["head_kw"].as_f64().unwrap(), line["without_percent"].as_f64().unwrap() / 100.0 * 250.0);
+        let (head, drawn) = (line["head_kw"].as_f64().unwrap(), line["without_percent"].as_f64().unwrap() / 100.0 * 160.0);
         assert!((drawn - head).abs() <= 0.03 * head + 0.5, "{line}");
     }
     assert!(summary["uncontrolled_energy_ratio"].as_f64().unwrap() >= 0.95);
@@ -368,7 +373,7 @@ fn fms_rotation_counts_names_measures_and_checks() {
     let o = fms(&["rotation", &station]);
     assert_eq!(o.status.code(), Some(1), "something to do: {}", text(&o));
     let t = text(&o);
-    assert!(t.contains("rotate: move 3 single-phase chargers off L1"), "{t}");
+    assert!(t.contains("rotate: move 3 single-phase chargers: 2 L1→L2, 1 L1→L3"), "{t}");
     assert!(t.contains("16 A") && t.contains("not the text itself"), "the assumptions are printed: {t}");
     let md = text(&fms(&["rotation", &station, "--format", "markdown"]));
     assert!(md.contains("Ziff. 7.1 c") && md.contains("Netzoptimierung: Phasentausch von 3") && md.contains("16 A"), "{md}");
@@ -398,7 +403,8 @@ fn fms_rotation_counts_names_measures_and_checks() {
     // Too few measurements: which to measure first.
     let open = write("open.csv", &REGISTER.replace("L1,Netzservice,2026-01-20,Phasenfinder", ",,,"));
     let v = json(&["rotation", &station, "--chargers", &open]);
-    assert_eq!((&v["plan"][0]["step"], &v["plan"][0]["found"]), (&serde_json::json!("measure"), &serde_json::json!(1)), "{v}");
+    assert_eq!(v["plan"][0]["step"], "measure", "{v}");
+    assert_eq!(v["plan"][0]["phases"], serde_json::json!([{ "phase": "L1", "needed": 3, "found": 1 }]), "{v}");
     assert_eq!(v["plan"][0]["next"], serde_json::json!(["C2", "C3"]));
     let sheet = text(&fms(&["rotation", &station, "--chargers", &open, "--format", "sheet"]));
     assert!(sheet.contains("Noch nichts umklemmen") && sheet.contains("☐ L1"), "{sheet}");
@@ -687,7 +693,7 @@ fn a_signed_checkpoint_proves_one_record_and_refuses_a_rollback() {
     let o = fms(&["checkpoint", log.to_str().unwrap(), "--origin", origin, "--key", key.to_str().unwrap(), "--state", state.to_str().unwrap()]);
     assert!(o.status.success(), "{}", text(&o));
     std::fs::write(&note, &o.stdout).unwrap();
-    assert!(String::from_utf8_lossy(&o.stdout).starts_with(&format!("{origin}\n1351\n")));
+    assert!(String::from_utf8_lossy(&o.stdout).starts_with(&format!("{origin}\n1274\n")));
 
     let proof = dir.join("proof.json");
     let o = fms(&["prove", log.to_str().unwrap(), "--record", "1", "--checkpoint", note.to_str().unwrap(), "--log-key", vkey.to_str().unwrap()]);
@@ -699,7 +705,7 @@ fn a_signed_checkpoint_proves_one_record_and_refuses_a_rollback() {
         fms(&argv)
     };
     let o = check(&[&vkey]);
-    assert!(o.status.success() && text(&o).contains("record 1 is in fms.example/evidence's log of 1351 records"), "{}", text(&o));
+    assert!(o.status.success() && text(&o).contains("record 1 is in fms.example/evidence's log of 1274 records"), "{}", text(&o));
 
     // Another key, another origin, a witness that never cosigned: refused.
     let made = |name: &str, origin: &str| {

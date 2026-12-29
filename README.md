@@ -1,6 +1,6 @@
 # FMS
 
-FMS is a Flexibilitätsmanagementsystem for distribution grid operators. It estimates a low-voltage feeder's loading, asks the flexibility market first (UFTP), and calculates § 14a limits only when the grid needs them and its state is determinable (VDE FNN). Every input and decision goes into a hash-chained evidence log, any one record provable to its customer with a signed RFC 9162 proof, and each measure is documented for BK6-22-300. The edge service reads IEC 104 stations over IEC 62351-3, sends limits to a commissioned MSB within five minutes, and serves an operator desk, REST, MCP and signed webhooks.
+FMS is an open-source Flexibilitätsmanagementsystem for distribution grid operators. It estimates a low-voltage feeder's loading, lets the planner ask the flexibility market a day ahead (UFTP), and calculates § 14a limits only when the grid needs them and its state is determinable (VDE FNN). Every input and decision goes into a hash-chained evidence log, any one record provable to its customer with a signed RFC 9162 proof, and each measure is documented for BK6-22-300. The edge service reads IEC 104 stations over IEC 62351-3, sends limits to a commissioned MSB within five minutes, and serves an operator desk, REST, MCP and signed webhooks.
 
 > **Experimental.** These are pre-1.0 releases. APIs can change. Test with your counterparties before production use.
 
@@ -8,16 +8,20 @@ FMS is a Flexibilitätsmanagementsystem for distribution grid operators. It esti
 
 ![Live IEC 104 telemetry for the North station over IEC 62351-3: TLS 1.3 with post-quantum key exchange and the station's certificate subject, fresh 8 kW readings for T1 and H1, and the first sample in the measured trend.](site/static/images/live-telemetry-tls.png)
 
-## Try it from source
-
-Requires Rust 1.96 or newer. Run these from the workspace root.
+## Try it
 
 ```sh
-cargo run --locked --release -p fms -- sim cold-snap
+brew install hupe1980/tap/fms   # or: cargo install fms
+fms sim cold-snap
+```
+
+This compares the same synthetic feeder day with and without control. The operator desk runs from source, with Rust 1.96 or newer:
+
+```sh
 cargo run --locked --release -p fmsd -- serve --demo feeder-trends --port 0
 ```
 
-The first command compares the same synthetic feeder day with and without control. The second prints the local operator desk URL. Open **View measured trend** to inspect the station and premises readings. [Getting started](https://hupe1980.github.io/fms/docs/getting-started/)
+The command prints the desk's local URL. Open **View measured trend** to inspect the station and premises readings. [Getting started](https://hupe1980.github.io/fms/docs/getting-started/)
 
 With Docker instead, `just demo` serves the desk at http://127.0.0.1:8787/.
 

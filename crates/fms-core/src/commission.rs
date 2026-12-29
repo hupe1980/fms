@@ -1,5 +1,5 @@
 //! Resolve one feeder's declared inventory into electrical premises and addressable control targets.
-use crate::model::{Connection, ConnectionId, ControlMode, Device, DeviceKind, NodeId, SCOPE_START, SrId, THRESHOLD};
+use crate::model::{Connection, ConnectionId, ControlMode, Device, DeviceKind, Grouping, NodeId, SCOPE_START, SrId, THRESHOLD};
 use crate::rules::{Floor, RuleSet};
 use crate::units::Kw;
 use jiff::{
@@ -171,16 +171,13 @@ pub struct TargetPreview<'a> {
     floor: Option<Floor>,
 }
 
-/// Resolve all routes or return a review diagnostic before creating a dispatch tracker.
-///
-/// # Errors
-/// Returns the first ambiguous assignment, inconsistent eligibility claim or invalid identifier.
 impl Commissioning {
-    /// Validate feeder-wide identities, eligibility evidence and full membership of each legal unit.
+    /// Validate feeder-wide identities, eligibility evidence and full membership of each legal
+    /// unit, as the rule set in force forms them ([`RuleSet::grouping`]).
     ///
     /// # Errors
     /// Reports the offending premises and inventory or route item.
-    pub fn resolve(sites: &[Premises]) -> Result<Self, String> {
+    pub fn resolve(sites: &[Premises], grouping: Grouping) -> Result<Self, String> {
         let mut out = Self { electrical: vec![], targets: vec![], inventory: BTreeMap::new() };
         let ids: BTreeSet<_> = sites.iter().map(|s| &s.id).collect();
         if ids.len() != sites.len() {
@@ -235,7 +232,7 @@ impl Commissioning {
             };
             // Group the physical inventory before checking the routing partition. Eligibility can
             // start later; every eventual member must have a route before it becomes dispatchable.
-            let units = site.steuve(Date::MAX);
+            let units = site.steuve(Date::MAX, grouping);
             let mut unit_of = BTreeMap::new();
             for (index, unit) in units.iter().enumerate() {
                 for member in &unit.members {
@@ -329,7 +326,7 @@ impl Commissioning {
                 relay_only: t.relay_only,
                 mode: t.mode,
                 members: t.devices.iter().map(|d| d.id.as_str()).collect(),
-                units: t.steuve(on),
+                units: t.steuve(on, rules.grouping),
                 floor: rules.floor(t, on),
             })
             .collect();

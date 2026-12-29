@@ -449,8 +449,9 @@ pub(super) fn write_simulation_inputs(dir: &Path, run: &sim::Run) -> Result<()> 
     let from = day.to_zoned_datetime(berlin())?.timestamp();
     let until = day.tomorrow()?.to_zoned_datetime(berlin())?.timestamp();
     let mut register = Vec::new();
+    let by = run.rules.grouping;
     for c in &run.connections {
-        for unit in c.steuve(day) {
+        for unit in c.steuve(day, by) {
             register.push(RegisterSpan {
                 unit: serde_json::to_string(&(&c.id, unit.members))?,
                 target: c.id.0.clone(),

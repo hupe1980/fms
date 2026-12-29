@@ -1,6 +1,6 @@
-//! The market inbox (spec 044): the events aggregators delivered to `fmsd market`, one JSON
+//! The market inbox: the events aggregators delivered to `fmsd market`, one JSON
 //! line each, `{"received", "sender", "event"}`, only ever appended. The key of an event is
-//! (authenticated sender, `source`, `id`) (CE-1): the same event again is a duplicate, another
+//! (authenticated sender, `source`, `id`): the same event again is a duplicate, another
 //! event under a known key a conflict, and the first stays. The planner's `fmsd flex order` and
 //! `fmsd flex settle` read the same file with [`read`].
 use crate::profiles::flex;

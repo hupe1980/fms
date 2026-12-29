@@ -34,7 +34,7 @@ read -rs FMS_REVIEW_TOKEN
 echo
 export FMS_REVIEW_TOKEN
 target/release/fmsd monitor --model "$run/model.json" --map "$run/points.json" \
-  --station 127.0.0.1:24040 --capture "$run/capture.json" \
+  --station 127.0.0.1:24040 --recording "$run/recording" \
   --port 0 --tick-seconds 1 --ticks 12
 ```
 
@@ -86,7 +86,7 @@ target/release/fmsd example voltage-drop --out "$run/example.json"
 jq 'del(.rows)' "$run/example.json" > "$run/model.json"
 target/release/fmsd example voltage-map --out "$run/points.json"
 target/release/fmsd monitor --model "$run/model.json" --map "$run/points.json" \
-  --station 127.0.0.1:24040 --capture "$run/capture.json" --port 0 --tick-seconds 1 --ticks 12
+  --station 127.0.0.1:24040 --recording "$run/recording" --port 0 --tick-seconds 1 --ticks 12
 ```
 
 Klappen Sie den Live-Vorschlag auf, notieren Sie Knoten und Datensatznummer und prüfen Sie dann die Aufzeichnung wie unten beschrieben. Spannungsnachweise ohne aufgezeichneten Knoten werden als nicht aufgezeichnet markiert.
@@ -98,7 +98,7 @@ Klappen Sie den Live-Vorschlag auf, notieren Sie Knoten und Datensatznummer und 
 ```sh
 printf 'Completed evidence head: '
 read -r expected_head
-target/release/fmsd replay-input "$run/capture.json" --expect-head "$expected_head" \
+target/release/fmsd replay-input "$run/recording" --expect-head "$expected_head" \
   --evidence "$run/evidence.jsonl" > "$run/report.json"
 ```
 
@@ -110,11 +110,11 @@ read -r seq
 jq -c --argjson seq "$seq" 'select(.seq == $seq) | .event' "$run/evidence.jsonl"
 ```
 
-Der Befehl hält Ziel, Mindestleistung und Ablauf fest; seine Eingabereferenzen stehen unter `reason.inputs`. Die Zeilen der Aufzeichnung geben die lokale Zeit an, zu der die Entscheidungslogik jede Eingabe übernommen hat; der Live-Desk zeigt zusätzlich, wann der Empfänger sie von der Leitung gelesen hat. `target/release/fmsd serve --bundle "$run/capture.json" --port 0` öffnet Netzmodell und Abdeckung im Wiedergabe-Desk. Um auch die exakten Eingabebytes zu prüfen, übergeben Sie einen unabhängig festgehaltenen SHA-256 mit `--expect-sha256`.
+Der Befehl hält Ziel, Mindestleistung und Ablauf fest; seine Eingabereferenzen stehen unter `reason.inputs`. Die Zeilen der Aufzeichnung geben die lokale Zeit an, zu der die Entscheidungslogik jede Eingabe übernommen hat; der Live-Desk zeigt zusätzlich, wann der Empfänger sie von der Leitung gelesen hat. `target/release/fmsd serve --bundle "$run/recording" --port 0` öffnet Netzmodell und Abdeckung im Wiedergabe-Desk. Um auch die exakten Eingabebytes zu prüfen, übergeben Sie einen unabhängig festgehaltenen SHA-256 mit `--expect-sha256`.
 
 ## Eine Quelle in Betrieb nehmen {#commission-a-source}
 
-Die Beispiele verwenden die gemeinsame Adresse 1, IOA 100 für T1 und IOA 101 für H1. Jede Zuordnung einer Leistung legt W, kW oder MW sowie die Vorzeichenkonvention für Bezug oder Einspeisung fest. Eine Station, die ihre Niederspannungs-Sammelschiene misst, ergänzt bis zu drei Spannungspunkte, Leiter gegen Neutralleiter in Volt und ohne Vorzeichenkonvention. Sie speisen die [Meldung zum Spannungsband](@/docs/grid-state.de.md#voltage-band) und begrenzen niemanden:
+Die Beispiele verwenden die gemeinsame Adresse 1, IOA 100 für T1 und IOA 101 für H1. Jede Zuordnung einer Leistung legt W, kW oder MW sowie die Vorzeichenkonvention für Bezug oder Einspeisung fest. Eine Station, die ihre Niederspannungs-Sammelschiene misst, ergänzt bis zu drei Spannungspunkte, Leiter gegen Neutralleiter in Volt und ohne Vorzeichenkonvention. Liegen alle drei vor, gehen spannungsbedingte Begrenzungen von der [gemessenen Sammelschiene](@/docs/grid-state.de.md#voltage-band) aus:
 
 ```json
 {"ca": 1, "ioa": 110, "target": {"busbar": "L1"}, "unit": "V"}
@@ -134,12 +134,12 @@ Um eine Station über das Netz zu lesen, geben Sie dem Monitor seine IEC-62351-3
 target/release/fms-lab iec104-identities --out ids
 target/release/fms-lab iec104-station --port 19998 --tls-dir ids/station &
 target/release/fmsd monitor --model feeder.json --map map.json --station 127.0.0.1:19998 \
-  --tls-dir ids/master --tls-server-name station.localhost --capture capture.json --port 0
+  --tls-dir ids/master --tls-server-name station.localhost --recording recording --port 0
 ```
 
 ![Desk der Station North über IEC 62351-3. Unter Station connected · Recording nennt die Sitzung TLSv1_3, TLS13_AES_256_GCM_SHA384, den Post-Quanten-Schlüsselaustausch X25519MLKEM768 und CN=station; T1 und H1 zeigen aktuelle Werte von 8 kW.](../../../images/live-telemetry-tls.png)
 
-Der Status im Desk nennt die Sitzung, etwa `IEC 62351-3 · TLSv1_3 · TLS13_AES_256_GCM_SHA384 · X25519MLKEM768 · CN=station`, oder den Grund, aus dem der letzte Verbindungsaufbau vor dem ersten IEC-104-Telegramm abgelehnt wurde. Unverschlüsseltes IEC 104 ist nur zu einer numerischen Loopback-Adresse zulässig, etwa dem lokalen Ende einer geschützten Weiterleitung. Der Monitor empfängt nur: Seine Sitzung kann keinen Befehl senden. [Abweichungen vom Profil](https://docs.rs/iec60870/0.6.0/iec60870/tls/index.html)
+Der Status im Desk nennt die Sitzung, etwa `IEC 62351-3 · TLSv1_3 · TLS13_AES_256_GCM_SHA384 · X25519MLKEM768 · CN=station`, oder den Grund, aus dem der letzte Verbindungsaufbau vor dem ersten IEC-104-Telegramm abgelehnt wurde. Unverschlüsseltes IEC 104 ist nur zu einer numerischen Loopback-Adresse zulässig, etwa dem lokalen Ende einer geschützten Weiterleitung. Der Monitor empfängt nur: Seine Sitzung kann keinen Befehl senden. [Abweichungen vom Profil](https://docs.rs/iec60870/0.7.0/iec60870/tls/index.html)
 
 ## Begrenzungen an einen in Betrieb genommenen MSB senden {#send-limits-to-a-commissioned-msb}
 
@@ -156,26 +156,31 @@ Mit `--msb FILE` sendet der Monitor jede Begrenzung und Freigabe über die BDEW-
     "origin": "https://fms.example.de",
     "identity": {"cert": "emt/cert.pem", "key": "emt/key.pem"},
     "trust": ["sm-pki/root.pem"]
-  },
-  "max_attempts": 3
+  }
 }
 ```
 
 - **Transport.** Nur HTTPS, gegenseitiges TLS mit `identity`, das Zertifikat des MSB zu `trust` verkettet, keine Umleitung, kein Proxy, 10 s je Anfrage. Eine Vertrauensdatei darf Wurzel und Sub-CAs enthalten; eine Datei ohne Zertifikat verhindert den Start. Private Schlüssel dürfen nur für ihren Eigentümer lesbar sein (`chmod 600`), sonst startet der Monitor nicht.
 - **Signatur.** Jede Anfrage trägt eine Inhaltssignatur nach TR-03116-3 (`X-BDEW-SIGNATURE`, ECDSA brainpoolP256r1) über die URL und ihre Header. Das Signaturzertifikat ist ein SM-PKI-Zertifikat für Inhaltssignaturen (Schlüsselverwendung digitalSignature, keine erweiterte Schlüsselverwendung). Eine Wiederholung trägt eine neue `transactionId` und nennt die erste als `initialTransactionId`, den Idempotenzschlüssel des Auftrags.
-- **Fünf Minuten.** Eine Begrenzung geht binnen fünf Minuten nach dem Netzergebnis, auf das sie antwortet, hinaus (Anlage 1 Ziff. 4.2) oder gar nicht; danach wird sie als *withheld* (zurückgehalten) festgehalten. Für eine Freigabe gilt keine solche Frist. Nach `max_attempts` (1 bis 5, Standard 3) erfolglosen Versuchen ist ein Auftrag *unresolved* (ungeklärt), und die Entscheidungslogik erfährt nicht, dass er angekommen ist.
-- **Antworten.** Die Rückrufe des MSB kommen auf `callback.listen` an. Jeder braucht ein Client-Zertifikat und eine Inhaltssignatur über `callback.origin` samt Pfad, beide zu `callback.trust` verkettet; eine unsignierte Antwort erhält 401, eine mit Nachrichtenrumpf 413. Eine Antwort verweist auf die erste Transaktion des Auftrags. Eine positive Antwort schließt den Vorfall ab; eine negative ist eine Ablehnung, auf die die Entscheidungslogik reagiert.
+- **Fünf Minuten.** Eine Begrenzung geht binnen fünf Minuten nach dem Netzergebnis, auf das sie antwortet, hinaus (Anlage 1 Ziff. 4.2) oder gar nicht; danach wird sie als *withheld* (zurückgehalten) festgehalten. Eine Freigabe wird bis fünf Minuten nach ihrer Entscheidung gesendet. So lange wiederholt der Monitor einen gescheiterten Versuch, zuerst nach einer halben Sekunde, dann nach bis zu 32 s. Ein Auftrag, den bis dahin niemand angenommen hat, ist *unresolved* (ungeklärt), und die Entscheidungslogik erfährt nicht, dass er angekommen ist. Ein neuerer Auftrag für dasselbe Ziel ersetzt einen, der noch wiederholt wird.
+- **Antworten.** Die Rückrufe des MSB kommen auf `callback.listen` an. Jeder braucht ein Client-Zertifikat und eine Inhaltssignatur über `callback.origin` samt Pfad, beide zu `callback.trust` verkettet; eine unsignierte Antwort erhält 401, eine mit Nachrichtenrumpf 413. Eine Antwort verweist auf die erste Transaktion des Auftrags. Eine positive Antwort schließt den Vorfall ab; `unable` und `overload` sind Ablehnungen; die Entscheidungslogik fragt dieses Ziel erst fünf Minuten nach der abgelehnten Entscheidung wieder. `communicationFailure` heißt, dass der MSB die Steuerbox nicht erreicht: Die Begrenzung kann trotzdem gelten, also ist der Auftrag *unresolved*, und eine spätere Antwort klärt ihn noch.
 
-Der Status im Desk nennt das Ziel und zählt gesendete, angenommene, bestätigte, abgelehnte, zurückgehaltene und ungeklärte Aufträge; ohne `--msb` lautet er *Shadow only · nothing is sent*. Jeder Vorfall listet seine Belege mit der Zeit vom Netzergebnis bis zur ersten Ausgabe und von der ersten Ausgabe bis zur Antwort. `fms timing evidence.jsonl` liest dieselben Zeiten aus dem Protokoll und endet mit Status 1, wenn eine erste Ausgabe länger als 300 s gedauert hat. Mit `--ops-listen` übertragen die Metriken `fms_dispatch_issue_seconds`, `fms_dispatch_answer_seconds` und `fms_dispatch_unresolved_total` sie an Prometheus.
+Der Status im Desk nennt das Ziel und zählt gesendete, angenommene, bestätigte, abgelehnte, zurückgehaltene und ungeklärte Aufträge; ohne `--msb` lautet er *Shadow only · nothing is sent*. Jeder Vorfall listet seine Belege mit der Zeit vom Netzergebnis bis zur ersten Ausgabe und von der ersten Ausgabe bis zur Antwort. `fms timing evidence.jsonl` liest dieselben Zeiten aus dem Protokoll und endet mit Status 1, wenn eine erste Ausgabe länger als 300 s gedauert hat. Mit `--ops-listen` übertragen die Metriken `fms_dispatch_issue_seconds`, `fms_dispatch_answer_seconds`, `fms_dispatch_unresolved_total` und `fms_dispatch_release_failed_total` sie an Prometheus. Beobachten Sie die letzte: Eine gescheiterte Freigabe lässt einen Kunden begrenzt, bis der Auftrag endet.
 
 Gegen den Labor-MSB proben:
 
 ```sh
-target/release/fms-lab msb-identities --out msb-ids     # prints the --msb line
+read -rs FMS_REVIEW_TOKEN && export FMS_REVIEW_TOKEN    # das Passwort für den Desk
+target/release/fmsd example telemetry-model --out feeder.json
+target/release/fmsd example telemetry-map --out map.json
+target/release/fms-lab msb-identities --out msb-ids
 target/release/fms-lab msb-peer --tls-dir msb-ids/msb &
-target/release/fmsd monitor --model feeder.json --map map.json --station 127.0.0.1:2404 \
-  --capture capture.json --msb msb-ids/controller/msb.json --port 0
+target/release/fms-lab iec104-station --port 24041 --hold-secs 600 &
+target/release/fmsd monitor --model feeder.json --map map.json --station 127.0.0.1:24041 \
+  --recording recording --msb msb-ids/controller/msb.json --port 0
 ```
+
+Die Station erhöht ihre Last, FMS begrenzt das EMS-Ziel **ems-1**, und der Status im Desk zählt einen gesendeten, angenommenen und bestätigten Auftrag. Das zweite Ziel des Strangs, **bay-1**, hat eine direkte Steuerbox; der Monitor meldet, dass seine Begrenzung nicht als zusammengefasster EMS-Auftrag hinausgehen kann.
 
 Damit auch beim Ausfall einer Maschine entschieden und gesendet wird, betreiben Sie drei Knoten: [Ausfallsicherheit](@/docs/failover.de.md).
 
@@ -185,4 +190,20 @@ Ein Ziel im Feld ist eine Inbetriebnahmeentscheidung, die Menschen treffen: die 
 
 Der Desk und `GET /api/v1/telemetry` verlangen dieselbe private Zugangsberechtigung; Clients verwenden sie als Bearer-Token. Die Schnittstellenbeschreibung liegt unter `/openapi.json`.
 
-Jeder abgeschlossene Takt sichert Modell und geordnete Eingaben atomar als Zwischenstand. Verwenden Sie je Sitzung eine neue Aufzeichnungsdatei in einem Verzeichnis unter Kontrolle des Netzbetreibers. Eine Aufzeichnung endet an der Wiedergabegrenze von 10.000 Zeilen oder 8 MiB. Schlägt die Aufzeichnung fehl, zeigt der Desk die Ursache, und der letzte Zwischenstand bleibt für die Wiedergabe verfügbar.
+## Jahrelang aufzeichnen {#recording}
+
+`--recording DIR` beginnt eine Aufzeichnung oder setzt die in `DIR` fort. Ein Monitor, der angehalten oder aktualisiert wurde oder den Strom verlor, macht weiter, wo er stand: Geltende Begrenzungen behalten ihr Ende, offene Aufträge werden unter ihrer ersten Transaktion wiederholt, das präventive Budget läuft weiter, und es bleibt ein Nachweisprotokoll.
+
+| Datei | Inhalt |
+|---|---|
+| `000001.jsonl` | das Strangmodell, dann je Zeile eine Eingabe |
+| `000002.jsonl` … | das Modell und der Zustand, in dem die Datei davor endete, dann die folgenden Eingaben. Eine neue Datei beginnt nach 10.000 Zeilen oder 8 MiB und bei jedem regulären Anhalten |
+| `evidence.jsonl` | alle Nachweisdatensätze als eine Hash-Kette ab Datensatz 1. `fms verify`, `fms checkpoint` und `fms prove` lesen sie, während der Monitor läuft |
+
+- **Was sicher auf der Platte liegt.** Eine Zeile ist geschrieben, bevor etwas das Haus verlässt, das sie ausgelöst hat. Nach einem Stromausfall fehlen höchstens die Eingaben seit dem letzten Takt.
+- **Prüfen.** `fmsd replay-input DIR` leitet das ganze Nachweisprotokoll neu ab und vergleicht es mit `evidence.jsonl`. Es prüft auch, dass jede Datei mit dem Zustand beginnt, in dem die davor endet. `--since 2027-03-01T00:00:00Z` beginnt bei der Datei, die diesen Zeitpunkt enthält; `fmsd serve --bundle DIR --since …` öffnet denselben Teil im Desk. Eine Wiedergabe fasst bis zu eine Million Zeilen, etwa zwei Monate mit Fünf-Sekunden-Takten.
+- **fmsd aktualisieren.** Halten Sie den Monitor mit SIGTERM an und starten Sie die neue Version. Nach einem Absturz wird eine Version, die anders entscheiden könnte, abgelehnt, bis die alte die Datei geschlossen hat.
+- **Den Strang ändern.** Ein anderes Modell oder eine neue Fassung des Regelwerks beginnt eine neue Aufzeichnung in einem neuen Verzeichnis.
+- **Aufbewahren.** Die Dateien sind die Dokumentation des Netzbetreibers und nennen Anschlüsse: Bewahren Sie alle auf, lesbar nur für das Dienstkonto.
+
+Schlägt das Schreiben fehl, zeigt der Desk die Ursache, und alles bis dahin Aufgezeichnete bleibt.

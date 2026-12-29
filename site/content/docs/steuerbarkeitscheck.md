@@ -4,6 +4,7 @@ description = "Review a synthetic Steuerbarkeitscheck: a plant's setpoint, its m
 weight = 15
 
 [extra]
+seo_title = "Steuerbarkeitscheck: review plant setpoints and retests"
 group = "operate"
 +++
 

@@ -24,8 +24,27 @@ zulässig“, das die Veröffentlichung ausweist.
 
 α wird in jedem Zyklus gegen die *unbegrenzte* Prognose gelöst: den gemessenen Fluss plus das, was
 jeder reduzierte Haushalt nach einer Freigabe wieder beziehen würde. Das Ziel ist
-`trigger · rating · (1 − margin)`. Wollen mehrere Regler denselben Haushalt, gilt die tiefste
-Reduzierung.
+`trigger · rating · (1 − margin)`. Das Betriebsmittel am weitesten hinten im Strang ist zuerst an
+der Reihe. Was dessen Begrenzungen schon bringen, zählt für das Kabel und den Transformator davor;
+andere Haushalte werden nur für den Rest herangezogen. Wollen mehrere Regler denselben Haushalt,
+gilt die tiefste Reduzierung.
+
+## Entlastung, die ankommt {#delivered}
+
+Ein Auftrag ist noch keine Reduzierung. FMS vergleicht für jeden Regler die Last, die es unter
+seinen Begrenzungen erwartet, mit der gemessenen:
+
+- **Ein Haushalt hat fünf Minuten Zeit zu folgen**, so viel wie Anlage 1 Ziff. 4.2 einem Auftrag
+  gibt. Ein Messwert aus der Zeit davor oder aus diesen Minuten wird ihm nicht vorgehalten.
+- **Eine nicht eingehaltene Begrenzung** löst einmal `limit-not-kept` aus, mit Begrenzung und
+  Messwert. Der Desk führt sie als *Begrenzung nicht eingehalten*. Der Haushalt zählt nicht als
+  Entlastung, bis ein Messwert die Begrenzung einhält (`limit-kept`). Den Grund kann FMS nicht
+  kennen: ein Auto, das am Energiemanager vorbei lädt, eine falsche Zählerzuordnung und ein
+  verlorener Auftrag sehen gleich aus.
+- **Wo kein Zähler den einzelnen Haushalt zeigt**, zeigt der Stationswert, wie viel insgesamt
+  angekommen ist. FMS teilt den verbleibenden Bedarf durch diesen Anteil.
+
+Was fehlt, wird von den anderen verlangt, nie unter ihrer Mindestleistung.
 
 ## Die Regel, benannt {#the-rule-named}
 
@@ -59,6 +78,17 @@ anderen als der Standardregel nennt jede Begrenzung sie in ihrer Begründung
 unter `trigger · rating · (1 − hysteresis)` bliebe. Die letzten Prozent werden erst freigegeben,
 wenn diese Reserve vorhanden ist. Jeder Schritt ist ein `restore`-Befehl, der letzte eine Freigabe.
 
+Nach einem Schritt zurück bewegt eine Schätzung, die um das Ziel schwankt, nichts: Solange das
+Betriebsmittel nicht überlastet ist, wird eine Begrenzung erst bei einer ebenso großen Änderung
+wieder tiefer, wie das Lockern sie brauchte. Ist es überlastet, zählen alle fehlenden 50 W.
+
+Eine Begrenzung endet spätestens mit ihrem Auftrag, und früher, wenn die Gültigkeit des Regelwerks,
+ein präventives Budget oder die Zuordnung des Haushalts endet. Fallen die Daten aus, laufen
+Begrenzungen ab und keine wird verlängert; kehren sie zurück, beginnt die Tiefe bei null.
+
+Ein abgelehnter Auftrag ändert im Haushalt nichts. Die frühere Begrenzung gilt bis zu ihrem eigenen
+Ende weiter, und das FMS rechnet mit ihr.
+
 ## Kein Massenschalten {#no-mass-switching}
 
 Höchstens `max_switch_share` der Ressourcen eines Strangs (Standard: die Hälfte) wechseln in einem
@@ -78,8 +108,9 @@ Stunde Defizit vor; der Tag `beyond-14a` zeigt das.
 ## Eingriffe des Netzbetreibers {#operators}
 
 Eine Anweisung des Netzbetreibers ist eine Eingabe mit Urheber und Notiz. Sie wird wie jeder andere
-Befehl auf die Mindestleistung begrenzt, gilt, bis der Netzbetreiber sie aufhebt, und wird
-aufgezeichnet.
+Befehl auf die Mindestleistung begrenzt, gilt, bis der Netzbetreiber sie aufhebt oder
+ihr Auftrag endet, und wird aufgezeichnet. Ist das präventive Budget aufgebraucht, wird eine
+Anweisung zum Begrenzen mit Begründung abgelehnt.
 
 ## Warum, aus der Aufzeichnung {#why-from-the-record}
 

@@ -6,15 +6,17 @@
 //! Gaussian update (a Kalman step, which is weighted least squares). Every flow and voltage is
 //! linear in the loads, so its mean and standard deviation follow exactly from the posterior.
 //!
-//! An Ortsnetzstation measurement whose normalised innovation against everything else exceeds
+//! An Ortsnetzstation measurement whose normalised residual against everything else exceeds
 //! [`BAD_DATA_SIGMA`] is refused as bad data before it is used: one lying sensor cannot cause a
-//! reduction. Smart-meter values are checked for plausibility against the connection's fuse.
+//! reduction. "Everything else" includes our own limits: the station reads the reduced load. Smart-meter values are checked for plausibility against the connection's fuse.
 //!
-//! The voltages that decide a limit count from a busbar at nominal ([`Snapshot::voltage`]). Where
-//! the station also reports its busbar per phase, [`Snapshot::supply_voltage`] gives what the
-//! customer gets. That one raises an alarm and never causes a limit.
+//! Where the station reports its busbar per phase, [`Snapshot::supply_voltage`] gives what the
+//! customers get, and the rule set decides limits on it ([`crate::rules::VoltageReference`]).
+//! Without it voltages count from a busbar at nominal ([`Snapshot::voltage`]).
 
+use crate::command::BusbarVoltage;
 use crate::grid::{AssetRef, Topology};
+use crate::held::{Bounds, LimitHistory};
 use crate::model::{Connection, ConnectionId, NodeId};
 use crate::phases::Phase;
 use crate::rules::RuleSet;
@@ -26,9 +28,19 @@ use std::collections::BTreeMap;
 /// A transformer measurement further than this many standard deviations from the rest is refused.
 pub const BAD_DATA_SIGMA: f64 = 5.0;
 
+/// Readings this close to the worst residual are as likely to be the wrong one.
+const TIED: f64 = 0.9;
+
 /// The voltage band customers are owed, as a share of nominal: ±10 % (DIN EN 50160; VDE FNN
 /// Hinweis 2e §4.1 names 230 V ±10 % at any node and on every phase).
 pub const VOLTAGE_BAND: f64 = 0.10;
+
+impl BusbarVoltage {
+    /// What `below_nominal`, a voltage reckoned from a busbar at nominal, is with this one.
+    pub(crate) fn at(self, below_nominal: Estimate) -> Estimate {
+        Estimate { mean: self.pu + below_nominal.mean - 1.0, sd: below_nominal.sd.hypot(BUSBAR_SIGMA), quality: below_nominal.quality }
+    }
+}
 
 /// Standard deviation of a busbar voltage reading, p.u.: a class 0.5 meter.
 const BUSBAR_SIGMA: f64 = 0.005;
@@ -129,7 +141,7 @@ pub enum Rejection {
     UnknownAsset,
     /// Outside what the connection's fuse allows.
     Implausible,
-    /// A SteuVE share larger than the total or negative.
+    /// A SteuVE share larger than the installed power or negative.
     InconsistentShare,
     /// Time stamp in the future.
     FromTheFuture,
@@ -146,7 +158,7 @@ impl std::fmt::Display for Rejection {
             Self::UnknownConnection => f.write_str("Unknown electrical connection."),
             Self::UnknownAsset => f.write_str("Unknown grid asset."),
             Self::Implausible => f.write_str("The value is outside the accepted range."),
-            Self::InconsistentShare => f.write_str("The controlled load is inconsistent with the total power."),
+            Self::InconsistentShare => f.write_str("The controlled load is negative or above the installed power."),
             Self::FromTheFuture => f.write_str("Measurement time is after receipt."),
             Self::BadData { sigma } => write!(f, "The asset reading differs from the grid estimate by {} standard deviations.", sigma.abs()),
         }
@@ -213,13 +225,6 @@ impl Snapshot {
         (mean, var.max(0.0))
     }
 
-    /// Mean and standard deviation of `Σ w(c)·P(c)` over the connections.
-    #[must_use]
-    pub fn functional(&self, w: impl Fn(&ConnectionId) -> f64) -> (f64, f64) {
-        let (m, v) = self.mean_var(&self.weights(w));
-        (m, v.sqrt())
-    }
-
     /// The flow through a thermal asset.
     #[must_use]
     pub fn flow(&self, topo: &Topology, conns: &BTreeMap<ConnectionId, Connection>, a: AssetRef) -> Estimate {
@@ -234,7 +239,6 @@ impl Snapshot {
     }
 
     /// The voltage at a node with the busbar at nominal: how far the feeder itself lowers it.
-    /// Decisions rest on this one.
     #[must_use]
     pub fn voltage(&self, topo: &Topology, conns: &BTreeMap<ConnectionId, Connection>, node: &NodeId) -> Estimate {
         let s = |id: &ConnectionId| conns.get(id).map_or(0.0, |c| topo.voltage_sensitivity(node, &c.node));
@@ -247,12 +251,19 @@ impl Snapshot {
 
     /// What the customers at a node get on one phase: the measured busbar less the feeder's drop,
     /// which the balanced model takes to be the same on every phase. `None` without a fresh
-    /// reading of that phase. For the operator; no limit rests on it.
+    /// reading of that phase.
     #[must_use]
     pub fn supply_voltage(&self, topo: &Topology, conns: &BTreeMap<ConnectionId, Connection>, node: &NodeId, phase: Phase) -> Option<Estimate> {
-        let bus = self.busbar.get(phase.index()).copied().flatten()?;
-        let e = self.voltage(topo, conns, node);
-        Some(Estimate { mean: bus + e.mean - 1.0, sd: e.sd.hypot(BUSBAR_SIGMA), quality: e.quality })
+        let pu = self.busbar.get(phase.index()).copied().flatten()?;
+        Some(BusbarVoltage { phase, pu }.at(self.voltage(topo, conns, node)))
+    }
+
+    /// The busbar on its lowest phase, once all three were read: the one that decides, for the
+    /// balanced model lowers every phase alike.
+    #[must_use]
+    pub fn lowest_busbar(&self) -> Option<BusbarVoltage> {
+        let read: Vec<_> = Phase::ALL.into_iter().zip(self.busbar).filter_map(|(phase, pu)| Some(BusbarVoltage { phase, pu: pu? })).collect();
+        read.into_iter().min_by(|a, b| a.pu.total_cmp(&b.pu)).filter(|_| self.busbar.iter().all(Option::is_some))
     }
 
     fn quality_of(&self, weights: &[f64]) -> Quality {
@@ -266,17 +277,12 @@ impl Snapshot {
         q
     }
 
-    /// Fold in one linear observation `y = w·P + ε`, `ε ~ N(0, r)`. Returns `Err` with the
-    /// normalised innovation if it fails the bad-data test.
-    fn observe(&mut self, w: &[f64], y: f64, r: f64) -> Result<(), f64> {
+    /// Fold in one linear observation `y = w·P + ε`, `ε ~ N(0, r)`.
+    fn observe(&mut self, w: &[f64], y: f64, r: f64) {
         let n = self.ids.len();
         let (pred, var) = self.mean_var(w);
         let s = var + r;
         let innovation = y - pred;
-        let z = innovation / s.sqrt();
-        if z.abs() > BAD_DATA_SIGMA {
-            return Err(z);
-        }
         // k = Σw / s;  μ += k·innovation;  Σ −= k (Σw)ᵀ
         let sw: Vec<f64> = (0..n).map(|i| self.cov.get(i * n..(i + 1) * n).unwrap_or(&[]).iter().zip(w).map(|(c, wj)| c * wj).sum()).collect();
         for (i, swi) in sw.iter().enumerate() {
@@ -289,8 +295,62 @@ impl Snapshot {
                 }
             }
         }
-        Ok(())
     }
+
+    /// For each reading, how far it lies from what everything else says, in standard deviations:
+    /// its normalised residual, `(S⁻¹d)ᵢ / √(S⁻¹)ᵢᵢ` with `S = H·Σ·Hᵀ + R`. The order of the
+    /// readings does not matter, so a wrong one cannot get a right one refused by coming first.
+    fn residuals(&self, readings: &[StationReading<'_>]) -> Vec<f64> {
+        let n = self.ids.len();
+        let a = readings.len();
+        let hp: Vec<Vec<f64>> = readings
+            .iter()
+            .map(|r| (0..n).map(|i| self.cov.get(i * n..(i + 1) * n).unwrap_or(&[]).iter().zip(&r.weights).map(|(c, w)| c * w).sum()).collect())
+            .collect();
+        // [S | I], reduced to [I | S⁻¹]. S is positive definite, so no pivoting is needed.
+        let mut m: Vec<Vec<f64>> = hp
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let s = readings.iter().enumerate().map(|(j, r)| {
+                    let noise = if i == j { r.variance } else { 0.0 };
+                    row.iter().zip(&r.weights).map(|(x, w)| x * w).sum::<f64>() + noise
+                });
+                s.chain((0..a).map(|j| f64::from(u8::from(i == j)))).collect()
+            })
+            .collect();
+        for k in 0..a {
+            let Some(mut pivot) = m.get(k).cloned() else { continue };
+            let p = pivot.get(k).copied().unwrap_or(1.0);
+            pivot.iter_mut().for_each(|x| *x /= p);
+            for (i, row) in m.iter_mut().enumerate() {
+                if i == k {
+                    row.clone_from(&pivot);
+                } else {
+                    let f = row.get(k).copied().unwrap_or(0.0);
+                    row.iter_mut().zip(&pivot).for_each(|(x, p)| *x -= f * p);
+                }
+            }
+        }
+        let d: Vec<f64> = readings.iter().map(|r| r.value - self.mean_var(&r.weights).0).collect();
+        m.iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let inverse = row.get(a..).unwrap_or(&[]);
+                let own = inverse.get(i).copied().unwrap_or(1.0).max(f64::MIN_POSITIVE);
+                inverse.iter().zip(&d).map(|(x, d)| x * d).sum::<f64>() / own.sqrt()
+            })
+            .collect()
+    }
+}
+
+/// A station reading, less the losses it includes, ready to be folded in.
+struct StationReading<'a> {
+    measurement: &'a Measurement,
+    asset: &'a str,
+    weights: Vec<f64>,
+    value: f64,
+    variance: f64,
 }
 
 /// Check one measurement against the master data.
@@ -308,7 +368,10 @@ pub fn plausible(m: &Measurement, conns: &BTreeMap<ConnectionId, Connection>, no
                 return Err(Rejection::Implausible);
             }
             if let Some(s) = steuve
-                && (!s.0.is_finite() || s.0 < -0.05 || s.0 > total.0.max(0.0) + 0.05 + meter_sigma(*total) * 3.0)
+                // The total is net of generation, so the share may well exceed it. It cannot exceed
+                // what is installed — a device that joins later is on the meter already, and
+                // without any on file there is nothing to compare with.
+                && (!s.0.is_finite() || s.0 < -0.05 || (!c.devices.is_empty() && s.0 > c.devices.iter().map(|d| d.nominal.0).sum::<f64>() * 1.1 + 0.05))
             {
                 return Err(Rejection::InconsistentShare);
             }
@@ -332,6 +395,35 @@ pub fn plausible(m: &Measurement, conns: &BTreeMap<ConnectionId, Connection>, no
     }
 }
 
+/// What our own limits take off a load between two moments, kW.
+#[derive(Clone, Copy, Default)]
+struct Shift {
+    /// Expected reduction; negative where a limit ended.
+    mean: f64,
+    /// Standard deviation every household on its way shares: all were asked at the same moment.
+    together: f64,
+    /// Variance of each household by itself.
+    alone: f64,
+}
+
+/// The share of confirmed limits taken to be kept.
+const KEPT: f64 = 0.95;
+
+impl Shift {
+    /// From `from` kW of SteuVE load to what a reading at `at` shows of `demand`.
+    fn new(held: Option<&LimitHistory>, from: Kw, demand: Kw, at: Timestamp) -> Shift {
+        let b = held.map_or(Bounds { loosest: None, tightest: None, confirmed: true }, |h| h.at(at));
+        let left = |l: Option<Kw>| l.map_or(demand, |l| demand.min(l)).0;
+        let (least, most) = (from.0 - left(b.loosest.filter(|_| b.confirmed)), from.0 - left(b.tightest));
+        let mean = KEPT * 0.5 * (least + most);
+        Shift { mean, together: KEPT * 0.5 * (most - least), alone: (1.0 - KEPT) / KEPT * mean * mean }
+    }
+
+    fn variance(self) -> f64 {
+        self.together * self.together + self.alone
+    }
+}
+
 /// Inputs to one estimation.
 pub struct Inputs<'a> {
     /// The topology.
@@ -346,6 +438,8 @@ pub struct Inputs<'a> {
     pub busbar: &'a BTreeMap<Phase, Measurement>,
     /// Current profiles.
     pub profiles: &'a BTreeMap<ConnectionId, Profile>,
+    /// Our own limits that may have been in force, per connection.
+    pub limits: &'a BTreeMap<ConnectionId, LimitHistory>,
     /// Parameters.
     pub rules: &'a RuleSet,
 }
@@ -385,6 +479,10 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<RejectedAsset>
 
     // Prior: the profiles. Without one, nothing is known but the fuse — an uninformative prior,
     // so a meter value is taken as it is rather than pulled towards zero.
+    let demand_of = |id: &ConnectionId| {
+        let nominal = i.connections.get(id).map_or(Kw::ZERO, |c| c.steuve_nominal(on, i.rules.grouping));
+        i.profiles.get(id).map_or(Kw::ZERO, |p| p.steuve.min(nominal))
+    };
     for (k, id) in ids.iter().enumerate() {
         let fuse = i.connections.get(id).map_or(50.0, |c| c.fuse.0);
         let (mean, sd) = i.profiles.get(id).map_or((0.0, fuse), |p| (p.total.0, p.sigma.0.max(0.05)));
@@ -395,8 +493,6 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<RejectedAsset>
             *c = sd * sd;
         }
     }
-    let prior = snap.mean.clone();
-
     // Smart meters first, then the Ortsnetzstation — so the bad-data test on an asset
     // measurement is made against everything else that is known.
     let mut metered = vec![None; n];
@@ -422,9 +518,45 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<RejectedAsset>
             }
         }
     }
+    // The profile knows nothing of our limits, and a meter value nothing of those that came after
+    // it. Take off what they reduce by the time the station measured.
+    let station_at = i.assets.values().filter(fresh).map(|m| m.at).max();
+    let shifts: Vec<Shift> = ids
+        .iter()
+        .zip(&metered)
+        .map(|(id, m)| {
+            let held = i.limits.get(id);
+            let demand = demand_of(id);
+            match (m, station_at) {
+                (None, at) => Shift::new(held, demand, demand, at.unwrap_or(now)),
+                (Some(m), Some(at)) if held.is_some_and(|h| h.changed(m.at, at)) => {
+                    let s = share_of(m, i.profiles.get(id), demand).unwrap_or(demand);
+                    Shift::new(held, s, demand.max(s), at)
+                }
+                _ => Shift::default(),
+            }
+        })
+        .collect();
+    for (k, a) in shifts.iter().enumerate() {
+        if let Some(m) = snap.mean.get_mut(k) {
+            *m -= a.mean;
+        }
+        if let Some(c) = snap.cov.get_mut(k * n + k) {
+            *c += a.alone;
+        }
+        if a.together != 0.0 {
+            for (j, b) in shifts.iter().enumerate() {
+                if let Some(c) = snap.cov.get_mut(k * n + j) {
+                    *c += a.together * b.together;
+                }
+            }
+        }
+    }
+    let before_station = snap.mean.clone();
     // A measurement at the sending end of an asset includes the losses beyond it; the loads are
     // what is left once those losses — predicted from the state so far — are taken off.
     let pre_losses = losses(i.topology, i.connections, &snap);
+    let mut station = Vec::new();
     for m in i.assets.values().filter(fresh) {
         let Reading::Asset { asset, total } = &m.reading else { continue };
         let Some(a) = i.topology.assets().find(|a| i.topology.asset_id(*a) == asset) else {
@@ -436,24 +568,38 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<RejectedAsset>
             AssetRef::Transformer => i.topology.transformer_losses(&pre_losses),
             AssetRef::Line(k) => pre_losses.get(k).copied().unwrap_or(0.0),
         };
-        match snap.observe(&w, total.0 - loss, meter_sigma(*total).powi(2)) {
-            Ok(()) => {
-                for (k, wk) in w.iter().enumerate() {
-                    if *wk > 0.0
-                        && let Some(c) = snap.covered.get_mut(k)
-                    {
-                        *c = true;
-                    }
-                }
-                snap.assets.push((m.source.clone(), m.at, asset.clone()));
-            }
-            Err(z) => rejected.push(RejectedAsset {
-                asset: asset.clone(),
-                source: m.source.clone(),
-                at: m.at,
-                reason: Rejection::BadData { sigma: (z * 10.0).round() / 10.0 },
-            }),
+        station.push(StationReading { measurement: m, asset, weights: w, value: total.0 - loss, variance: meter_sigma(*total).powi(2) });
+    }
+    // The reading furthest from all others goes first, then the rest is judged again. Where two
+    // contradict each other and nothing says which is wrong, both go: less is known then, and a
+    // wrong sensor cannot cause a reduction.
+    loop {
+        let z = snap.residuals(&station);
+        let worst = z.iter().fold(0.0f64, |a, z| a.max(z.abs()));
+        if worst <= BAD_DATA_SIGMA {
+            break;
         }
+        let mut z = z.into_iter();
+        station.retain(|r| {
+            let z = z.next().unwrap_or(0.0);
+            let keep = z.abs() < worst * TIED;
+            if !keep {
+                rejected.push(RejectedAsset {
+                    asset: r.asset.to_owned(),
+                    source: r.measurement.source.clone(),
+                    at: r.measurement.at,
+                    reason: Rejection::BadData { sigma: (z * 10.0).round() / 10.0 },
+                });
+            }
+            keep
+        });
+    }
+    for r in station {
+        snap.observe(&r.weights, r.value, r.variance);
+        for (wk, c) in r.weights.iter().zip(&mut snap.covered) {
+            *c |= *wk > 0.0;
+        }
+        snap.assets.push((r.measurement.source.clone(), r.measurement.at, r.asset.to_owned()));
     }
 
     for m in i.busbar.values().filter(fresh) {
@@ -464,33 +610,41 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<RejectedAsset>
     for (k, id) in ids.iter().enumerate() {
         let Some(c) = i.connections.get(id) else { continue };
         let profile = i.profiles.get(id);
-        let nominal = c.steuve_nominal(on);
-        let demand = profile.map_or(Kw::ZERO, |p| p.steuve.min(nominal));
+        let nominal = c.steuve_nominal(on, i.rules.grouping);
+        let demand = demand_of(id);
         let mean = snap.mean.get(k).copied().unwrap_or(0.0);
         let sd = snap.cov.get(k * n + k).copied().unwrap_or(0.0).max(0.0).sqrt();
         let load = match metered.get(k).copied().flatten() {
             Some(m) => {
-                let (total, steuve) = match &m.reading {
+                let (total, measured) = match &m.reading {
                     Reading::Connection { total, steuve, .. } => (*total, *steuve),
-                    Reading::Asset { total, .. } => (*total, None),
-                    Reading::Busbar { .. } => (Kw::ZERO, None),
+                    Reading::Asset { .. } | Reading::Busbar { .. } => (Kw(mean), None),
                 };
-                // Without a separately metered share, the SteuVE are assumed to draw what the
-                // profile expects of them (or their nominal power without a profile), capped by the total.
-                let cap = if profile.is_some() { demand } else { nominal };
-                let s = steuve.unwrap_or_else(|| total.max(Kw::ZERO).min(cap));
+                let moved = shifts.get(k).is_some_and(|s| s.variance() > 0.0 || s.mean != 0.0);
+                let s = match measured {
+                    Some(s) if !moved => s,
+                    // A limit came after the reading: the household part stays, the SteuVE moved.
+                    Some(s) => (s + Kw(mean) - total).max(Kw::ZERO).min(nominal),
+                    None => inferred_share(Kw(mean), profile, demand, nominal),
+                };
                 Load {
                     total: Estimate { mean, sd, quality: Quality::Measured },
                     steuve: s,
-                    steuve_demand: demand.max(s),
+                    steuve_demand: demand.max(s).max(measured.unwrap_or(Kw::ZERO)),
                     source: Some((m.source.clone(), m.at)),
                 }
             }
             None => {
-                let before = prior.get(k).copied().unwrap_or(0.0);
-                let share = if before > 0.0 { (demand.0 / before).clamp(0.0, 1.0) } else { 0.0 };
-                // The SteuVE share moves in proportion with the connection, within [0, nominal].
-                let s = Kw(demand.0 + (mean - before) * share).max(Kw::ZERO).min(nominal);
+                let before = before_station.get(k).copied().unwrap_or(0.0);
+                let shift = shifts.get(k).copied().unwrap_or_default();
+                let expected = demand.0 - shift.mean;
+                let share = if before > 0.0 { (expected / before).clamp(0.0, 1.0) } else { 0.0 };
+                // The SteuVE share moves in proportion with the connection, within [0, nominal] —
+                // and with all of it, as far as the doubt is whether they keep their limit.
+                let doubt = shift.variance();
+                let profile_sd = profile.map_or(c.fuse.0, |p| p.sigma.0.max(0.05).hypot(p.shared.0));
+                let share = (doubt + share * profile_sd.powi(2)) / (doubt + profile_sd.powi(2));
+                let s = Kw(expected + (mean - before) * share).max(Kw::ZERO).min(nominal);
                 let quality = if snap.covered.get(k).copied().unwrap_or(false) { Quality::Reconciled } else { Quality::Pseudo };
                 Load { total: Estimate { mean, sd, quality }, steuve: s, steuve_demand: demand.max(s), source: None }
             }
@@ -499,6 +653,22 @@ pub fn estimate(i: &Inputs<'_>, now: Timestamp) -> (Snapshot, Vec<RejectedAsset>
     }
     snap.losses_below = losses(i.topology, i.connections, &snap);
     (snap, rejected)
+}
+
+/// The SteuVE's part of a total nobody split: what lies beyond the household the profile expects,
+/// or up to the nominal power without a profile.
+fn inferred_share(total: Kw, profile: Option<&Profile>, demand: Kw, nominal: Kw) -> Kw {
+    let (household, cap) = profile.map_or((Kw::ZERO, nominal), |p| (p.total - demand, demand));
+    (total - household).max(Kw::ZERO).min(cap)
+}
+
+/// The SteuVE's part of one meter reading.
+fn share_of(m: &Measurement, profile: Option<&Profile>, demand: Kw) -> Option<Kw> {
+    match &m.reading {
+        Reading::Connection { steuve: Some(s), .. } => Some(*s),
+        Reading::Connection { total, .. } => profile.map(|_| inferred_share(*total, profile, demand, demand)),
+        _ => None,
+    }
 }
 
 /// Nominal voltage phase to neutral, V: 230 V in a 400 V grid, as the band is defined, not 400/√3.

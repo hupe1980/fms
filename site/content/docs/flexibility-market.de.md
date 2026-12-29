@@ -8,7 +8,7 @@ seo_title = "Engpassanfragen an Aggregatoren über UFTP"
 group = "operate"
 +++
 
-Die Steuerung nach § 14a begrenzt Geräte, wenn das Netz bereits überlastet ist. Am Vortag kann der Netzbetreiber zuerst Aggregatoren um Flexibilität bitten: die Viertelstunden (ISPs) nennen, in denen ein Betriebsmittel überlastet sein wird, die günstigsten Angebote beauftragen, die den Bedarf decken, und abrechnen, was geliefert wurde. FMS berechnet jeden Schritt deterministisch: Dieselbe Prognose und dieselben Angebote ergeben dieselbe Anfrage und dieselben Aufträge, und kein Agent entscheidet. FMS schreibt die Dokumente `flex-request@1`, `flex-order@1` und `flex-settlement@1` des Open Utility Stack als CloudEvents, jeweils mit der Person, die den Befehl ausgeführt hat. Ihr UFTP-Gateway signiert und versendet sie; FMS selbst sendet nichts. Aggregatoren liefern ihre Angebote und Prognosen an [`fmsd market`](#run-the-market-service), das sie in einem Posteingang ablegt, aus dem der Planer beauftragt.
+Die Steuerung nach § 14a begrenzt Geräte, wenn das Netz bereits überlastet ist. Am Vortag kann der Netzbetreiber zuerst Aggregatoren um Flexibilität bitten: die Viertelstunden (ISPs) nennen, in denen ein Betriebsmittel überlastet sein wird, Angebote vom günstigsten an beauftragen, bis der Bedarf gedeckt ist, und abrechnen, was geliefert wurde. FMS berechnet jeden Schritt deterministisch: Dieselbe Prognose und dieselben Angebote ergeben dieselbe Anfrage und dieselben Aufträge, und kein Agent entscheidet. FMS schreibt die Dokumente `flex-request@1`, `flex-order@1` und `flex-settlement@1` des Open Utility Stack als CloudEvents, jeweils mit der Person, die den Befehl ausgeführt hat. Ihr UFTP-Gateway signiert und versendet sie; FMS selbst sendet nichts. Eine solche Beschaffung fällt unter § 14c EnWG, dessen Pflicht ausgesetzt ist, bis die Bundesnetzagentur erstmals Spezifikationen genehmigt oder festlegt (§ 118 Abs. 28). Aggregatoren liefern ihre Angebote und Prognosen an [`fmsd market`](#run-the-market-service), das sie in einem Posteingang ablegt, aus dem der Planer beauftragt.
 
 ```text
 planner ── flex request ──▶ your UFTP gateway ──▶ aggregators
@@ -30,19 +30,19 @@ fmsd flex request feeder.json --forecast forecast.json --expiration 2026-11-30T1
 Die Liste `congested` im Bericht nennt den Engpasszeitraum und seinen Grund:
 
 ```json
-{"start": 69, "duration": 8, "expected_kw": 16.0, "sigma_kw": 2.0, "rating_kw": 18.0, "excess_kw": 1.29}
+{"start": 69, "duration": 8, "expected_kw": 16.0, "sigma_kw": 2.0, "limit_kw": 16.2, "excess_kw": 3.09}
 ```
 
-FMS plant mit dem einseitigen 95-%-Band, erwarteter Leistungsfluss + 1,645 σ: 16 + 1,645 × 2 = 19,29 kW überschreiten den Bemessungswert von 18 kW um 1,29 kW. Das Feld `request` des Berichts enthält das Ereignis `de.fms.flex.request.sent`. Dessen Anfrage kennzeichnet die ISPs 69–76 als `requested` mit dem Band −18 kW bis −1,29 kW (mindestens 1,29 kW weniger Verbrauch) und den Rest des Tages als `available` innerhalb von ±18 kW.
+FMS plant mit dem einseitigen 95-%-Band, erwarteter Leistungsfluss + 1,645 σ: 16 + 1,645 × 2 = 19,29 kW überschreiten die Grenze von 16,2 kW um 3,09 kW. Die Grenze liegt dort, wo die Steuerung nach § 14a eingreifen würde: bei 90 % des Bemessungswerts von 18 kW nach dem aktuellen Regelwerk. Das Feld `request` des Berichts enthält das Ereignis `de.fms.flex.request.sent`. Dessen Anfrage kennzeichnet die ISPs 69–76 als `requested` mit dem Band −16,2 kW bis −3,09 kW (mindestens 3,09 kW weniger Verbrauch) und den Rest des Tages als `available` innerhalb von ±16,2 kW.
 
-Der Aggregator antwortet mit zwei Optionen: Wärmepumpen, −1 kW für 3,00 EUR, und Wallboxen, −2 kW für 10,00 EUR. Beauftragen Sie daraus:
+Der Aggregator antwortet mit zwei Optionen: Wärmepumpen, −1 kW für 3,00 EUR, und Wallboxen, −2,2 kW für 10,00 EUR. Beauftragen Sie daraus:
 
 ```sh
 fmsd example flex-offer --out offer.json
 fmsd flex order feeder.json --forecast forecast.json --expiration 2026-11-30T12:00:00Z --at 2026-11-30T11:00:00Z --offer offer.json > orders.json
 ```
 
-Im Betrieb kommen die Angebote stattdessen aus dem [Posteingang](#run-the-market-service): `--inbox inbox.jsonl` berücksichtigt jedes Angebot darin, und die Ausgabe ist byteweise dieselbe. Die Wärmepumpen sind je Watt-ISP günstiger und werden vollständig beauftragt. Die Wallboxen decken die verbleibenden 290 W mit dem Aktivierungsfaktor 0,15, also 300 W. `orders.json` enthält für jede Option ein Ereignis `de.fms.flex.order.sent`, verursacht durch das Angebot, mit `shortfall: []`. Jeder Auftrag trägt Leistung und Preis der Option unskaliert, wie im UFTP-Protokoll; der Faktor wird einmal angewendet, bei der Abrechnung.
+Im Betrieb kommen die Angebote stattdessen aus dem [Posteingang](#run-the-market-service): `--inbox inbox.jsonl` berücksichtigt jedes Angebot darin, und die Ausgabe ist byteweise dieselbe. Die Wärmepumpen sind je Watt-ISP günstiger und werden vollständig beauftragt. Die Wallboxen decken die verbleibenden 2.090 W mit dem Aktivierungsfaktor 0,95, also 2.090 W. `orders.json` enthält für jede Option ein Ereignis `de.fms.flex.order.sent`, verursacht durch das Angebot, mit `shortfall: []`. Jeder Auftrag trägt Leistung und Preis der Option unskaliert, wie im UFTP-Protokoll; der Faktor wird einmal angewendet, bei der Abrechnung.
 
 Rechnen Sie nach dem Liefertag den Wärmepumpen-Auftrag gegen die gemessene Leistung und die D-Prognose des Aggregators ab, ein Ereignis `flex-prognosis@1`. Übergeben Sie jede empfangene:
 
@@ -70,7 +70,7 @@ Die Prognose stammt aus Ihrem Prognosedienst; FMS prognostiziert nicht. Eine Dat
 }
 ```
 
-Der Leistungsfluss über das Betriebsmittel stammt aus demselben Zweigflussmodell, das auch die Netzzustandsermittlung verwendet, einschließlich Verlusten. Seine Streuung ist die Wurzel aus der Quadratsumme der Streuungen der nachgelagerten Anschlüsse. Ein negativer Wert ist Einspeisung; ein Einspeiseband unterhalb von −Bemessungswert ist ebenfalls ein Engpass, und die Anfrage verlangt dann mehr Verbrauch. FMS weist einen Anschluss oder ein Betriebsmittel zurück, das der Export nicht enthält, ebenso einen ISP außerhalb des Tages, eine negative Streuung und einen nicht endlichen Wert.
+Der Leistungsfluss über das Betriebsmittel stammt aus demselben Zweigflussmodell, das auch die Netzzustandsermittlung verwendet, einschließlich Verlusten. Seine Streuung ist die Wurzel aus der Quadratsumme der Streuungen der nachgelagerten Anschlüsse. Was alle Haushalte zugleich bewegt, etwa das Wetter, mittelt sich nicht heraus: Nennen Sie diesen Teil als `"shared"` neben `sigma`, dann zählt er voll. Ein negativer Wert ist Einspeisung; ein Einspeiseband unterhalb der negativen Grenze ist ebenfalls ein Engpass, und die Anfrage verlangt dann mehr Verbrauch. FMS weist einen Anschluss oder ein Betriebsmittel zurück, das der Export nicht enthält, ebenso einen ISP außerhalb des Tages, eine negative Streuung und einen nicht endlichen Wert.
 
 ## Wie Angebote ausgewählt werden {#how-offers-are-chosen}
 

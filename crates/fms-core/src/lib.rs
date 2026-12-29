@@ -36,6 +36,7 @@ pub mod dispatch;
 pub mod engine;
 pub mod evidence;
 pub mod grid;
+pub mod held;
 pub mod merkle;
 pub mod model;
 pub mod phases;
@@ -57,7 +58,7 @@ pub mod prelude {
     pub use crate::engine::{Alarm, Engine, Input, Output};
     pub use crate::evidence::{Log, Publication, publication, publication_csv};
     pub use crate::grid::{GridSpec, Line, Topology, Transformer};
-    pub use crate::model::{Connection, ConnectionId, ControlMode, Device, DeviceKind, NodeId, SrId, TrId};
+    pub use crate::model::{Connection, ConnectionId, ControlMode, Device, DeviceKind, Grouping, NodeId, SrId, TrId};
     pub use crate::rules::{Regime, RuleSet};
     pub use crate::state::{Measurement, Profile, Reading};
     pub use crate::units::{Kw, PerUnit};

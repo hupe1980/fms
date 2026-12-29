@@ -50,7 +50,7 @@ Deserialize a feeder's inventory to `Vec<fms_core::commission::Premises>` and pa
 
 `Engine::tick_with_snapshot(now, observe)` returns the same outputs as a tick and passes the observer a borrowed estimator snapshot, or `None` when the rule set is inactive. Each physical load has a `Quality`: `Measured`, `Reconciled` or `Pseudo`. The estimator reports excluded asset observations as `RejectedAsset` with asset, source, measurement time and reason. A rejected engine event carries the original `InputRef` and its rejection reason. [Observation coverage](@/docs/feeder-replay.md#review-observation-coverage)
 
-A station's busbar voltage enters as `Reading::Busbar { phase, volts }`. `Snapshot::supply_voltage` then estimates the voltage a customer sees at a node and phase; `Snapshot::voltage` stays the drop from a nominal busbar, and only that decides. `Profile::shared` names the part of a forecast's error that every connection has in common. [Grid state](@/docs/grid-state.md#voltage-band)
+A station's busbar voltage enters as `Reading::Busbar { phase, volts }`. `Snapshot::supply_voltage` then estimates the voltage a customer sees at a node and phase; `Snapshot::voltage` stays the drop from a nominal busbar. `RuleSet::voltage_reference` says which one decides. `Profile::shared` names the part of a forecast's error that every connection has in common. [Grid state](@/docs/grid-state.md#voltage-band)
 
 A commissioned `Release` carries the original command's `assignment`; its parent connection is `assignment.premises`. The Control Measures adapter checks the recorded SR-ID and control mode against the supplied registration before it encodes a limit or a release.
 

@@ -2889,6 +2889,30 @@
               },
               "needed": {
                 "type": "number"
+              },
+              "busbar": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "The measured busbar a voltage was reckoned from: its lowest phase. Null for a thermal constraint, or where a busbar at nominal voltage was assumed.",
+                "properties": {
+                  "phase": {
+                    "type": "string",
+                    "enum": [
+                      "L1",
+                      "L2",
+                      "L3"
+                    ]
+                  },
+                  "pu": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "phase",
+                  "pu"
+                ]
               }
             },
             "required": [
@@ -2900,7 +2924,8 @@
               "sd",
               "quality",
               "threshold",
-              "needed"
+              "needed",
+              "busbar"
             ]
           },
           "inputs": {

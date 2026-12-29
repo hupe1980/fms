@@ -1,5 +1,5 @@
 //! Compare aligned decision ticks without retaining either run's event payloads.
-use super::{Event, Prepared, Result, Row, Sources, executable_digest, prepare, read, read_bytes};
+use super::{Event, Input, Prepared, Result, Row, Sources, engine, executable_digest, prepare};
 use crate::coverage::{Observation, observation};
 use fms_core::{evidence::EvidenceHead, prelude::*};
 use jiff::Timestamp;
@@ -97,8 +97,8 @@ struct Action {
 
 impl Side {
     fn new(p: Prepared, binary: &str) -> Result<Self> {
-        let b = p.bundle;
-        let rules = b.rules()?;
+        let mut b = p.bundle;
+        let engine = engine(&mut b, p.layout)?;
         Ok(Self {
             premises: b.connections.into_iter().map(|p| p.id).collect(),
             identity: Identity {
@@ -114,7 +114,7 @@ impl Side {
             rows: p.ordered.into_iter(),
             sources: p.sources,
             head: EvidenceHead::default(),
-            engine: Engine::commissioned(Topology::new(b.grid)?, p.layout, rules)?,
+            engine,
         })
     }
 
@@ -128,7 +128,7 @@ impl Side {
                 }
             });
             for event in events {
-                let seq = self.head.append(row.arrived_at, &event);
+                let fms_core::evidence::Record { seq, event, .. } = self.head.append(row.arrived_at, event);
                 match event {
                     Output::Command(c) => {
                         let rows = c
@@ -212,7 +212,7 @@ fn incompatible(a: &Prepared, b: &Prepared, ac: &[Timestamp], bc: &[Timestamp]) 
 }
 
 fn compare(options: &Options) -> Result<(u8, Comparison)> {
-    let load = |path: &std::path::Path| read_bytes(path).and_then(|bytes| read(&bytes, None)).and_then(|(bundle, digest)| prepare(bundle, digest));
+    let load = |path: &std::path::Path| prepare(Input::open(path)?);
     let a = load(&options.baseline).map_err(|_| "baseline export is invalid or unreadable; inspect it privately with replay-input")?;
     let b = load(&options.candidate).map_err(|_| "candidate export is invalid or unreadable; inspect it privately with replay-input")?;
     let clock_a = clock(&a);

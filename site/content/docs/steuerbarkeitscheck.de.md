@@ -4,6 +4,7 @@ description = "Einen synthetischen Steuerbarkeitscheck prüfen: Sollwert, Zähle
 weight = 15
 
 [extra]
+seo_title = "Steuerbarkeitscheck: Sollwerte und Wiederholungen prüfen"
 group = "operate"
 +++
 

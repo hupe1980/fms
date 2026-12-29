@@ -3,7 +3,7 @@
 //! With a charger register it names the chargers, with the time of the move it checks the result.
 
 use crate::Style;
-use fms_core::phases::{self, ASSUMPTIONS, Assessment, Phase, Series, Verdict};
+use fms_core::phases::{self, ASSUMPTIONS, Assessment, Phase, Series, Shift, Verdict};
 use fms_core::rotation::{self, AssetPlan, Charger, Effect, Move, Outcome, Step};
 use jiff::Timestamp;
 use std::path::Path;
@@ -149,8 +149,11 @@ fn text_plan(plan: &[AssetPlan], register: &[Charger], st: &Style) {
                 }
                 println!("  {}", st.good(&format!("worst conductor afterwards {peak_percent_after:.1} %")));
             }
-            Step::Measure { phase, needed, found, next } => {
-                println!("  {}", st.accent(&format!("{needed} chargers on {phase} are needed, {found} known: measure in this order until {needed} are")));
+            Step::Measure { phases, next } => {
+                for l in phases {
+                    println!("  {}", st.accent(&format!("{} chargers on {} are needed, {} known", l.needed, l.phase, l.found)));
+                }
+                println!("  measure in this order until they are:");
                 println!("  {}", next.iter().take(LISTED).map(String::as_str).collect::<Vec<_>>().join(", "));
                 if next.len() > LISTED {
                     println!("  … and {} more (--format sheet lists all)", next.len() - LISTED);
@@ -242,16 +245,24 @@ fn markdown(all: &[Assessment], plan: Option<&[AssetPlan]>) -> String {
                 )
             }
             (Some(Step::Move { moves, peak_percent_after }), _) => {
-                let count = |p: Phase| moves.iter().filter(|m| m.to == p).count();
-                let to = Phase::ALL.into_iter().filter(|p| count(*p) > 0).map(|p| (p, count(p)));
-                rotate_de(moves.len(), moves.first().map_or(Phase::L1, |m| m.from), to, *peak_percent_after) + "; Außenleiter vor Ort gemessen"
+                let mut shifts: Vec<Shift> = Vec::new();
+                for m in moves {
+                    match shifts.iter_mut().find(|s| (s.from, s.to) == (m.from, m.to)) {
+                        Some(s) => s.chargers += 1,
+                        None => shifts.push(Shift { from: m.from, to: m.to, chargers: 1 }),
+                    }
+                }
+                rotate_de(&shifts, *peak_percent_after) + "; Außenleiter vor Ort gemessen"
             }
-            (Some(Step::Measure { phase, needed, found, next }), _) => format!(
-                "Netzoptimierung in Vorbereitung: {needed} Ladeeinrichtungen auf {phase} zu verlegen, {found} gemessen; Außenleiter von {} Ladeeinrichtungen noch zu messen",
-                next.len()
-            ),
-            (Some(Step::Short { phase, .. }), _) => format!("Prüfen: die erfassten Ladeeinrichtungen auf {phase} genügen für einen Phasentausch nicht"),
-            (None, Some(r)) => rotate_de(r.moved(), r.from, r.to.iter().copied(), r.peak_percent_after),
+            (Some(Step::Measure { phases, next }), _) => {
+                let lack: Vec<String> =
+                    phases.iter().map(|l| format!("{} Ladeeinrichtungen auf {} zu verlegen, {} gemessen", l.needed, l.phase, l.found)).collect();
+                format!("Netzoptimierung in Vorbereitung: {}; Außenleiter von {} Ladeeinrichtungen noch zu messen", lack.join("; "), next.len())
+            }
+            (Some(Step::Short { phases, .. }), _) => {
+                format!("Prüfen: die erfassten Ladeeinrichtungen auf {} genügen für einen Phasentausch nicht", and_de(phases))
+            }
+            (None, Some(r)) => rotate_de(&r.shifts, r.peak_percent_after),
             (None, None) => "Netzausbau: ein Phasentausch genügt nicht".to_owned(),
         };
         s.push_str(&format!("| {} | {} | {finding} | {measure} |\n", a.station, a.asset));
@@ -260,11 +271,16 @@ fn markdown(all: &[Assessment], plan: Option<&[AssetPlan]>) -> String {
     s
 }
 
-fn rotate_de(n: usize, from: Phase, to: impl Iterator<Item = (Phase, usize)>, peak: f64) -> String {
-    let to: Vec<String> = to.map(|(p, n)| format!("{n} auf {p}")).collect();
-    let devices = if n == 1 { "einer Ladeeinrichtung" } else { "Ladeeinrichtungen" };
-    let count = if n == 1 { String::new() } else { format!("{n} ") };
-    format!("Netzoptimierung: Phasentausch von {count}{devices} weg von {from} ({}); erwartete Spitze {} %", to.join(", "), de1(peak))
+fn rotate_de(shifts: &[Shift], peak: f64) -> String {
+    let n: usize = shifts.iter().map(|s| s.chargers).sum();
+    let list: Vec<String> = shifts.iter().map(Shift::to_string).collect();
+    let what = if n == 1 { "einer Ladeeinrichtung".to_owned() } else { format!("{n} Ladeeinrichtungen") };
+    format!("Netzoptimierung: Phasentausch von {what} ({}); erwartete Spitze {} %", list.join(", "), de1(peak))
+}
+
+/// `L1` or `L1 und L2`.
+fn and_de(phases: &[Phase]) -> String {
+    phases.iter().map(Phase::to_string).collect::<Vec<_>>().join(" und ")
 }
 
 fn effect_markdown(all: &[Effect], at: Timestamp) -> String {
@@ -357,8 +373,9 @@ fn sheet(all: &[Assessment], plan: &[AssetPlan], register: &[Charger]) -> String
                 }
                 s.push_str(&format!("</table>\n<p>Erwartete Spitze danach: {} %.</p>\n<ul>\n<li>Weicht „Vorher gemessen“ von der Tabelle ab: nicht umklemmen, Messung ins Register eintragen, neu planen.</li>\n<li>Nach dem Umklemmen prüfen nach DIN VDE 0100-600, Drehfeld wie vorher.</li>\n<li>Uhrzeit der letzten Umklemmung: ____________________ (für die Wirkungsprüfung)</li>\n</ul>\n", de1(*peak_percent_after)));
             }
-            Step::Measure { phase, needed, found, next } => {
-                s.push_str(&format!("<p>Zuerst messen, von oben nach unten, bis <b>{needed} Ladeeinrichtungen auf {phase}</b> bekannt sind; bekannt sind {found}. Noch nichts umklemmen.</p>\n"));
+            Step::Measure { phases, next } => {
+                let until: Vec<String> = phases.iter().map(|l| format!("<b>{} Ladeeinrichtungen auf {}</b> (bekannt: {})", l.needed, l.phase, l.found)).collect();
+                s.push_str(&format!("<p>Zuerst messen, von oben nach unten, bis {} bekannt sind. Noch nichts umklemmen.</p>\n", until.join(" und ")));
                 let open: Vec<&String> = next.iter().filter(|id| listed.insert(id.as_str())).collect();
                 if open.len() < next.len() {
                     s.push_str(&format!("<p>{} davon stehen schon in einer Tabelle weiter oben.</p>\n", next.len() - open.len()));
@@ -373,8 +390,9 @@ fn sheet(all: &[Assessment], plan: &[AssetPlan], register: &[Charger]) -> String
                 }
                 s.push_str("</table>\n");
             }
-            Step::Short { phase, found } => s.push_str(&format!(
-                "<p>Auf {phase} sind {found} Ladeeinrichtungen bekannt; auch mit allen ungemessenen genügt ein Phasentausch nicht. Register auf Vollständigkeit prüfen, sonst Netzausbau.</p>\n"
+            Step::Short { phases, found } => s.push_str(&format!(
+                "<p>Auf {} sind {found} Ladeeinrichtungen bekannt; auch mit allen ungemessenen genügt ein Phasentausch nicht. Register auf Vollständigkeit prüfen, sonst Netzausbau.</p>\n",
+                and_de(phases)
             )),
         }
     }

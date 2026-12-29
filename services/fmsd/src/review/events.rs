@@ -211,7 +211,7 @@ mod tests {
         Ok(())
     }
 
-    /// D-025: CloudEvents types `dataschema` as an absolute URI; cloudevents-kit refuses one
+    /// CloudEvents types `dataschema` as an absolute URI; cloudevents-kit refuses one
     /// with a fragment, so no declared type may carry one.
     #[test]
     fn no_dataschema_has_a_fragment() -> Result {

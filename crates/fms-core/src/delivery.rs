@@ -47,9 +47,9 @@ pub fn judge(baseline: &[f64], metered: &[f64], requested: &[f64], window: Range
     Some(Delivery {
         requested_kwh,
         delivered_kwh,
-        ratio: (requested_kwh > 0.0).then(|| delivered_kwh / requested_kwh),
+        ratio: (requested_kwh > 0.0).then_some(delivered_kwh / requested_kwh),
         tracking_rmse_kw: (less.iter().zip(requested).map(|(d, r)| (d - r).powi(2)).sum::<f64>() / n).sqrt(),
-        short_intervals: less.iter().zip(requested).filter(|(d, r)| **d + 1e-9 < MIN_INTERVAL * **r).count(),
+        short_intervals: less.iter().zip(requested).filter(|(d, r)| **r > 0.0 && **d + 1e-9 < MIN_INTERVAL * **r).count(),
         rebound_kwh: after.iter().sum::<f64>() * step_h,
         rebound_peak_kw: after.iter().copied().fold(0.0, f64::max),
     })
@@ -74,6 +74,12 @@ mod tests {
             rebound_peak_kw: 15.0,
         };
         assert_eq!(d, Some(want));
+    }
+
+    #[test]
+    fn an_interval_nobody_was_asked_in_is_not_short() {
+        let d = judge(&[10.0, 10.0], &[11.0, 8.0], &[0.0, 2.0], 0..2, 0.25);
+        assert_eq!(d.map(|d| d.short_intervals), Some(0));
     }
 
     #[test]

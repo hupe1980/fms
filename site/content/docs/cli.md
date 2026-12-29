@@ -4,6 +4,7 @@ description = "fms and fmsd commands for simulation, evidence, reporting, feeder
 weight = 40
 
 [extra]
+seo_title = "fms and fmsd command reference"
 group = "reference"
 +++
 
@@ -48,15 +49,15 @@ group = "reference"
 | `fmsd example baseline --out NEW.json` | Write a bundled example to a new file. `fmsd example --help` lists them. |
 | `fmsd import-cim --model FILE --bindings FILE` | Preview a CGMES 3.0 radial feeder. `--locations GL.xml` places the equipment on the desk’s map, `--out NEW.json` writes the feeder model. |
 | `fmsd commission BUNDLE --on YYYY-MM-DD` | Validate the feeder inventory and show each target floor for a Berlin civil date. |
-| `fmsd monitor --model FILE --map FILE --station ADDR --capture NEW.json` | Receive IEC 104 measurements and record shadow decisions. `--tls-dir DIR` for IEC 62351-3, `--msb FILE` to send limits to a commissioned MSB. [Send to an MSB](@/docs/telemetry.md#send-limits-to-a-commissioned-msb) |
-| `fmsd monitor … --cluster FILE` | Share one journal with two or more other nodes, so the loss of one costs seconds. `--form-cluster` founds the group, once, on one node; `--capture` is not needed. [Failover](@/docs/failover.md) |
-| `fmsd replay-input BUNDLE --evidence NEW.jsonl` | Reproduce the decisions and print a JSON report. |
+| `fmsd monitor --model FILE --map FILE --station ADDR --recording DIR` | Receive IEC 104 measurements, decide and record, for as long as it runs; continue the recording after a restart. [Recording](@/docs/telemetry.md#recording). `--tls-dir DIR` for IEC 62351-3, `--msb FILE` to send limits to a commissioned MSB. [Send to an MSB](@/docs/telemetry.md#send-limits-to-a-commissioned-msb) |
+| `fmsd monitor … --cluster FILE` | Share one journal with two or more other nodes, so the loss of one costs seconds. `--form-cluster` founds the group, once, on one node; `--recording` is not needed. [Failover](@/docs/failover.md) |
+| `fmsd replay-input BUNDLE --evidence NEW.jsonl` | Reproduce the decisions of an export or a recording directory and print a JSON report. `--since INSTANT` begins a recording there. |
 | `fmsd compare BASELINE CANDIDATE --json` | Find the first changed decision or observation. Exit 0 means equal, 1 a material difference, 2 invalid or incomparable inputs. |
 | `fmsd shadow LOG` | Verify a log and print its dispatch records as JSON Lines. |
 | `fmsd reconcile-ingress LOG TRANSCRIPT --json` | Match orders to receiver admissions. Exit 0 means reconciled, 1 a discrepancy, 2 invalid inputs. |
 | `fmsd market --register FILE --parties FILE --tls-dir DIR --listen ADDR --inbox FILE` | Serve the register to pinned certificates and take the aggregators’ signed offers and prognoses into the inbox. [Market service](@/docs/flexibility-market.md#run-the-market-service) |
 | `fmsd flex request BUNDLE --forecast FILE --expiration TIME` | Assess a day-ahead congestion forecast and print the `flex-request@1` event, or nothing to ask. |
-| `fmsd flex order BUNDLE --forecast FILE --expiration TIME --inbox FILE` | Order the cheapest offers in the inbox (or `--offer FILE`, repeated) that cover the need; print the `flex-order@1` events, the shortfall and the skipped offers. |
+| `fmsd flex order BUNDLE --forecast FILE --expiration TIME --inbox FILE` | Order offers from the inbox (or `--offer FILE`, repeated) from the cheapest up until the need is covered; print the `flex-order@1` events, the shortfall and the skipped offers. |
 | `fmsd flex settle --order FILE --inbox FILE --actual FILE` | Settle a D-Prognosis order against the received `flex-prognosis@1` events (or `--prognosis EVENT`, repeated) and print the `flex-settlement@1` event. `--d-prognosis FILE` replaces the events in the lab. |
 | `fmsd erasure EVENT --export FILE --evidence FILE` | Answer an `erasure@1` event. Exit 0 with the final confirmation, 3 with a `pending` one while an export still holds the premises. [Answer an erasure](@/docs/operator.md#answer-an-erasure) |
 | `fmsd probe [ADDR]` | Exit 0 when the ops listener at ADDR (default `127.0.0.1:9464`) is ready: a container healthcheck. |

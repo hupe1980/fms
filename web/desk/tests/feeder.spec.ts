@@ -41,7 +41,7 @@ test.describe("private feeder model", () => {
     await page.getByRole("navigation", { name: "Operator workspace" }).getByText("Configuration").click();
     await expect(page.getByText("north-v1")).toBeVisible();
     await expect(page.getByText("mixed-v1")).toBeVisible();
-    await expect(page.getByText("bk6-22-300/netzorientiert/fnn-2025-03")).toBeVisible();
+    await expect(page.getByText("bk6-22-300/netzorientiert/2026-12")).toBeVisible();
     await page.reload();
     await expect(page.getByRole("heading", { name: "Decision settings" })).toBeVisible();
   });

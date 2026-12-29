@@ -90,11 +90,18 @@ def reject(args, env=ENV):
     assert result.returncode != 0 and result.stderr.strip(), result
 
 
-def check_proposal_evidence(snapshot, report, evidence_file, capture, config):
+def recorded(folder):
+    """The input rows of a recording, and its files one after the other."""
+    whole = b"".join(f.read_bytes() for f in sorted(folder.glob("0*.jsonl")))
+    lines = [json.loads(line) for line in whole.splitlines()]
+    return [line for line in lines if "model" not in line], whole
+
+
+def check_proposal_evidence(snapshot, report, evidence_file, recording, config):
     records = {record["seq"]: record["event"] for record in
                (json.loads(line) for line in evidence_file.read_text(encoding="utf-8").splitlines())}
     limits = {limit["seq"]: limit for limit in report["proposed_limits"]}
-    rows = {row["id"]: row for row in json.loads(capture.read_bytes())["rows"]}
+    rows = {row["id"]: row for row in recorded(recording)[0]}
     addresses = {(kind, target): (point["ca"], point["ioa"]) for point in config["points"]
                  for kind, target in point["target"].items()}
     for proposal in snapshot["proposals"]:
@@ -141,7 +148,7 @@ def check_proposal_evidence(snapshot, report, evidence_file, capture, config):
 
 def verify(folder):
     model, mapping = folder / "feeder.json", folder / "map.json"
-    capture = folder / "capture.json"
+    recording = folder / "recording"
     output("example", "telemetry-model", "--out", model)
     output("example", "telemetry-map", "--out", mapping)
     config = json.loads(mapping.read_bytes())
@@ -150,7 +157,7 @@ def verify(folder):
 
     def monitor(station, dest, point_map=mapping, *options):
         return [EDGE, "monitor", "--model", model, "--map", point_map, "--station", station,
-                "--capture", dest, "--port", "0", "--tick-seconds", "1", *options]
+                "--recording", dest, "--port", "0", "--tick-seconds", "1", *options]
 
     # These checks must fail before constructing a capture or connecting to any station.
     bad = folder / "invalid.json"
@@ -178,7 +185,7 @@ def verify(folder):
     rtu_log, edge_log = folder / "rtu.log", folder / "edge.log"
     with running([LAB, "iec104-station", "--port", "0", "--sample-age-secs", "295"], rtu_log) as rtu:
         peer = address(rtu, rtu_log, r"IEC 104 station at (127\.0\.0\.1:\d+)")
-        with running(monitor(peer, capture, mapping, "--ticks", "32"), edge_log) as edge:
+        with running(monitor(peer, recording, mapping, "--ticks", "32"), edge_log) as edge:
             base = address(edge, edge_log, r"FMS telemetry desk at (http://127\.0\.0\.1:\d+)/telemetry")
             for path in ["/telemetry", "/api/v1/telemetry", "/api/v1/trends", "/api/v1/trends/series"]:
                 request(base + path, {}, 401)
@@ -221,30 +228,45 @@ def verify(folder):
                 assert trace["evidence_head"] == head and trace["total"] >= 2
                 assert [s["value"] for s in trace["samples"] if s["status"] == "observed"][:2] == [8, 25]
 
-    with running([EDGE, "serve", "--bundle", capture, "--port", "0"], folder / "replay.log") as replay:
+    with running([EDGE, "serve", "--bundle", recording, "--port", "0"], folder / "replay.log") as replay:
         base = address(replay, folder / "replay.log", r"FMS operator workspace at (http://127\.0\.0\.1:\d+)")
         for path, live in zip(series_paths, live_series):
             trace = json.loads(request(base + path, auth, 200))
-            assert trace["input_sha256"] == hashlib.sha256(capture.read_bytes()).hexdigest()
+            assert trace["input_sha256"] == hashlib.sha256(recorded(recording)[1]).hexdigest()
             assert {**trace, "input_sha256": None} == live
 
-    original = capture.read_bytes()
+    original = recorded(recording)[1]
     evidence_file = folder / "evidence.jsonl"
     wrong = "f" * 64 if head != "f" * 64 else "0" * 64
-    mismatch = subprocess.run([EDGE, "replay-input", capture, "--expect-head", wrong, "--evidence", evidence_file],
+    mismatch = subprocess.run([EDGE, "replay-input", recording, "--expect-head", wrong, "--evidence", evidence_file],
                               env=ENV, capture_output=True, text=True, encoding="utf-8", timeout=20)
     assert mismatch.returncode != 0 and "replay evidence head anchor mismatch" in mismatch.stderr
     assert mismatch.stdout == "" and not evidence_file.exists()
-    report = json.loads(output("replay-input", capture, "--expect-head", head, "--expect-sha256",
+    report = json.loads(output("replay-input", recording, "--expect-head", head, "--expect-sha256",
                                hashlib.sha256(original).hexdigest(), "--evidence", evidence_file))
-    check_proposal_evidence(done, report, evidence_file, capture, config)
+    check_proposal_evidence(done, report, evidence_file, recording, config)
     assert report["evidence_head"] == head
     assert sum(limit["attempt"] == 1 for limit in report["proposed_limits"]) == done["proposal_count"]
-    reject(monitor(peer, capture))
-    assert capture.read_bytes() == original
+
+    # Lose the monitor without a word, then start it again: one recording, one evidence log.
+    before = (recording / "evidence.jsonl").read_bytes()
+    with running([LAB, "iec104-station", "--port", peer.rsplit(":", 1)[1]], folder / "third-rtu.log"):
+        for lost in (True, False):
+            with running(monitor(peer, recording), edge_log) as edge:
+                base = address(edge, edge_log, r"FMS telemetry desk at (http://127\.0\.0\.1:\d+)/telemetry")
+                until(base, "a proposal shown again", lambda s: s["proposal_count"] >= done["proposal_count"] and s["connection"] == "connected")
+                reject(monitor(peer, recording))
+                until(base, "a few more ticks", lambda s: s["last_tick_at"] > done["last_tick_at"])
+                edge.send_signal(signal.SIGKILL if lost else signal.SIGTERM)
+                assert (edge.wait(timeout=12) == 0) is not lost, edge_log.read_text(encoding="utf-8")
+    assert "Continuing" in edge_log.read_text(encoding="utf-8")
+    log = (recording / "evidence.jsonl").read_bytes()
+    assert log.startswith(before) and recorded(recording)[1].startswith(original)
+    report = json.loads(output("replay-input", recording))
+    assert report["evidence_head"] == json.loads(log.splitlines()[-1])["hash"]
 
     # Interrupt a second session while the RTU is offline and replay its quiet ticks.
-    interrupted = folder / "interrupted.json"
+    interrupted = folder / "interrupted"
     with running(monitor(peer, interrupted), edge_log) as edge:
         base = address(edge, edge_log, r"FMS telemetry desk at (http://127\.0\.0\.1:\d+)/telemetry")
         until(base, "offline station detected on initial connection", lambda s: s["connection"] == "disconnected" and s["last_tick_at"] is not None)
@@ -255,7 +277,7 @@ def verify(folder):
 
 def verify_voltage(folder):
     export, model = folder / "west.json", folder / "west-model.json"
-    mapping, capture = folder / "west-points.json", folder / "west-capture.json"
+    mapping, recording = folder / "west-points.json", folder / "west-recording"
     output("example", "voltage-drop", "--out", export)
     output("example", "voltage-map", "--out", mapping)
     example = json.loads(export.read_bytes())
@@ -269,7 +291,7 @@ def verify_voltage(folder):
     with running([LAB, "iec104-station", "--port", "0"], station_log) as station:
         peer = address(station, station_log, r"IEC 104 station at (127\.0\.0\.1:\d+)")
         with running([EDGE, "monitor", "--model", model, "--map", mapping, "--station", peer,
-                      "--capture", capture, "--port", "0", "--tick-seconds", "1", "--ticks", "6",
+                      "--recording", recording, "--port", "0", "--tick-seconds", "1", "--ticks", "6",
                       "--ops-listen", "127.0.0.1:0"], monitor_log) as monitor:
             base = address(monitor, monitor_log, r"FMS telemetry desk at (http://127\.0\.0\.1:\d+)/telemetry")
             ops = address(monitor, monitor_log, r"Probes and metrics at (http://127\.0\.0\.1:\d+)/metrics")
@@ -291,8 +313,8 @@ def verify_voltage(folder):
     meter, = first["inputs"]
     assert (meter["target"], meter["source"], meter["value"]) == ("H1", "rtu-west", 25)
     evidence = folder / "west-evidence.jsonl"
-    report = json.loads(output("replay-input", capture, "--expect-head", done["head"], "--evidence", evidence))
-    check_proposal_evidence(done, report, evidence, capture, json.loads(mapping.read_bytes()))
+    report = json.loads(output("replay-input", recording, "--expect-head", done["head"], "--evidence", evidence))
+    check_proposal_evidence(done, report, evidence, recording, json.loads(mapping.read_bytes()))
 
 
 def verify_tls(folder):
@@ -308,12 +330,12 @@ def verify_tls(folder):
     subprocess.run([LAB, "iec104-identities", "--out", foreign], check=True, capture_output=True)
 
     def watch(master, ticks, log, wanted):
-        capture = folder / f"{log}.capture.json"
+        recording = folder / f"{log}-recording"
         station_log, monitor_log = folder / f"{log}-rtu.log", folder / f"{log}.log"
         with running([LAB, "iec104-station", "--port", "0", "--tls-dir", ids / "station"], station_log) as station:
             peer = address(station, station_log, r"IEC 104 station at (127\.0\.0\.1:\d+)")
             with running([EDGE, "monitor", "--model", model, "--map", mapping, "--station", peer, "--tls-dir", master,
-                          "--tls-server-name", "station.localhost", "--capture", capture, "--port", "0",
+                          "--tls-server-name", "station.localhost", "--recording", recording, "--port", "0",
                           "--tick-seconds", "1", "--ticks", ticks], monitor_log) as monitor:
                 base = address(monitor, monitor_log, r"FMS telemetry desk at (http://127\.0\.0\.1:\d+)/telemetry")
                 return until(base, wanted[0], wanted[1])
@@ -346,17 +368,17 @@ def verify_msb(folder):
     sender["destination"] = f"https://127.0.0.1:{msb}"
     sender["callback"].update(listen=f"127.0.0.1:{callback}", origin=f"https://controller.localhost:{callback}")
     config.write_text(json.dumps(sender), encoding="utf-8")
-    capture, evidence = folder / "msb-capture.json", folder / "msb-evidence.jsonl"
+    recording, evidence = folder / "msb-recording", folder / "msb-evidence.jsonl"
     with (running([LAB, "msb-peer", "--tls-dir", ids / "msb", "--msb-port", str(msb), "--callback-port", str(callback)], folder / "peer.log") as peer,
           running([LAB, "iec104-station", "--port", "0"], folder / "msb-rtu.log") as station):
         address(peer, folder / "peer.log", r"Synthetic MSB listening at (\S+)")
         at = address(station, folder / "msb-rtu.log", r"IEC 104 station at (127\.0\.0\.1:\d+)")
-        with running([EDGE, "monitor", "--model", model, "--map", mapping, "--station", at, "--capture", capture,
+        with running([EDGE, "monitor", "--model", model, "--map", mapping, "--station", at, "--recording", recording,
                       "--msb", config, "--port", "0", "--tick-seconds", "1", "--ticks", "6"], folder / "msb.log") as monitor:
             base = address(monitor, folder / "msb.log", r"FMS telemetry desk at (http://127\.0\.0\.1:\d+)/telemetry")
             done = until(base, "the MSB run to complete", lambda s: s["capture"] == "complete")
     assert (done["msb"]["sent"], done["msb"]["accepted"], done["msb"]["confirmed"]) == (1, 1, 1), (done["msb"], done["diagnostic"])
-    output("replay-input", capture, "--expect-head", done["head"], "--evidence", evidence)
+    output("replay-input", recording, "--expect-head", done["head"], "--evidence", evidence)
     stages = [r["event"]["stage"] for r in map(json.loads, evidence.read_text(encoding="utf-8").splitlines()) if r["event"]["type"] == "dispatch"]
     assert stages[0] == "submission" and stages[-1] == "reported-success", stages
 

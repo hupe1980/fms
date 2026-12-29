@@ -133,7 +133,7 @@ Either peer can be replaced by a compatible external LPC implementation.
 `fms sim` compares the same demand with control enabled and disabled. Read congested minutes,
 peak loading, curtailed energy and the most affected household together. On `cold-snap`, seed 1,
 control reduces congestion from 135 minutes to zero and peak loading from 125.8 % to 93.5 %. It
-curtails 513.3 kWh across the feeder, with no limit below a floor.
+curtails 510.1 kWh across the feeder, with no limit below a floor.
 
 The protocol lab sends such limits over Control Measures v1 to a development MSB, checks the
 five minutes from grid result to issue, and ends with an operator release. The
@@ -157,13 +157,13 @@ L4-01.
 |---|---:|---:|
 | Congested minutes with control | 0 | 0 |
 | Peak loading with control | 92.9 % | 92.9 % |
-| Curtailed energy, all households | 430.4 kWh | 262.0 kWh |
-| Most curtailed household | 23.6 kWh | 24.5 kWh |
+| Curtailed energy, all households | 413.3 kWh | 251.2 kWh |
+| Most curtailed household | 23.3 kWh | 23.9 kWh |
 | Floor violations | 0 | 0 |
-| Relief / renewal / restoration commands | 147 / 230 / 267 | 102 / 83 / 151 |
+| Relief / renewal / restoration commands | 147 / 215 / 267 | 77 / 84 / 147 |
 
-Downstream selection curtails 168.4 kWh less in total, while its most affected household gives
-up 0.9 kWh more: a trade-off that congested minutes alone would hide.
+Downstream selection curtails 162.1 kWh less in total, while its most affected household gives
+up 0.6 kWh more: a trade-off that congested minutes alone would hide.
 
 ## Check a CLS.EEDI dispatch
 

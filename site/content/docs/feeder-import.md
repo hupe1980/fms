@@ -4,6 +4,7 @@ description = "Import a radial CGMES 3.0 feeder extract with the grid operator's
 weight = 11
 
 [extra]
+seo_title = "Import a CGMES 3.0 low-voltage feeder model"
 group = "operate"
 +++
 

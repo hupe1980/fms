@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import ssl
@@ -89,8 +90,11 @@ class Node:
 
 
 def rows(node):
-    path = node.folder / "data" / "capture.json"
-    return json.loads(path.read_bytes())["rows"] if path.exists() else []
+    lines = []
+    for file in sorted((node.folder / "data/recording").glob("0*.jsonl")):
+        # The first line is the model; a line without its end is still being written.
+        lines += [json.loads(line) for line in file.read_bytes().split(b"\n")[1:-1]]
+    return lines
 
 
 def receipts(node, stage):
@@ -131,7 +135,7 @@ def main(folder, cleanup):
     subprocess.run([LAB, "cluster-identities", "--out", folder / "foreign"], check=True, capture_output=True)
 
     config = json.loads((folder / "msb/controller/msb.json").read_bytes())
-    config.update(destination=f"https://127.0.0.1:{msb}", max_attempts=5)
+    config.update(destination=f"https://127.0.0.1:{msb}")
     config["callback"].update(listen=f"127.0.0.1:{callback}", origin=f"https://controller.localhost:{callback}")
     (folder / "msb.json").write_text(json.dumps(config))
     common = ["--model", folder / "model.json", "--map", folder / "map.json", "--station", f"127.0.0.1:{station}",
@@ -207,17 +211,18 @@ def main(folder, cleanup):
     recorded = [rows(n) for n in nodes]
     shortest = min(map(len, recorded))
     assert shortest > 10 and all(r[:shortest] == recorded[0][:shortest] for r in recorded), [len(r) for r in recorded]
-    heads = set()
-    for i, n in enumerate(nodes):
-        bundle = json.loads((n.folder / "data/capture.json").read_bytes())
-        bundle["rows"] = bundle["rows"][:shortest]
-        same = folder / f"same-{i}.json"
-        same.write_text(json.dumps(bundle))
-        heads.add(json.loads(subprocess.check_output([EDGE, "replay-input", same]))["evidence_head"])
-    assert len(heads) == 1, heads
+    logs = []
+    for n in nodes:
+        replayed = json.loads(subprocess.check_output([EDGE, "replay-input", n.folder / "data/recording"]))
+        log = (n.folder / "data/recording/evidence.jsonl").read_text().splitlines()
+        assert json.loads(log[-1])["hash"] == replayed["evidence_head"] and len(log) == replayed["records"]
+        logs.append(log)
+    common_log = min(map(len, logs))
+    assert common_log > 3 and all(log[:common_log] == logs[0][:common_log] for log in logs), "one evidence log"
+    assert first.log.read_text().count("Continuing ") == 1, "the lost node went on with its own recording"
     leads = sum(n.log.read_text().count("This node leads its group") for n in nodes)
     ticks = [datetime.fromisoformat(r["arrived_at"]) for r in recorded[0] if r["event"]["kind"] == "tick"]
-    print(f"{leads} leaders in turn, {shortest} rows, one evidence head {heads.pop()[:12]}…; "
+    print(f"{leads} leaders in turn, {shortest} rows, {common_log} records of one evidence log; "
           f"the first change cost {gap(ticks, lost_wall):.1f} s without a decision")
     assert gap(ticks, lost_wall) < 10
 
@@ -242,6 +247,39 @@ def main(folder, cleanup):
     wait(lambda: replaced.view() and replaced.view()["head"] and replaced.ready(), "the new node to follow")
     leading = leader([nodes[1], nodes[2], replaced])
     wait(lambda: leading.view()["cluster"]["spare"] == 1, "one node to spare again")
+    renew([nodes[1], nodes[2], replaced], folder)
+
+
+def recording(node):
+    return Path(json.loads((node.folder / "cluster.json").read_bytes())["data"]) / "recording"
+
+
+def renew(nodes, folder):
+    """A new journal goes on with the old recording, on the nodes that hold all of it."""
+    for n in nodes:
+        n.stop()
+        assert n.proc.returncode == 0, n.log.read_text()
+    state = {n: json.loads(sorted(recording(n).glob("0*.jsonl"))[-1].read_bytes().split(b"\n")[0])["start"]["position"] for n in nodes}
+    longest = max(nodes, key=lambda n: state[n]["rows"])
+    other = next(n for n in nodes if n is not longest)
+    for n in nodes:
+        shutil.rmtree(recording(n).parent / "journal")
+        if n is not longest:
+            shutil.rmtree(recording(n))
+        if n not in (longest, other):
+            shutil.copytree(recording(longest), recording(n))
+    for n in nodes:
+        n.start(*(["--form-cluster"] if n is longest else []))
+    wait(lambda: "copy the directory `recording`" in other.log.read_text(), "a node without the recording to be refused")
+    leading = leader([n for n in nodes if n is not other])
+    wait(lambda: rows_of(leading) > state[longest]["rows"] + 2, "ticks in the new journal")
+    log = (recording(leading) / "evidence.jsonl").read_text().splitlines()
+    before = state[longest]["records"]
+    assert json.loads(log[before - 1])["hash"] == state[longest]["head"], "the same log goes on"
+
+
+def rows_of(node):
+    return sum(len(f.read_bytes().split(b"\n")) - 2 for f in recording(node).glob("0*.jsonl"))
 
 
 def gap(ticks, lost):
@@ -256,8 +294,6 @@ if __name__ == "__main__":
         try:
             main(root, stack)
         except BaseException:
-            for capture in sorted(root.rglob("data/capture.json")):
-                print(capture.parent.parent.name, [json.dumps(r["event"])[:160] for r in json.loads(capture.read_bytes())["rows"] if r["event"]["kind"] not in ("tick", "measurement")][-6:], file=sys.stderr)
             for log in sorted(root.rglob("*.log")):
                 print(f"--- {log.relative_to(root)}\n{log.read_text()[-2500:]}", file=sys.stderr)
             raise

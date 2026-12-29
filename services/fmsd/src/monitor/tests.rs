@@ -7,21 +7,22 @@ fn transformer(session: &Session) -> Result<&Point> {
 
 fn commissioned_shadow(dir: &std::path::Path, at: Timestamp) -> Result<(Session, PathBuf)> {
     let path = dir.join("model.json");
-    let capture = dir.join("capture.json");
+    let recording = dir.join("recording");
     let mut model: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(fms_adapters::feeder_export::MIXED_FEEDER)?;
     model.remove("rows");
     fs::write(&path, serde_json::to_vec(&model)?)?;
     let map: PointMap = serde_json::from_slice(include_bytes!("../../fixtures/iec104-map.json"))?;
     let (engine, model) = intake::monitor_model(&path, &map)?;
-    Ok((Session::new(engine, &map, Capture::new(capture.clone(), &model)?, at), capture))
+    let (open, _) = Recording::open(&recording, model)?;
+    Ok((Session::new(engine, &map, open, at), recording))
 }
 
 #[tokio::test]
-async fn invalidation_and_duplicate_order_survive_capture_replay() -> Result<()> {
+async fn invalidation_and_duplicate_order_survive_replay() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let at: Timestamp = "2026-11-24T10:00:00Z".parse()?;
     let moment = |seconds| at + jiff::SignedDuration::from_secs(seconds);
-    let (mut session, capture) = commissioned_shadow(dir.path(), at)?;
+    let (mut session, recording) = commissioned_shadow(dir.path(), at)?;
     let mut sample = Observation {
         ca: 1,
         ioa: 100,
@@ -37,14 +38,14 @@ async fn invalidation_and_duplicate_order_survive_capture_replay() -> Result<()>
     sample.arrived_at = moment(3);
     session.sample(sample.clone(), moment(3)).await?;
     assert_eq!(transformer(&session)?.arrived_at, Some(moment(1)));
-    assert_eq!(session.capture.rows, 1);
+    assert_eq!(session.recording.position.rows, 1);
 
     sample.value = Some(30.0);
     session.sample(sample.clone(), moment(4)).await?;
     assert_eq!(transformer(&session)?.quality, "conflicting-timestamp");
     assert!(transformer(&session)?.value.is_none());
     assert!(transformer(&session)?.admitted.is_none());
-    assert_eq!(session.capture.rows, 2);
+    assert_eq!(session.recording.position.rows, 2);
     sample.at = Some(moment(-1));
     session.sample(sample.clone(), moment(5)).await?;
     assert!(transformer(&session)?.admitted.is_none());
@@ -59,10 +60,27 @@ async fn invalidation_and_duplicate_order_survive_capture_replay() -> Result<()>
     session.sample(sample.clone(), moment(8)).await?;
     session.tick(moment(9)).await?;
     assert_eq!(transformer(&session)?.freshness, "rejected");
-    let recorded: serde_json::Value = serde_json::from_slice(&fs::read(&capture)?)?;
-    assert_eq!(recorded.get("rows").and_then(serde_json::Value::as_array).map(Vec::len), Some(5));
-    assert_eq!(intake::replay(&capture, None)?.log.head(), session.view.head);
-    assert!(session.sample(sample, moment(7)).await.is_err());
+    assert_eq!(fs::read_to_string(recording.join("000001.jsonl"))?.lines().count(), 1 + 5, "the model and five rows");
+    assert_eq!(intake::replay(&recording, None, None)?.log.head(), session.view.head);
+    // A clock corrected by a second does not end the session.
+    session.sample(sample, moment(7)).await?;
+    session.tick(moment(9)).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_clock_set_back_a_little_waits_and_one_set_back_far_ends_the_session() -> Result<()> {
+    let started = Timestamp::now();
+    for (ahead, goes_on) in [(2, true), (60, false)] {
+        let dir = tempfile::tempdir()?;
+        let last = started + jiff::SignedDuration::from_secs(ahead);
+        let (mut session, _) = commissioned_shadow(dir.path(), last)?;
+        session.tick(last).await?;
+        match session.now() {
+            Ok(now) => assert!(goes_on && now >= last, "records stay in order"),
+            Err(e) => assert!(!goes_on && e.to_string().contains("synchronise"), "{e}"),
+        }
+    }
     Ok(())
 }
 
@@ -71,7 +89,7 @@ async fn proposal_freezes_exact_meter_readings_and_points_to_the_original_replay
     let dir = tempfile::tempdir()?;
     let at: Timestamp = "2026-11-24T10:00:00Z".parse()?;
     let moment = |seconds| at + jiff::SignedDuration::from_secs(seconds);
-    let (mut session, capture) = commissioned_shadow(dir.path(), at)?;
+    let (mut session, recording) = commissioned_shadow(dir.path(), at)?;
     let asset = Observation {
         ca: 1,
         ioa: 100,
@@ -102,7 +120,7 @@ async fn proposal_freezes_exact_meter_readings_and_points_to_the_original_replay
     let original = session.view.proposals.front().ok_or("missing overload")?;
     assert_eq!(serde_json::to_value(original)?, frozen);
 
-    let run = intake::replay(&capture, None)?;
+    let run = intake::replay(&recording, None, None)?;
     let record = run.log.records().iter().find(|r| r.seq == original.evidence_seq).ok_or("missing replay locator")?;
     let Output::Command(command) = &record.event else { return Err("locator must address a command".into()) };
     assert_eq!(original.at, command.decided_at);
@@ -208,7 +226,7 @@ async fn a_busbar_reading_is_shown_in_volts_and_its_alarm_stays_open_until_it_cl
     let at: Timestamp = "2026-11-24T10:00:00Z".parse()?;
     let moment = |seconds| at + jiff::SignedDuration::from_secs(seconds);
     let path = dir.path().join("model.json");
-    let capture = dir.path().join("capture.json");
+    let recording = dir.path().join("recording");
     let mut model: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(fms_adapters::feeder_export::MIXED_FEEDER)?;
     model.remove("rows");
     fs::write(&path, serde_json::to_vec(&model)?)?;
@@ -217,7 +235,8 @@ async fn a_busbar_reading_is_shown_in_volts_and_its_alarm_stays_open_until_it_cl
     let map: PointMap = serde_json::from_value(map)?;
     map.validate()?;
     let (engine, model) = intake::monitor_model(&path, &map)?;
-    let mut session = Session::new(engine, &map, Capture::new(capture.clone(), &model)?, at);
+    let (open, _) = Recording::open(&recording, model)?;
+    let mut session = Session::new(engine, &map, open, at);
     let read = |volts, seconds| Observation {
         ca: 1,
         ioa: 110,
@@ -240,12 +259,262 @@ async fn a_busbar_reading_is_shown_in_volts_and_its_alarm_stays_open_until_it_cl
     session.sample(read(231.0, 4), moment(4)).await?;
     session.tick(moment(5)).await?;
     assert!(!titles(&session).contains(&("Voltage below the band", "Out of band")));
-    assert!(session.view.proposals.is_empty(), "a busbar reading limits nobody");
-    // The capture replays to the same evidence, with the voltage as an incident of its own.
-    let run = intake::replay(&capture, None)?;
+    assert!(session.view.proposals.is_empty(), "a low busbar alone limits nobody");
+    // The recording replays to the same evidence, with the voltage as an incident of its own.
+    let run = intake::replay(&recording, None, None)?;
     assert_eq!(run.log.head(), session.view.head);
     let review = review::Review::from_run(run);
     let band = review.incidents.iter().find(|i| i.title == "Voltage below the band").ok_or("no incident")?;
     assert!(band.subject.ends_with("L2") && band.closed.is_some() && band.outcome == "Cleared", "{}", band.subject);
+    Ok(())
+}
+
+/// Open the recording in `dir` as a monitor that starts again does.
+fn reopened(dir: &std::path::Path) -> Result<Session> {
+    let map: PointMap = serde_json::from_slice(include_bytes!("../../fixtures/iec104-map.json"))?;
+    let (mut engine, model) = intake::monitor_model(&dir.join("model.json"), &map)?;
+    let (recording, Resumed { start, rows }) = Recording::open(&dir.join("recording"), model)?;
+    let mut at = Timestamp::UNIX_EPOCH;
+    if let Some(s) = start {
+        at = s.at;
+        engine.resume(s.state)?;
+    }
+    let mut session = Session::new(engine, &map, recording, at);
+    session.resume(&rows)?;
+    Ok(session)
+}
+
+/// One minute of an evening on T1 and H1: a peak that is limited, then restored, then another.
+async fn minute(session: &mut Session, at: Timestamp, i: i64) -> Result<()> {
+    let now = at + jiff::SignedDuration::from_mins(i);
+    let kw = if (i / 40) % 2 == 0 { 25.0 } else { 6.0 + (i % 7) as f64 / 10.0 };
+    for (ioa, target) in [(100, Target::Asset("T1".into())), (101, Target::Connection("H1".into()))] {
+        let sample = Observation { ca: 1, ioa, at: Some(now), arrived_at: now, value: Some(kw), quality: "good".into(), target: Some(target), admitted: true };
+        session.sample(sample, now).await?;
+    }
+    session.tick(now).await
+}
+
+fn shown(s: &Session) -> Result<serde_json::Value> {
+    let mut view = serde_json::to_value(&s.view)?;
+    // When a reading arrived is known to the process that received it.
+    for p in view.get_mut("points").and_then(|p| p.as_array_mut()).into_iter().flatten() {
+        p.as_object_mut().ok_or("point")?.remove("arrived_at");
+    }
+    for p in view.get_mut("proposals").and_then(|p| p.as_array_mut()).into_iter().flatten() {
+        p.as_object_mut().ok_or("proposal")?.remove("inputs");
+    }
+    Ok(view)
+}
+
+#[tokio::test]
+async fn a_monitor_that_starts_again_decides_and_shows_what_an_unbroken_one_does() -> Result<()> {
+    let at: Timestamp = "2026-11-24T10:00:00Z".parse()?;
+    let unbroken = tempfile::tempdir()?;
+    let (mut reference, _) = commissioned_shadow(unbroken.path(), at)?;
+    let broken = tempfile::tempdir()?;
+    let (mut session, recording) = commissioned_shadow(broken.path(), at)?;
+    for i in 0..200 {
+        minute(&mut reference, at, i).await?;
+        minute(&mut session, at, i).await?;
+        // Lost at minute 13 and 90, each with a limit in force or on its way back; stopped at 50 and 130.
+        if [13, 50, 90, 130].contains(&i) {
+            if i % 20 == 10 && i != 90 {
+                session.recording.close(session.engine.state())?;
+            }
+            drop(session);
+            session = reopened(broken.path())?;
+            assert_eq!(session.engine.state(), reference.engine.state(), "minute {i}");
+            assert_eq!(shown(&session)?, shown(&reference)?, "minute {i}");
+        }
+    }
+    assert!(session.view.proposal_count > 3, "the evening limits and restores");
+    assert_eq!(session.view.head, reference.view.head);
+    drop(session);
+    let whole = fs::read(unbroken.path().join("recording/evidence.jsonl"))?;
+    assert_eq!(fs::read(recording.join("evidence.jsonl"))?, whole, "one log, whatever happened to the process");
+
+    // An auditor derives it again, all of it or from the state a file begins with.
+    let all = intake::replay(&recording, None, None)?;
+    assert_eq!(all.log.to_jsonl().as_bytes(), whole);
+    assert_eq!(all.report.pointer("/recording/files"), Some(&3.into()));
+    let late = intake::replay(&recording, None, Some(at + jiff::SignedDuration::from_mins(140)))?;
+    assert_eq!(late.report.pointer("/recording/first_file"), Some(&3.into()));
+    assert_eq!(late.log.to_jsonl().as_bytes(), whole);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_full_file_is_closed_and_the_evidence_goes_on() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let at: Timestamp = "2026-11-24T10:00:00Z".parse()?;
+    let (mut session, recording) = commissioned_shadow(dir.path(), at)?;
+    for i in 0..100 {
+        minute(&mut session, at, i).await?;
+    }
+    for i in 1..=9_900 {
+        session.apply(Event::Tick, at + jiff::SignedDuration::from_mins(99) + jiff::SignedDuration::from_secs(5 * i)).await?;
+    }
+    session.recording.sync()?;
+    let position = session.recording.position.clone();
+    drop(session);
+    assert_eq!(position.rows, 10_200);
+    assert_eq!(fs::read_to_string(recording.join("000001.jsonl"))?.lines().count(), 1 + 10_000);
+    let again = reopened(dir.path())?;
+    assert_eq!(again.recording.position, position);
+    let run = intake::replay(&recording, None, None)?;
+    assert_eq!((run.log.head(), run.log.records().len() as u64), (position.head.as_str(), position.records));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_full_by_size_ends_with_a_limit_in_force() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let at: Timestamp = "2026-11-24T10:00:00Z".parse()?;
+    let (mut session, recording) = commissioned_shadow(dir.path(), at)?;
+    minute(&mut session, at, 0).await?;
+    let first = session.engine.readings().next().ok_or("no reading")?;
+    let observation = fms_core::command::InputRef::from_reading(&first.source, first.at, &first.reading);
+    for i in 1..14 {
+        minute(&mut session, at, i).await?;
+    }
+    let limited = |s: &Session| s.engine.targets().keys().find_map(|t| s.engine.possible_limit(t));
+    let limit = limited(&session).ok_or("no limit in force")?;
+    for _ in 0..900 {
+        let long = Event::Withdraw { observation: observation.clone(), reason: "x".repeat(10_000) };
+        session.apply(long, at + jiff::SignedDuration::from_mins(13)).await?;
+    }
+    session.recording.sync()?;
+    assert!(session.recording.position.rows < 1_000 && recording.join("000002.jsonl").exists(), "full by size, not by rows");
+    let state = session.engine.state().clone();
+    drop(session);
+    let mut session = reopened(dir.path())?;
+    assert_eq!(session.engine.state(), &state);
+    assert_eq!(limited(&session), Some(limit));
+    for i in 14..60 {
+        minute(&mut session, at, i).await?;
+    }
+    session.recording.sync()?;
+    let run = intake::replay(&recording, None, None)?;
+    assert_eq!(run.log.to_jsonl(), fs::read_to_string(recording.join("evidence.jsonl"))?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_feeder_model_begins_another_recording() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let at: Timestamp = "2026-11-24T10:00:00Z".parse()?;
+    let (mut session, recording) = commissioned_shadow(dir.path(), at)?;
+    minute(&mut session, at, 0).await?;
+    drop(session);
+    let path = dir.path().join("model.json");
+    let mut model: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    *model.pointer_mut("/grid/transformer/rating").ok_or("rating")? = 25.into();
+    fs::write(&path, model.to_string())?;
+    let refused = reopened(dir.path()).err().ok_or("another rating went on")?.to_string();
+    assert!(refused.contains("another feeder model"), "{refused}");
+    assert!(!recording.join("000002.jsonl").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_damaged_recording_is_refused_by_name() -> Result<()> {
+    let at: Timestamp = "2026-11-24T10:00:00Z".parse()?;
+    let record = async || -> Result<(tempfile::TempDir, PathBuf)> {
+        let dir = tempfile::tempdir()?;
+        let (mut session, recording) = commissioned_shadow(dir.path(), at)?;
+        for i in 0..60 {
+            minute(&mut session, at, i).await?;
+            if [20, 40].contains(&i) {
+                session.recording.close(session.engine.state())?;
+            }
+        }
+        assert!(Recording::open(&recording, serde_json::Map::new()).err().ok_or("two writers")?.to_string().contains("another monitor"));
+        Ok((dir, recording))
+    };
+    type Damage = fn(&std::path::Path) -> Result<()>;
+    let cases: [(&str, Damage, Option<&str>, Option<&str>); 7] = [
+        ("a missing file", |d| Ok(fs::remove_file(d.join("000002.jsonl"))?), Some("000002.jsonl is missing"), Some("000002.jsonl is missing")),
+        (
+            "a changed row",
+            |d| {
+                let path = d.join("000002.jsonl");
+                let text = fs::read_to_string(&path)?;
+                Ok(fs::write(path, text.replacen("\"total\":25.0", "\"total\":24.0", 1))?)
+            },
+            Some("changed after it was closed"),
+            Some("does not continue"),
+        ),
+        (
+            "another state",
+            |d| {
+                let path = d.join("000003.jsonl");
+                let text = fs::read_to_string(&path)?;
+                let changed = text.replacen("\"next_msg\":", "\"next_msg\":1", 1);
+                assert_ne!(changed, text);
+                Ok(fs::write(path, changed)?)
+            },
+            Some("is not what 000003.jsonl derives"),
+            Some("does not begin with the state"),
+        ),
+        (
+            "evidence cut short",
+            |d| {
+                let path = d.join("evidence.jsonl");
+                let text = fs::read_to_string(&path)?;
+                Ok(fs::write(path, text.split_inclusive('\n').take(1).collect::<String>())?)
+            },
+            Some("ends at record 1"),
+            None,
+        ),
+        (
+            "a last line cut off",
+            |d| {
+                let path = d.join("000003.jsonl");
+                let mut bytes = fs::read(&path)?;
+                bytes.extend_from_slice(br#"{"id":"li"#);
+                Ok(fs::write(path, bytes)?)
+            },
+            None,
+            None,
+        ),
+        (
+            "the evidence of another evening",
+            |d| {
+                let path = d.join("evidence.jsonl");
+                let mut other = fms_core::evidence::Log::new();
+                for r in fms_core::evidence::Log::from_jsonl(&fs::read_to_string(&path)?)?.records() {
+                    other.append(r.at + jiff::SignedDuration::from_secs(1), r.event.clone());
+                }
+                Ok(fs::write(path, other.to_jsonl())?)
+            },
+            Some("is not the evidence 000003.jsonl continues from"),
+            Some("is not what"),
+        ),
+        (
+            "evidence nothing derives",
+            |d| {
+                let path = d.join("evidence.jsonl");
+                let mut log = fms_core::evidence::Log::from_jsonl(&fs::read_to_string(&path)?)?;
+                log.append("2026-11-24T12:00:00Z".parse()?, Output::Alarm(Alarm::StaleData));
+                Ok(fs::write(path, log.to_jsonl())?)
+            },
+            Some("no recorded row derives"),
+            Some("no row derives"),
+        ),
+    ];
+    for (what, damage, resume, replay) in cases {
+        let (dir, recording) = record().await?;
+        damage(&recording)?;
+        for (step, outcome, expected) in
+            [("replay", intake::replay(&recording, None, None).map(drop), replay), ("resume", reopened(dir.path()).map(drop), resume)]
+        {
+            match (outcome, expected) {
+                (Ok(()), None) => {}
+                (Err(e), Some(why)) if e.to_string().contains(why) => {}
+                (outcome, _) => return Err(format!("{what}, {step}: {:?}", outcome.map_err(|e| e.to_string())).into()),
+            }
+        }
+    }
     Ok(())
 }

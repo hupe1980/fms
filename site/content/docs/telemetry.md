@@ -23,7 +23,7 @@ cargo build --locked --release -p fmsd -p fms-lab
 target/release/fms-lab iec104-station --port 24040 --sample-age-secs 295
 ```
 
-In a second terminal at the workspace root, prepare a new capture directory and start the monitor. Enter a private desk password when prompted.
+In a second terminal at the workspace root, prepare a new directory and start the monitor. Enter a private desk password when prompted.
 
 ```sh
 run="$(mktemp -d)"
@@ -34,7 +34,7 @@ read -rs FMS_REVIEW_TOKEN
 echo
 export FMS_REVIEW_TOKEN
 target/release/fmsd monitor --model "$run/model.json" --map "$run/points.json" \
-  --station 127.0.0.1:24040 --capture "$run/capture.json" \
+  --station 127.0.0.1:24040 --recording "$run/recording" \
   --port 0 --tick-seconds 1 --ticks 12
 ```
 
@@ -44,7 +44,7 @@ Open the printed **Telemetry** URL and sign in as `operator` with that password.
 
 ## Inspect recent measurements
 
-The **Measured trend** above the point cards keeps the 8 kW and 25 kW readings even if you open the desk after the rise. **View trend** on a point card shows its channel and source times. **Pause updates** freezes the view while the monitor keeps recording; every state on screen then says it was true when paused. If the desk loses its feed, live values are hidden until it returns, and what you had opened stays open. Reopen the capture to inspect the same rows offline. [Read a signed power trend](@/docs/operator.md#inspect-a-measurement-trend)
+The **Measured trend** above the point cards keeps the 8 kW and 25 kW readings even if you open the desk after the rise. **View trend** on a point card shows its channel and source times. **Pause updates** freezes the view while the monitor keeps recording; every state on screen then says it was true when paused. If the desk loses its feed, live values are hidden until it returns, and what you had opened stays open. Reopen the recording to inspect the same rows offline. [Read a signed power trend](@/docs/operator.md#inspect-a-measurement-trend)
 
 ## Watch the open alarms
 
@@ -86,19 +86,19 @@ target/release/fmsd example voltage-drop --out "$run/example.json"
 jq 'del(.rows)' "$run/example.json" > "$run/model.json"
 target/release/fmsd example voltage-map --out "$run/points.json"
 target/release/fmsd monitor --model "$run/model.json" --map "$run/points.json" \
-  --station 127.0.0.1:24040 --capture "$run/capture.json" --port 0 --tick-seconds 1 --ticks 12
+  --station 127.0.0.1:24040 --recording "$run/recording" --port 0 --tick-seconds 1 --ticks 12
 ```
 
-Expand the live proposal, note the node and record number, then verify the capture as below. Voltage evidence without a recorded node is marked as unrecorded.
+Expand the live proposal, note the node and record number, then verify the recording as below. Voltage evidence without a recorded node is marked as unrecorded.
 
 ## Verify the handoff
 
-After **Capture complete**, open **Evidence head** and choose **Copy evidence head**. Keep it together with the proposal's record number; a head from an earlier checkpoint differs from the completed one. Press Ctrl-C, then run the following in the same terminal and paste the head.
+After **Capture complete**, open **Evidence head** and choose **Copy evidence head**. Keep it together with the proposal's record number; a head from an earlier tick differs from the completed one. Press Ctrl-C, then run the following in the same terminal and paste the head.
 
 ```sh
 printf 'Completed evidence head: '
 read -r expected_head
-target/release/fmsd replay-input "$run/capture.json" --expect-head "$expected_head" \
+target/release/fmsd replay-input "$run/recording" --expect-head "$expected_head" \
   --evidence "$run/evidence.jsonl" > "$run/report.json"
 ```
 
@@ -110,11 +110,11 @@ read -r seq
 jq -c --argjson seq "$seq" 'select(.seq == $seq) | .event' "$run/evidence.jsonl"
 ```
 
-The command records its target, floor and expiry; its input references are under `reason.inputs`. Capture rows give the local time the engine admitted each input; the live desk also shows when the receiver read it from the wire. `target/release/fmsd serve --bundle "$run/capture.json" --port 0` opens the network model and coverage in the replay desk. To verify the exact input bytes as well, pass an independently recorded SHA-256 with `--expect-sha256`.
+The command records its target, floor and expiry; its input references are under `reason.inputs`. The recorded rows give the local time the engine admitted each input; the live desk also shows when the receiver read it from the wire. `target/release/fmsd serve --bundle "$run/recording" --port 0` opens the network model and coverage in the replay desk. To verify the exact input bytes as well, pass an independently recorded SHA-256 with `--expect-sha256`.
 
 ## Commission a source
 
-The examples use common address 1, IOA 100 for T1 and IOA 101 for H1. Each power binding declares W, kW or MW and its import or export sign. A station that measures its low-voltage busbar adds up to three voltage points, phase to neutral in volts and without a direction. They feed the [voltage-band alarm](@/docs/grid-state.md#voltage-band) and limit nobody:
+The examples use common address 1, IOA 100 for T1 and IOA 101 for H1. Each power binding declares W, kW or MW and its import or export sign. A station that measures its low-voltage busbar adds up to three voltage points, phase to neutral in volts and without a direction. With all three, limits for voltage start from the [measured busbar](@/docs/grid-state.md#voltage-band):
 
 ```json
 {"ca": 1, "ioa": 110, "target": {"busbar": "L1"}, "unit": "V"}
@@ -124,7 +124,7 @@ Before connecting, the monitor checks unique addresses, unique destinations and 
 
 Send periodic or spontaneous short floating-point values with time tag (M_ME_TF_1) and good quality. CP56Time2a is read as UTC unless the map sets `"time_zone"`: `"cet-cest"` reads CET, or CEST when the summer-time (SU) flag is set; a fixed offset such as `"+01:00"` applies all year. A tag whose SU flag the station clock could not have written at that instant is refused as `invalid-time`: SU on a UTC or fixed-offset map, SU missing in summer, or a local time skipped by the spring change. `fms-lab iec104-station --tz cet-cest` rehearses a local-time station.
 
-The desk shows the source measurement time and the time the receiver read the point; the capture orders inputs by local admission time. A new unusable observation withdraws the point's previous value, and older or repeated readings cannot refresh it. After a link loss the monitor reconnects after 1 s, doubling up to 60 s, with half of each wait random so that an area's stations do not all return in the same second. It never sends a general interrogation: an untimed reply would withdraw a good reading. Field use needs the operator's commissioned RTU, point list and clock convention. [IEC 60870 protocol implementation](https://github.com/hupe1980/iec60870)
+The desk shows the source measurement time and the time the receiver read the point; the recording orders inputs by local admission time. A new unusable observation withdraws the point's previous value, and older or repeated readings cannot refresh it. After a link loss the monitor reconnects after 1 s, doubling up to 60 s, with half of each wait random so that an area's stations do not all return in the same second. It never sends a general interrogation: an untimed reply would withdraw a good reading. Field use needs the operator's commissioned RTU, point list and clock convention. [IEC 60870 protocol implementation](https://github.com/hupe1980/iec60870)
 
 ## Connect over IEC 62351-3
 
@@ -134,12 +134,12 @@ To read a station over the network, give the monitor its IEC 62351-3 identity: a
 target/release/fms-lab iec104-identities --out ids
 target/release/fms-lab iec104-station --port 19998 --tls-dir ids/station &
 target/release/fmsd monitor --model feeder.json --map map.json --station 127.0.0.1:19998 \
-  --tls-dir ids/master --tls-server-name station.localhost --capture capture.json --port 0
+  --tls-dir ids/master --tls-server-name station.localhost --recording recording --port 0
 ```
 
 ![The North station's desk over IEC 62351-3. Below Station connected · Recording, the session reads TLSv1_3, TLS13_AES_256_GCM_SHA384, the post-quantum key exchange X25519MLKEM768 and CN=station; T1 and H1 show fresh 8 kW readings.](../../images/live-telemetry-tls.png)
 
-The desk status names the session, for example `IEC 62351-3 · TLSv1_3 · TLS13_AES_256_GCM_SHA384 · X25519MLKEM768 · CN=station`, or the reason the last handshake was refused, before any IEC 104 frame. Plain IEC 104 is accepted only to a numeric loopback address, such as the local end of a protected forward. The monitor only receives: its session has no way to send a command. [Profile deviations](https://docs.rs/iec60870/0.6.0/iec60870/tls/index.html)
+The desk status names the session, for example `IEC 62351-3 · TLSv1_3 · TLS13_AES_256_GCM_SHA384 · X25519MLKEM768 · CN=station`, or the reason the last handshake was refused, before any IEC 104 frame. Plain IEC 104 is accepted only to a numeric loopback address, such as the local end of a protected forward. The monitor only receives: its session has no way to send a command. [Profile deviations](https://docs.rs/iec60870/0.7.0/iec60870/tls/index.html)
 
 ## Send limits to a commissioned MSB
 
@@ -156,26 +156,31 @@ With `--msb FILE` the monitor sends each limit and release to the metering point
     "origin": "https://fms.example.de",
     "identity": {"cert": "emt/cert.pem", "key": "emt/key.pem"},
     "trust": ["sm-pki/root.pem"]
-  },
-  "max_attempts": 3
+  }
 }
 ```
 
 - **Transport.** HTTPS only, mutual TLS with `identity`, the MSB's certificate chained to `trust`, no redirect, no proxy, 10 s per request. A trust file may hold the root and its sub-CAs; a file without a certificate stops the start. Private keys must be readable by their owner only (`chmod 600`), or the monitor does not start.
 - **Signature.** Each request carries a TR-03116-3 content signature (`X-BDEW-SIGNATURE`, ECDSA brainpoolP256r1) over the URL and its headers. The signing certificate is an SM-PKI content-signing certificate (key usage digitalSignature, no extended key usage). A retry carries a new `transactionId` and repeats the first as `initialTransactionId`, the order's idempotency key.
-- **Five minutes.** A limit leaves within five minutes of the grid result it answers (Anlage 1 Ziff. 4.2) or not at all; later it is recorded as *withheld*. A release has no such window. After `max_attempts` (1 to 5, default 3) failed attempts an order is *unresolved*, and the engine is not told it arrived.
-- **Answers.** The MSB's callbacks arrive on `callback.listen`. Each needs a client certificate and a content signature over `callback.origin` plus the path, both chained to `callback.trust`; an unsigned answer gets 401, one with a body 413. An answer references the order's first transaction. A positive answer settles the incident; a negative one is a refusal the engine acts on.
+- **Five minutes.** A limit leaves within five minutes of the grid result it answers (Anlage 1 Ziff. 4.2) or not at all; later it is recorded as *withheld*. A release is sent for five minutes after it was decided. Until then the monitor repeats a failed attempt, first after half a second, then after up to 32 s. An order nobody accepted by then is *unresolved*, and the engine is not told it arrived. A newer order for the same target replaces one still being repeated.
+- **Answers.** The MSB's callbacks arrive on `callback.listen`. Each needs a client certificate and a content signature over `callback.origin` plus the path, both chained to `callback.trust`; an unsigned answer gets 401, one with a body 413. An answer references the order's first transaction. A positive answer settles the incident; `unable` and `overload` are refusals, and the engine waits five minutes from the refused decision before it asks that target again. `communicationFailure` means the MSB lost the control box: the limit may still apply, so the order is *unresolved* and a later answer still settles it.
 
-The desk status names the destination and counts sent, accepted, confirmed, refused, withheld and unresolved orders; without `--msb` it reads *Shadow only · nothing is sent*. Each incident lists its receipts with the time from grid result to first issue and from first issue to answer. `fms timing evidence.jsonl` reads the same times from the log and exits 1 if any first issue took longer than 300 s. With `--ops-listen`, the metrics `fms_dispatch_issue_seconds`, `fms_dispatch_answer_seconds` and `fms_dispatch_unresolved_total` carry them to Prometheus.
+The desk status names the destination and counts sent, accepted, confirmed, refused, withheld and unresolved orders; without `--msb` it reads *Shadow only · nothing is sent*. Each incident lists its receipts with the time from grid result to first issue and from first issue to answer. `fms timing evidence.jsonl` reads the same times from the log and exits 1 if any first issue took longer than 300 s. With `--ops-listen`, the metrics `fms_dispatch_issue_seconds`, `fms_dispatch_answer_seconds`, `fms_dispatch_unresolved_total` and `fms_dispatch_release_failed_total` carry them to Prometheus. Watch the last one: a release that failed leaves a customer limited until the order ends.
 
 Rehearse against the lab MSB:
 
 ```sh
-target/release/fms-lab msb-identities --out msb-ids     # prints the --msb line
+read -rs FMS_REVIEW_TOKEN && export FMS_REVIEW_TOKEN    # the desk password
+target/release/fmsd example telemetry-model --out feeder.json
+target/release/fmsd example telemetry-map --out map.json
+target/release/fms-lab msb-identities --out msb-ids
 target/release/fms-lab msb-peer --tls-dir msb-ids/msb &
-target/release/fmsd monitor --model feeder.json --map map.json --station 127.0.0.1:2404 \
-  --capture capture.json --msb msb-ids/controller/msb.json --port 0
+target/release/fms-lab iec104-station --port 24041 --hold-secs 600 &
+target/release/fmsd monitor --model feeder.json --map map.json --station 127.0.0.1:24041 \
+  --recording recording --msb msb-ids/controller/msb.json --port 0
 ```
+
+The station raises its load, FMS limits the EMS target **ems-1**, and the desk status counts one order sent, accepted and confirmed. The feeder's second target, **bay-1**, has a direct control box; the monitor says that its limit cannot go out as an aggregate EMS order.
 
 To keep deciding and sending when a machine fails, run three nodes: [Failover](@/docs/failover.md).
 
@@ -185,4 +190,20 @@ A field destination is a commissioning decision taken by people: the MSB's addre
 
 The desk and `GET /api/v1/telemetry` require the same private credential; clients use it as a bearer token. The service contract is at `/openapi.json`.
 
-Every completed tick atomically checkpoints the model and the ordered inputs. Use a new capture file for each session, in an operator-controlled directory. A capture ends at the replay limit of 10,000 rows or 8 MiB. If recording fails, the desk shows the cause and the last checkpoint stays available for replay.
+## Keep a recording for years {#recording}
+
+`--recording DIR` begins a recording or continues the one in `DIR`. A monitor that was stopped, updated or lost its power goes on where it stood: limits in force keep their end, open orders are repeated under their first transaction, the präventiv budget runs on, and there is one evidence log.
+
+| File | Holds |
+|---|---|
+| `000001.jsonl` | the feeder model, then one input a line |
+| `000002.jsonl` … | the model and the state the file before ended in, then the inputs that follow. A new file begins after 10,000 rows or 8 MiB, and at every regular stop |
+| `evidence.jsonl` | every evidence record, as one hash chain from record 1. `fms verify`, `fms checkpoint` and `fms prove` read it while the monitor runs |
+
+- **What is safe on disk.** A row is written before anything it caused leaves the house. After a power cut, at most the inputs since the last tick are missing.
+- **Check it.** `fmsd replay-input DIR` derives the whole evidence log again and compares it with `evidence.jsonl`. It also checks that each file begins with the state the one before it ends in. `--since 2027-03-01T00:00:00Z` starts at the file that holds this instant; `fmsd serve --bundle DIR --since …` opens the same part in the desk. One replay holds up to a million rows, about two months of five-second ticks.
+- **Update fmsd.** Stop the monitor with SIGTERM and start the new version. After a crash, a version that may decide otherwise is refused until the old one has closed the file.
+- **Change the feeder.** Another model, or a new rule-set edition, begins a new recording in a new directory.
+- **Keep it.** The files are the grid operator's documentation and name connections: keep them all, readable only by the service account.
+
+If writing fails, the desk shows the cause, and everything recorded until then stays.

@@ -1167,6 +1167,12 @@ export interface components {
                 quality: "pseudo" | "reconciled" | "measured";
                 threshold: number;
                 needed: number;
+                /** @description The measured busbar a voltage was reckoned from: its lowest phase. Null for a thermal constraint, or where a busbar at nominal voltage was assumed. */
+                busbar: {
+                    /** @enum {string} */
+                    phase: "L1" | "L2" | "L3";
+                    pu: number;
+                } | null;
             };
             /** @description The measurements the decision used, as recorded. */
             inputs?: {

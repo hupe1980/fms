@@ -186,7 +186,16 @@ pub fn households(measured: &Measured, seed: u64, ons: MeteringSetup, metered: f
         let h = f64::from(clock.hour()) + f64::from(clock.minute()) / 60.0;
         let profiles = feeder.connections.iter().map(|c| (c.id.clone(), generic(c, h))).collect();
         let (snap, _) = estimate(
-            &Inputs { topology: &topo, connections: &conns, meters: &meters, assets: &assets, busbar: &busbar, profiles: &profiles, rules: &rules },
+            &Inputs {
+                topology: &topo,
+                connections: &conns,
+                meters: &meters,
+                assets: &assets,
+                busbar: &busbar,
+                profiles: &profiles,
+                limits: &BTreeMap::new(),
+                rules: &rules,
+            },
             now,
         );
 

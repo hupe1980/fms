@@ -19,12 +19,12 @@ openadr = ["dep:openadr", "dep:flexibility", "flexibility/openadr", "dep:rubo4e"
 control-measures = ["dep:reqwest", "dep:rustls", "dep:tokio", "tokio/time", "tokio/sync", "dep:axum", "dep:time", "energy-api/client", "energy-api/server"]
 
 [dependencies]
-cim-kit = { version = "0.6", default-features = false, features = ["cgmes3"], optional = true }
+cim-kit = { version = "0.7", default-features = false, features = ["cgmes3"], optional = true }
 roxmltree = { version = "0.21", optional = true }
 iec60870 = { workspace = true, optional = true }
 tokio = { version = "1", features = ["macros", "sync", "time"], optional = true }
 openadr = { workspace = true, optional = true, features = ["client"] }
-flexibility = { version = "0.9", optional = true }
+flexibility = { version = "0.12", optional = true }
 rubo4e = { version = "0.16", default-features = false, features = ["identifiers"], optional = true }
 energy-api.workspace = true
 fms-core.workspace = true
@@ -47,6 +47,9 @@ x509-cert = { version = "0.3", features = ["builder"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net"] }
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true

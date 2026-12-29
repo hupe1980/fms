@@ -27,6 +27,7 @@ The journal holds the ordered inputs: measurements, decision ticks and the recei
 The lab makes three nodes on loopback with 24-hour identities. The group needs a station, as in [Live feeder telemetry](@/docs/telemetry.md#follow-an-overload-in-the-lab).
 
 ```sh
+read -rs FMS_REVIEW_TOKEN && export FMS_REVIEW_TOKEN    # the desk password
 target/release/fms-lab cluster-identities --out nodes
 target/release/fms-lab iec104-station --port 24040 --hold-secs 600 &
 target/release/fmsd example telemetry-model --out model.json
@@ -37,7 +38,7 @@ node 2 & node 3 &
 node 1 --form-cluster
 ```
 
-Set `FMS_REVIEW_TOKEN` first. Stop node 1 with Ctrl-C and watch the desks on ports 8782 and 8783: one of them reads **Node 2 of 3 · leading** or **Node 3 of 3 · leading**, the other **Standby**.
+Stop node 1 with Ctrl-C and watch the desks on ports 8782 and 8783: one of them reads **Node 2 of 3 · leading** or **Node 3 of 3 · leading**, the other **Standby**.
 
 ## Set up three machines
 
@@ -59,9 +60,9 @@ Give each node its own `cluster.json`. The files differ in `node`, `data`, `list
 
 - **Number of nodes.** Three nodes outlive the loss of one, five the loss of two. An even number is refused, because it adds a machine and no safety. Put the nodes where they do not fail together; with two sites, the site that holds the majority must survive.
 - **Identities.** `tls_dir` holds `ca.pem`, `cert.pem` and `key.pem` (`chmod 600`). Use an issuer for this group alone. Each certificate names its node's host in `members` and serves both directions of TLS 1.3. A caller without a certificate of this issuer that names a member is refused.
-- **The same commissioning.** Give every node the same model, point map, `--msb` file and fmsd version. A node with another one is refused by name. The clocks of all nodes need NTP.
+- **The same commissioning.** Give every node the same model, point map, `--msb` file and fmsd version; only its last number may differ, so that an update can go node by node. A node with another one is refused by name. The clocks of all nodes need NTP.
 - **Form the group once.** Start the other nodes, then one node with `--form-cluster`. The option has no effect afterwards, so it can stay in the unit file of that one node. Never give it to two nodes.
-- **The capture** is `capture.json` in each node's `data`, so `--capture` is not needed.
+- **The recording** is the directory `recording` in each node's `data`, so `--recording` is not needed. A node that starts again goes on from it and reads only the rest from the journal. [Recording](@/docs/telemetry.md#recording)
 
 ### Reach the leader
 
@@ -79,12 +80,19 @@ Only the leader reads the station and opens `callback.listen` for the MSB. The s
 ## Replace a machine
 
 1. Stop the remaining nodes, give each the new `members` and start them again. In `members`, the new machine replaces the lost node under a **new number**. Never use a number again: the old journal under it has already voted.
-2. Start the new machine with an empty `data` directory and without `--form-cluster`. It receives the journal from the others.
+2. Start the new machine with an empty `data` directory and without `--form-cluster`. It receives the whole journal from the others, however long it is.
 3. Wait until `fms_cluster_spare_nodes` is 1 again.
+
+## Update to a version that decides otherwise {#renew-the-journal}
+
+A group's journal belongs to one way of deciding. A version that decides otherwise refuses it and says so. Give the group a new journal that goes on from its recording:
+
+1. Stop all nodes with SIGTERM and update fmsd on each. Limits in force stay in force and keep their end.
+2. Find the node with the most rows: the first line of its last file in `recording` states them as `start.position.rows`. Replace `recording` on the other nodes with a copy of that directory.
+3. Delete `journal` in every `data`, but never `recording`.
+4. Start the nodes, that one with `--form-cluster`. The group goes on with the same evidence log. A node whose recording is not the same is refused by name.
 
 ## Limits
 
-- One session takes 10,000 rows or 8 MiB, as for a single monitor. Ticks alone fill it in under 14 hours at the default of five seconds; measurements and orders shorten that. For the next session stop all nodes when no limit is open, name new `data` directories and form the group again.
-- A new fmsd version starts a new session.
 - If a leader stands still for seconds while a request is on its way, that one request can still reach the MSB after another node has taken over. It carries the same order, so the MSB sees a repetition.
 - `fmsd market` and the webhooks of `fmsd serve` run on one node each. Their senders deliver again after a failure.

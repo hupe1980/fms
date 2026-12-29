@@ -7,8 +7,8 @@
 
 use crate::command::Cause;
 use crate::engine::{Alarm, Output, ShortfallSite};
-use crate::model::{Connection, ConnectionId};
-use crate::rules::Regime;
+use crate::model::{Connection, ConnectionId, Grouping};
+use crate::rules::{Regime, RuleSet};
 use crate::time::{berlin, local_date};
 use crate::units::Kw;
 use jiff::civil::Date;
@@ -170,7 +170,8 @@ fn digest(seq: u64, at: Timestamp, prev: &str, event: &Output) -> String {
     hex(&Sha256::digest(body))
 }
 
-/// Incrementally hash a replay without retaining its private event payloads.
+/// The end of a chain: hash and check records without retaining them.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvidenceHead {
     seq: u64,
     hash: String,
@@ -183,10 +184,36 @@ impl Default for EvidenceHead {
 }
 
 impl EvidenceHead {
-    /// Advance the same chain used by the evidence log and return the record locator.
-    pub fn append(&mut self, at: Timestamp, event: &Output) -> u64 {
+    /// Chain one output: the record that belongs next in the log.
+    pub fn append(&mut self, at: Timestamp, event: Output) -> Record {
         self.seq += 1;
-        self.hash = digest(self.seq, at, &self.hash, event);
+        let hash = digest(self.seq, at, &self.hash, &event);
+        let prev = std::mem::replace(&mut self.hash, hash.clone());
+        Record { seq: self.seq, at, prev, hash, event }
+    }
+
+    /// Accept `record` if it is the next one.
+    ///
+    /// # Errors
+    /// Why it is not.
+    pub fn follow(&mut self, record: &Record) -> Result<(), String> {
+        let expected = self.seq + 1;
+        if record.seq != expected {
+            return Err(format!("sequence {} where {expected} was expected — a record was removed, inserted or moved", record.seq));
+        }
+        if record.prev != self.hash {
+            return Err("does not chain to the record before it".into());
+        }
+        if digest(record.seq, record.at, &record.prev, &record.event) != record.hash {
+            return Err("content does not match its hash — the record was changed".into());
+        }
+        self.seq = expected;
+        self.hash.clone_from(&record.hash);
+        Ok(())
+    }
+
+    /// The position of the last record, 0 before the first.
+    pub fn seq(&self) -> u64 {
         self.seq
     }
 
@@ -200,6 +227,7 @@ impl EvidenceHead {
 #[derive(Debug, Clone, Default)]
 pub struct Log {
     records: Vec<Record>,
+    head: EvidenceHead,
 }
 
 impl Log {
@@ -211,11 +239,8 @@ impl Log {
 
     /// Append one output; returns its hash.
     pub fn append(&mut self, at: Timestamp, event: Output) -> String {
-        let seq = self.records.len() as u64 + 1;
-        let prev = self.head().to_owned();
-        let hash = digest(seq, at, &prev, &event);
-        self.records.push(Record { seq, at, prev, hash: hash.clone(), event });
-        hash
+        self.records.push(self.head.append(at, event));
+        self.head.hash.clone()
     }
 
     /// Append every output of one step.
@@ -228,7 +253,7 @@ impl Log {
     /// The hash of the last record — what to anchor outside the operator's reach.
     #[must_use]
     pub fn head(&self) -> &str {
-        self.records.last().map_or(GENESIS, |r| r.hash.as_str())
+        self.head.hash()
     }
 
     /// The records.
@@ -253,29 +278,22 @@ impl Log {
     /// # Errors
     /// [`Broken`] at the first line that does not parse or does not chain.
     pub fn from_jsonl(text: &str) -> Result<Log, Broken> {
-        let mut records = Vec::new();
-        let mut prev = GENESIS.to_owned();
+        let mut log = Log::new();
         for (i, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
-            let n = i + 1;
-            let r: Record = serde_json::from_str(line).map_err(|e| Broken { line: n, seq: None, why: format!("not a record: {e}") })?;
-            let expected_seq = records.len() as u64 + 1;
-            if r.seq != expected_seq {
-                return Err(Broken {
-                    line: n,
-                    seq: Some(r.seq),
-                    why: format!("sequence {} where {expected_seq} was expected — a record was removed, inserted or moved", r.seq),
-                });
-            }
-            if r.prev != prev {
-                return Err(Broken { line: n, seq: Some(r.seq), why: "does not chain to the record before it".into() });
-            }
-            if digest(r.seq, r.at, &r.prev, &r.event) != r.hash {
-                return Err(Broken { line: n, seq: Some(r.seq), why: "content does not match its hash — the record was changed".into() });
-            }
-            prev.clone_from(&r.hash);
-            records.push(r);
+            let r: Record = serde_json::from_str(line).map_err(|e| Broken { line: i + 1, seq: None, why: format!("not a record: {e}") })?;
+            log.push(r).map_err(|(seq, why)| Broken { line: i + 1, seq: Some(seq), why })?;
         }
-        Ok(Log { records })
+        Ok(log)
+    }
+
+    /// Take over a record from another copy of this log.
+    ///
+    /// # Errors
+    /// Its number and why it is not the next one.
+    pub fn push(&mut self, record: Record) -> Result<(), (u64, String)> {
+        self.head.follow(&record).map_err(|why| (record.seq, why))?;
+        self.records.push(record);
+        Ok(())
     }
 }
 
@@ -301,6 +319,20 @@ impl fmt::Display for Broken {
 
 impl std::error::Error for Broken {}
 
+/// What became of an order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Outcome {
+    /// It left; nothing more is recorded.
+    Sent,
+    /// Nobody could say whether it arrived. It counts, for it may have been carried out.
+    Unresolved,
+    /// It was acknowledged.
+    Confirmed,
+    /// It was refused: it is part of the customer's documentation and limited nobody.
+    Refused,
+}
+
 /// One reduction of one connection, reconstructed from the log.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Intervention {
@@ -310,7 +342,7 @@ pub struct Intervention {
     pub connection: ConnectionId,
     /// When the command was issued.
     pub start: Timestamp,
-    /// When it was released, superseded or expired.
+    /// When it was released, superseded, refused or expired.
     pub end: Timestamp,
     /// The commanded limit.
     pub limit: Kw,
@@ -329,6 +361,8 @@ pub struct Intervention {
     pub reason: crate::command::Reason,
     /// When the first command was acknowledged. Its field meaning depends on the MSB profile.
     pub confirmed: Option<Timestamp>,
+    /// What became of it. Of merged renewals, the best known.
+    pub outcome: Outcome,
 }
 
 impl Intervention {
@@ -337,36 +371,109 @@ impl Intervention {
     pub fn duration(&self) -> SignedDuration {
         self.end.duration_since(self.start)
     }
+
+    /// Whether it counts as a reduction: every order that left and was not refused.
+    #[must_use]
+    pub fn counts(&self) -> bool {
+        self.outcome != Outcome::Refused
+    }
 }
 
-/// Every reduction in the log, per connection in time order. `until` closes reductions still
-/// running at the end of the log.
+/// A fact about the delivery of one limit, from the commissioned sender or the rehearsal's.
+fn receipt(event: &Output) -> Option<(&ConnectionId, crate::command::MessageId, ReceiptStage)> {
+    match event {
+        Output::Dispatch(r) if !r.release => Some((&r.connection, r.msg, r.stage)),
+        Output::DevelopmentMsbReceipt(r) if !r.release => Some((&r.connection, r.msg, r.stage)),
+        _ => None,
+    }
+}
+
+/// An order on its way through [`issued_intervals`].
+struct Issued {
+    iv: Intervention,
+    msg: crate::command::MessageId,
+    valid: Timestamp,
+}
+
+impl Issued {
+    fn close(self, at: Timestamp, done: &mut Vec<Intervention>) {
+        let end = at.min(self.valid);
+        // A refusal in the instant of the order is a fact without a duration.
+        if end > self.iv.start || !self.iv.counts() {
+            done.push(Intervention { end, ..self.iv });
+        }
+    }
+}
+
+/// The orders of one connection that are not settled yet.
+#[derive(Default)]
+struct Orders {
+    current: Option<Issued>,
+    /// What `current` replaced, and when. It ends then, unless `current` is refused.
+    replaced: Option<(Issued, Timestamp)>,
+}
+
+impl Orders {
+    /// `current` stands: what it replaced ended when it was sent.
+    fn settle(&mut self, done: &mut Vec<Intervention>) {
+        if let Some((old, at)) = self.replaced.take() {
+            old.close(at, done);
+        }
+    }
+
+    fn end(&mut self, at: Timestamp, done: &mut Vec<Intervention>) {
+        self.settle(done);
+        if let Some(o) = self.current.take() {
+            o.close(at, done);
+        }
+    }
+
+    /// `current` was refused: the limit it was to replace went on without a break.
+    fn refuse(&mut self, at: Timestamp, done: &mut Vec<Intervention>) {
+        if let Some(mut o) = self.current.take() {
+            o.iv.outcome = Outcome::Refused;
+            o.close(at, done);
+        }
+        self.current = self.replaced.take().map(|(old, _)| old);
+    }
+
+    fn note(&mut self, outcome: Outcome, at: Timestamp) {
+        let Some(o) = &mut self.current else { return };
+        o.iv.outcome = o.iv.outcome.max(outcome);
+        if outcome == Outcome::Confirmed {
+            o.iv.confirmed.get_or_insert(at);
+        }
+    }
+
+    fn is_current(&self, msg: Option<crate::command::MessageId>) -> bool {
+        self.current.as_ref().is_some_and(|o| Some(o.msg) == msg)
+    }
+}
+
+/// Every order that left, per connection in time order, with what became of it. `until` closes
+/// reductions still running at the end of the log. An order withheld before it was sent
+/// instructed nobody, so it neither appears nor ends an earlier limit.
 #[must_use]
 pub fn issued_intervals(log: &Log, until: Timestamp) -> Vec<Intervention> {
-    // A known unsent proposal cannot open a restriction or supersede an earlier one.
-    let withheld: BTreeSet<_> = log
-        .records()
-        .iter()
-        .filter_map(|record| match &record.event {
-            Output::DevelopmentMsbReceipt(receipt) if !receipt.release && receipt.stage == ReceiptStage::Withheld => Some((&receipt.connection, receipt.msg)),
-            _ => None,
-        })
-        .collect();
-    let mut open: BTreeMap<ConnectionId, (Intervention, Timestamp)> = BTreeMap::new();
-    let mut msgs: BTreeMap<ConnectionId, crate::command::MessageId> = BTreeMap::new();
+    use crate::dispatch::State;
+    let withheld: BTreeSet<_> =
+        log.records().iter().filter_map(|r| receipt(&r.event)).filter(|(_, _, stage)| *stage == ReceiptStage::Withheld).map(|(c, msg, _)| (c, msg)).collect();
+    let mut open: BTreeMap<ConnectionId, Orders> = BTreeMap::new();
     let mut done = Vec::new();
-    let close = |iv: Intervention, at: Timestamp, valid: Timestamp, done: &mut Vec<Intervention>| {
-        let end = at.min(valid);
-        if end > iv.start {
-            done.push(Intervention { end, ..iv });
-        }
-    };
     for r in log.records() {
+        if let Some((connection, msg, stage)) = receipt(&r.event) {
+            if let Some(orders) = open.get_mut(connection).filter(|o| o.is_current(Some(msg))) {
+                match stage {
+                    ReceiptStage::ReportedFailure => orders.refuse(r.at, &mut done),
+                    ReceiptStage::ReportedSuccess => orders.note(Outcome::Confirmed, r.at),
+                    ReceiptStage::Unresolved => orders.note(Outcome::Unresolved, r.at),
+                    _ => {}
+                }
+            }
+            continue;
+        }
         match &r.event {
             Output::Command(c) if c.attempt == 1 && !withheld.contains(&(&c.connection, c.msg)) => {
-                if let Some((iv, valid)) = open.remove(&c.connection) {
-                    close(iv, r.at, valid, &mut done);
-                }
                 let iv = Intervention {
                     command_seq: r.seq,
                     connection: c.connection.clone(),
@@ -380,42 +487,44 @@ pub fn issued_intervals(log: &Log, until: Timestamp) -> Vec<Intervention> {
                     inputs: c.reason.inputs.len(),
                     reason: c.reason.clone(),
                     confirmed: None,
+                    outcome: Outcome::Sent,
                 };
-                msgs.insert(c.connection.clone(), c.msg);
-                open.insert(c.connection.clone(), (iv, c.valid_until));
+                let orders = open.entry(c.connection.clone()).or_default();
+                orders.settle(&mut done);
+                orders.replaced = orders.current.replace(Issued { iv, msg: c.msg, valid: c.valid_until }).map(|old| (old, r.at));
             }
             Output::Release(rel) => {
-                if let Some((iv, valid)) = open.remove(&rel.connection) {
-                    close(iv, r.at, valid, &mut done);
+                if let Some(orders) = open.get_mut(&rel.connection) {
+                    orders.end(r.at, &mut done);
                 }
             }
-            Output::Transition(t) if t.to == crate::dispatch::State::Confirmed => {
-                if let Some((iv, _)) = open.get_mut(&t.connection)
-                    && iv.confirmed.is_none()
-                    && t.msg.is_some()
-                    && t.msg == msgs.get(&t.connection).copied()
-                {
-                    iv.confirmed = Some(r.at);
-                }
-            }
-            Output::Transition(t) if t.to == crate::dispatch::State::Idle => {
-                if let Some((iv, valid)) = open.remove(&t.connection) {
-                    close(iv, r.at, valid, &mut done);
+            Output::Transition(t) => {
+                let Some(orders) = open.get_mut(&t.connection) else { continue };
+                // Only a refusal ends an order by its own name, or puts the one before it back.
+                let back = orders.replaced.as_ref().is_some_and(|(old, _)| Some(old.msg) == t.msg);
+                match t.to {
+                    State::Idle if orders.is_current(t.msg) => orders.refuse(r.at, &mut done),
+                    State::Idle if t.msg.is_none() => orders.end(r.at, &mut done),
+                    State::Confirmed | State::Unknown if back => orders.refuse(r.at, &mut done),
+                    State::Confirmed if orders.is_current(t.msg) => orders.note(Outcome::Confirmed, r.at),
+                    State::Unknown if orders.is_current(t.msg) => orders.note(Outcome::Unresolved, r.at),
+                    _ => {}
                 }
             }
             _ => {}
         }
     }
-    for (_, (iv, valid)) in open {
-        close(iv, until, valid, &mut done);
+    for mut orders in open.into_values() {
+        orders.end(until, &mut done);
     }
     done
 }
 
-/// Every reduction in time order for its target. Adjacent equal-limit renewals are combined.
+/// Every reduction in time order for its target. Adjacent equal-limit renewals are combined;
+/// a refused order stands by itself.
 #[must_use]
 pub fn interventions(log: &Log, until: Timestamp) -> Vec<Intervention> {
-    let mut done = issued_intervals(log, until);
+    let (mut done, refused): (Vec<_>, Vec<_>) = issued_intervals(log, until).into_iter().partition(Intervention::counts);
     // A renewal continues the reduction it renews: merge back-to-back intervals with equal limit.
     done.sort_by(|a, b| a.connection.cmp(&b.connection).then(a.start.cmp(&b.start)));
     let mut merged: Vec<Intervention> = Vec::new();
@@ -431,10 +540,13 @@ pub fn interventions(log: &Log, until: Timestamp) -> Vec<Intervention> {
         {
             last.end = iv.end;
             last.confirmed = last.confirmed.or(iv.confirmed);
+            last.outcome = last.outcome.max(iv.outcome);
             continue;
         }
         merged.push(iv);
     }
+    merged.extend(refused);
+    merged.sort_by(|a, b| a.connection.cmp(&b.connection).then(a.start.cmp(&b.start)).then(a.command_seq.cmp(&b.command_seq)));
     merged
 }
 
@@ -527,7 +639,8 @@ pub fn publication(log: &Log, connections: &[Connection], month: Date, plans: &B
     let end = next.to_zoned_datetime(berlin()).map(|z| z.timestamp()).unwrap_or(start);
     let days = f64::from(first.days_in_month());
     let by_id: BTreeMap<&ConnectionId, &Connection> = connections.iter().map(|c| (&c.id, c)).collect();
-    let installed_area = |area: &str, on: Date| -> f64 { connections.iter().filter(|c| c.area == area).map(|c| c.steuve_nominal(on).0).sum() };
+    let installed_area =
+        |area: &str, on: Date, by: Grouping| -> f64 { connections.iter().filter(|c| c.area == area).map(|c| c.steuve_nominal(on, by).0).sum() };
 
     #[derive(Default)]
     struct Acc {
@@ -541,14 +654,15 @@ pub fn publication(log: &Log, connections: &[Connection], month: Date, plans: &B
     // A log describes the grid only up to its last record: a reduction still running then is
     // counted to that moment, not to its end time, which the log cannot know it reached.
     let horizon = log.records().last().map_or(end, |r| r.at).min(end);
-    for iv in interventions(log, horizon) {
+    for iv in interventions(log, horizon).into_iter().filter(Intervention::counts) {
         let (s, e) = (iv.start.max(start), iv.end.min(horizon));
         if e <= s {
             continue;
         }
         let Some(c) = by_id.get(&iv.connection) else { continue };
         let on = local_date(s);
-        let units = i64::try_from(c.steuve(on).len()).unwrap_or(0);
+        let by = RuleSet::grouping_of(&iv.reason.rule_set);
+        let units = i64::try_from(c.steuve(on, by).len()).unwrap_or(0);
         let a = acc.entry(c.area.clone()).or_default();
         a.regimes.insert(iv.regime);
         match iv.reason.kind {
@@ -564,8 +678,8 @@ pub fn publication(log: &Log, connections: &[Connection], month: Date, plans: &B
         a.events.push((s, units));
         a.events.push((e, -units));
         a.spans.push((s, e));
-        let cut = (c.steuve_nominal(on).0 - iv.limit.0).max(0.0);
-        let area_installed = installed_area(&c.area, on);
+        let cut = (c.steuve_nominal(on, by).0 - iv.limit.0).max(0.0);
+        let area_installed = installed_area(&c.area, on, by);
         if area_installed > 0.0 {
             a.reduced_kwh_days += cut / area_installed * (e.duration_since(s).as_secs_f64() / 86_400.0);
         }
@@ -574,7 +688,7 @@ pub fn publication(log: &Log, connections: &[Connection], month: Date, plans: &B
     // Assets the floors could not hold for at least an hour this month: a case for Netzausbau.
     let mut short_open: BTreeMap<ShortfallSite, Timestamp> = BTreeMap::new();
     let mut short_hours: BTreeMap<ShortfallSite, f64> = BTreeMap::new();
-    for r in log.records().iter().filter(|r| r.at >= start && r.at < end) {
+    for r in log.records().iter().filter(|r| r.at < end) {
         let (site, cleared) = match &r.event {
             Output::Alarm(Alarm::Shortfall { asset, .. }) => (ShortfallSite::Thermal(asset.clone()), false),
             Output::Alarm(Alarm::ShortfallCleared { asset }) => (ShortfallSite::Thermal(asset.clone()), true),
@@ -584,14 +698,15 @@ pub fn publication(log: &Log, connections: &[Connection], month: Date, plans: &B
         };
         if cleared {
             if let Some(s) = short_open.remove(&site) {
-                *short_hours.entry(site).or_default() += r.at.duration_since(s).as_secs_f64() / 3600.0;
+                *short_hours.entry(site).or_default() += r.at.max(start).duration_since(s).as_secs_f64() / 3600.0;
             }
         } else {
-            short_open.insert(site, r.at);
+            // One that began before the month counts from its first instant.
+            short_open.entry(site).or_insert(r.at.max(start));
         }
     }
     for (asset, s) in short_open {
-        *short_hours.entry(asset).or_default() += end.min(log.records().last().map_or(end, |r| r.at)).duration_since(s).as_secs_f64() / 3600.0;
+        *short_hours.entry(asset).or_default() += horizon.max(s).duration_since(s).as_secs_f64() / 3600.0;
     }
     let shortfalls: BTreeSet<ShortfallSite> = short_hours.into_iter().filter(|(_, h)| *h >= 1.0).map(|(a, _)| a).collect();
     let rows = acc

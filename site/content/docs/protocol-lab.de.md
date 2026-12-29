@@ -4,6 +4,7 @@ description = "Begrenzungen und Freigaben über Control Measures gegen einen lok
 weight = 22
 
 [extra]
+seo_title = "Control Measures und OpenADR gegen einen lokalen MSB testen"
 group = "rehearse"
 +++
 
@@ -151,9 +152,9 @@ fms-lab dispatch-demo --closed-loop two-target --tls-dir roles/controller --evid
 | ems-1 · zwei Wallboxen | C1137355923 | 7,56 kW | Abgelehnt |
 | ems-2 · eine Wallbox | C1137355949 | 4,20 kW | Erfolgreich |
 
-Die simulierte Last übernimmt eine Obergrenze erst nach einer positiven abschließenden Antwort. Im zweiten Takt zeigt T1 **30,2 kW**; die Entscheidungslogik gibt eine neue Begrenzung für ems-1 aus und behält ems-2 bei. Die Steuerung endet mit Status 1, weil ein fachlicher Auftrag abgelehnt wurde; ein Transport- oder Schreibfehler beim Nachweis bricht die Übermittlung stattdessen ab. Zum Vergleich starten Sie eine neue Gegenstelle mit `--outcome success` und neuen Dateinamen: Beide Begrenzungen gelingen, T1 zeigt **23,76 kW**, und die Steuerung endet mit 0.
+Die simulierte Last übernimmt eine Obergrenze erst nach einer positiven abschließenden Antwort. Im zweiten Takt zeigt T1 **30,2 kW**; die Entscheidungslogik behält ems-2 bei und fragt ems-1 noch nicht wieder: Ein Ziel, das abgelehnt hat, erhält erst fünf Minuten nach der abgelehnten Entscheidung einen neuen Auftrag. Die Steuerung endet mit Status 1, weil ein fachlicher Auftrag abgelehnt wurde; ein Transport- oder Schreibfehler beim Nachweis bricht die Übermittlung stattdessen ab. Zum Vergleich starten Sie eine neue Gegenstelle mit `--outcome success` und neuen Dateinamen: Beide Begrenzungen gelingen, T1 zeigt **23,76 kW**, und die Steuerung endet mit 0.
 
-Beenden Sie den MSB und führen Sie `fmsd reconcile-ingress feeder.jsonl ingress.jsonl` aus. Alle drei Annahmen des gemischten Laufs stimmen überein, auch die beiden später abgelehnten. Öffnen Sie `feeder.jsonl` im authentisierten Desk: In beiden Vorfällen zur Leistungsbegrenzung zeigt **Reaktion des Strangs** einen Transformatorwert je Takt. Folgen Sie einem Zielnamen zu seinem Eingriff oder einer Antwort der Gegenstelle zu ihrem ursprünglichen Nachweis.
+Beenden Sie den MSB und führen Sie `fmsd reconcile-ingress feeder.jsonl ingress.jsonl` aus. Beide Annahmen des gemischten Laufs stimmen überein, auch die später abgelehnte. Öffnen Sie `feeder.jsonl` im authentisierten Desk: In beiden Vorfällen zur Leistungsbegrenzung zeigt **Reaktion des Strangs** einen Transformatorwert je Takt. Folgen Sie einem Zielnamen zu seinem Eingriff oder einer Antwort der Gegenstelle zu ihrem ursprünglichen Nachweis.
 
 ## Eine OpenADR-Standortgrenze prüfen {#review-an-openadr-site-cap}
 

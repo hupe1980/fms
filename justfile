@@ -60,7 +60,7 @@ lint:
 purity:
     #!/usr/bin/env bash
     set -uo pipefail
-    core="units time model commission rules grid state command engine dispatch evidence congestion phases rotation delivery merkle"
+    core="units time model commission rules curtail grid held state command engine dispatch evidence congestion phases rotation delivery receipt merkle"
     fail=0
     for m in $core; do
         hits="$(grep -n -E 'SystemTime::now|Instant::now|Timestamp::now|Zoned::now|std::(fs|env|net|process|thread)|\bunsafe\b' "crates/fms-core/src/$m.rs" \

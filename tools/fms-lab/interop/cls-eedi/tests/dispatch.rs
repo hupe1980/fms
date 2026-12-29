@@ -4,8 +4,8 @@ use axum::{
     http::{Request, StatusCode},
 };
 use cls_eedi::{
-    engine::{Backend, BackendEvent, Clock, DeviceEvent, EngineError, LocalDevice, Outcome},
-    wire::{Control, Limit, Message, Power},
+    engine::{Backend, BackendEvent, Clock, ControlPath, DeviceEvent, EngineError, LocalDevice, Outcome},
+    wire::{Control, Limit, Message, Power, Property, Read, UseCase},
 };
 use energy_api::{
     Error,
@@ -75,7 +75,7 @@ fn consumption(order: &CommandControl, receipt: Timestamp) -> Result<Limit> {
 
 fn read_limit(backend: &mut Backend, device: &mut LocalDevice, route: &str, now: Clock) -> Result<Limit> {
     let id = format!("read-{}", now.elapsed_seconds);
-    let read = backend.read(&id, vec!["limits".into()])?;
+    let read = backend.read(&id, Read::only([Property::Limits]))?;
     let DeviceEvent::Reply(state) = device.receive(route, &Message::decode(&read.encode()?)?, &format!("state-{id}"), now)? else {
         return Err("device did not return its limit state".into());
     };
@@ -115,9 +115,9 @@ async fn reference_order_survives_delayed_and_duplicate_delivery() -> Result<()>
         let limit = consumption(&received.control, instant(7)?)?;
         assert_eq!(limit, Limit { value: 10500, active: true, duration: Some(3593) });
         let control = Control { limits: Some(Power { consumption: Some(limit.clone()), production: None }), ..Control::default() };
-        let mut backend = Backend::new(destination, "mock-msb", 16);
-        let mut device = LocalDevice::new(ROUTE, "mock-equipment", false, 16);
-        device.capabilities("capabilities", vec!["lpc".into()], clock(0))?;
+        let mut backend = Backend::new(destination, "mock-msb");
+        let mut device = LocalDevice::new(ControlPath::ControlBox, ROUTE, "mock-equipment");
+        device.capabilities("capabilities", vec![UseCase::Lpc], clock(0))?;
         let bytes = backend.send_control(reference, control, clock(7))?.encode()?;
         let request = Message::decode(&bytes)?;
         assert!(matches!(device.receive("other-route", &request, "wrong", clock(7)), Err(EngineError::Route)));
@@ -134,10 +134,10 @@ async fn reference_order_survives_delayed_and_duplicate_delivery() -> Result<()>
             return Err("redelivery caused a second equipment operation".into());
         };
         assert_eq!(cached.encode()?, lost.encode()?);
-        let BackendEvent::Acknowledged { request_id, error_number } =
-            backend.receive(destination, &Message::decode(&cached.encode()?)?, "unused", clock(17))?
-        else {
-            return Err("missing correlated equipment acknowledgement".into());
+        let (request_id, error_number) = match backend.receive(destination, &Message::decode(&cached.encode()?)?, "unused", clock(17))? {
+            BackendEvent::Accepted { request_id } => (request_id, 0),
+            BackendEvent::Refused { request_id, error_number } => (request_id, error_number),
+            _ => return Err("missing correlated equipment acknowledgement".into()),
         };
         assert_eq!(&request_id, reference);
         assert_eq!(error_number, expected_code);

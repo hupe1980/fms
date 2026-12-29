@@ -69,13 +69,6 @@ pub struct MsbConfig {
     pub signing: Pair,
     /// Where the MSB's callbacks arrive.
     pub callback: Callback,
-    /// Attempts per order, 1 to 5. Default 3.
-    #[serde(default = "three")]
-    pub max_attempts: u32,
-}
-
-const fn three() -> u32 {
-    3
 }
 
 /// Why a sender could not be set up. Never carries key material.
@@ -112,8 +105,7 @@ impl MsbConfig {
     /// Read and check a configuration file.
     ///
     /// # Errors
-    /// If the file is unreadable or invalid, the destination or callback origin is not https, an
-    /// attempt count is outside 1–5, no trust anchor is named for either direction, or a key is
+    /// If the file is unreadable or invalid, the destination or callback origin is not https, no trust anchor is named for either direction, or a key is
     /// readable by others.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let text = std::fs::read_to_string(path).map_err(|e| err(format_args!("{}: {e}", path.display())))?;
@@ -135,9 +127,6 @@ impl MsbConfig {
             return Err(err("destination must carry no query or fragment"));
         }
         origin(&self.callback.origin)?;
-        if !(1..=super::MAX_ATTEMPTS).contains(&self.max_attempts) {
-            return Err(err("max_attempts must be 1 to 5"));
-        }
         if self.trust.is_empty() || self.callback.trust.is_empty() {
             return Err(err("name the issuers to trust for the MSB (trust) and for its callbacks (callback.trust)"));
         }
@@ -206,13 +195,12 @@ pub fn callback_tls(callback: &Callback) -> Result<rustls::ServerConfig, ConfigE
 pub struct Sender {
     client: ControlMeasuresClient,
     base: String,
-    max_attempts: u32,
     backoff: Duration,
 }
 
 impl std::fmt::Debug for Sender {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Sender").field("base", &self.base).field("max_attempts", &self.max_attempts).finish_non_exhaustive()
+        f.debug_struct("Sender").field("base", &self.base).finish_non_exhaustive()
     }
 }
 
@@ -236,7 +224,7 @@ impl Sender {
         let signing_cert = chain(&config.signing.cert)?.into_iter().next().ok_or_else(|| err("signing certificate: none in file"))?;
         let base = reqwest::Url::parse(&config.destination).map_err(|e| err(format_args!("destination: {e}")))?;
         let client = ControlMeasuresClient::new(base, &tls, signing, signing_cert.as_ref()).map_err(|e| err(format_args!("MSB client: {e}")))?;
-        Ok(Self { client, base: config.destination.clone(), max_attempts: config.max_attempts, backoff: Duration::from_millis(500) })
+        Ok(Self { client, base: config.destination.clone(), backoff: Duration::from_millis(500) })
     }
 
     /// The pause before the second attempt; it doubles with every further one.
@@ -248,8 +236,10 @@ impl Sender {
 
     /// Send `order`, reporting each observation to `record`, and return the last stage:
     /// [`Stage::Accepted`] when the MSB took the order (its business answer arrives as a callback),
-    /// [`Stage::Withheld`] when the deadline passed before an attempt could leave, and
-    /// [`Stage::Unresolved`] when no attempt was accepted.
+    /// [`Stage::Withheld`] when no attempt left before the deadline, and [`Stage::Unresolved`] when
+    /// an attempt left and none was accepted: it may have arrived all the same.
+    ///
+    /// A passing failure is tried again, with growing pauses, until [`Order::deadline`].
     ///
     /// Record the order's [`Stage::Submission`] durably before calling this: whoever finds it
     /// without a later stage does not know whether an attempt left, and takes over with
@@ -257,37 +247,34 @@ impl Sender {
     pub async fn send(&self, order: &Order, first_attempt: u32, now: &(dyn Fn() -> Timestamp + Sync), record: &mut (dyn FnMut(Receipt) + Send)) -> Stage {
         let mut first_issue = None;
         let mut last = String::new();
-        let last_attempt = self.max_attempts.max(first_attempt);
-        for attempt in first_attempt..=last_attempt {
+        let mut attempt = first_attempt;
+        let (stage, detail) = loop {
             let at = now();
-            match order.uri_at(at) {
-                Ok(_) => {}
-                Err(e) => {
-                    let detail = if attempt == first_attempt { e.to_string() } else { format!("{e} Last attempt: {last}.") };
-                    record(Receipt { detail: Some(detail), ..order.receipt(Stage::Withheld, attempt, first_issue, at) });
-                    return Stage::Withheld;
-                }
-            };
+            if let Err(e) = order.uri_at(at) {
+                break match (first_issue, attempt) {
+                    (None, 1) => (Stage::Withheld, e.to_string()),
+                    (None, _) => (Stage::Unresolved, format!("{e} Whether the lost node's attempt arrived is not known.")),
+                    _ => (Stage::Unresolved, format!("{e} Last attempt: {last}.")),
+                };
+            }
             first_issue.get_or_insert(at);
             match self.post(order, attempt, at).await {
                 Ok(()) => {
                     record(order.receipt(Stage::Accepted, attempt, first_issue, now()));
                     return Stage::Accepted;
                 }
-                Err(Failure::Final(why)) => {
-                    record(Receipt { detail: Some(why), ..order.receipt(Stage::Unresolved, attempt, first_issue, now()) });
-                    return Stage::Unresolved;
-                }
+                Err(Failure::Final(why)) => break (Stage::Unresolved, why),
                 Err(Failure::Transient(why)) => last = why,
             }
-            if attempt < last_attempt {
-                let pause = self.backoff.saturating_mul(1 << (attempt - 1).min(8));
-                tokio::time::sleep(pause).await;
+            // A release has no deadline of its own: after five minutes the limit's end is near enough.
+            if attempt >= super::MAX_ATTEMPTS || now() >= order.deadline() {
+                break (Stage::Unresolved, format!("no attempt of {attempt} was accepted; last: {last}"));
             }
-        }
-        let detail = format!("no attempt of {last_attempt} was accepted; last: {last}");
-        record(Receipt { detail: Some(detail), ..order.receipt(Stage::Unresolved, last_attempt, first_issue, now()) });
-        Stage::Unresolved
+            tokio::time::sleep(self.backoff.saturating_mul(1 << (attempt - 1).min(6))).await;
+            attempt += 1;
+        };
+        record(Receipt { detail: Some(detail), ..order.receipt(stage, attempt, first_issue, now()) });
+        stage
     }
 
     async fn post(&self, order: &Order, attempt: u32, at: Timestamp) -> Result<(), Failure> {
@@ -377,7 +364,7 @@ impl ControlMeasuresHandler for Callbacks {
         _: StateNegative,
         reason: ReasonNegative,
     ) -> Result<(), energy_api::Error> {
-        self.deliver(meta, &reference, loc, Reply::Failed(reason)).await
+        self.deliver(meta, &reference, loc, reason.into()).await
     }
     async fn on_positive_antwort(&self, meta: RequestMeta, reference: String, loc: LocationId, _: StatePositive) -> Result<(), energy_api::Error> {
         self.deliver(meta, &reference, loc, Reply::Succeeded).await
@@ -390,7 +377,7 @@ impl ControlMeasuresHandler for Callbacks {
         _: StateNegative,
         reason: ReasonNegative,
     ) -> Result<(), energy_api::Error> {
-        self.deliver(meta, &reference, loc, Reply::Failed(reason)).await
+        self.deliver(meta, &reference, loc, reason.into()).await
     }
     async fn on_information_anweisung(&self, _: RequestMeta, _: String, _: LocationId, _: StateUnknown) -> Result<(), energy_api::Error> {
         // The state is unknown to the MSB as well: nothing settles; the engine's timeout decides.

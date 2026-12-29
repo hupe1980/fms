@@ -1,9 +1,9 @@
 //! The flexibility market's documents, as the Open Utility Stack profiles them: FMS is the
 //! DSO role, so it emits `flex-request@1`, `flex-order@1` and `flex-settlement@1` and reads
-//! `flex-offer@1` and `flex-prognosis@1` (umbrella `contracts/`, handoff FX3).
+//! `flex-offer@1` and `flex-prognosis@1`.
 //!
 //! `uftp` speaks the signed UFTP 3.1 wire and `flexibility` settles; neither knows the
-//! profiles (umbrella D-018), so the mapping lives here, once, in both directions:
+//! profiles, so the mapping lives here, once, in both directions:
 //!
 //! | UFTP | Profile |
 //! |---|---|

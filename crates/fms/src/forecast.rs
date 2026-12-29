@@ -29,7 +29,7 @@ use std::process::ExitCode;
 /// Issued at 10:00 the day before delivery, from metered load: a day-ahead congestion request.
 const CUTOFF: Cutoff = Cutoff::Metered(10, 0);
 /// Days of history fms's profile looks back.
-const LOOKBACK: i32 = 28;
+const LOOKBACK: u16 = 28;
 /// Days back the correction fits on, where metered: two months, within one season.
 const FIT_DAYS: i32 = 56;
 /// Quarter hours on each side pooled into one quantile.
@@ -477,9 +477,9 @@ fn kind(d: Date) -> u8 {
 
 /// The days back the profile reads for `target`: the same kind within the lookback. Saturdays
 /// alone are few: they borrow from Sundays when fewer than three are found.
-fn lags(target: Date) -> Vec<i32> {
-    let kind_of = |k: i32| target.checked_sub(jiff::Span::new().days(k)).map(kind).ok();
-    let mut lags: Vec<i32> = (1..=LOOKBACK).filter(|k| kind_of(*k) == Some(kind(target))).collect();
+fn lags(target: Date) -> Vec<u16> {
+    let kind_of = |k: u16| target.checked_sub(jiff::Span::new().days(i64::from(k))).map(kind).ok();
+    let mut lags: Vec<u16> = (1..=LOOKBACK).filter(|k| kind_of(*k) == Some(kind(target))).collect();
     if kind(target) == 1 && lags.len() < 3 {
         lags.extend((1..=LOOKBACK).filter(|k| kind_of(*k) == Some(2)));
     }
@@ -695,7 +695,7 @@ pub(crate) fn run(loads: &[std::path::PathBuf], open_model: &[std::path::PathBuf
         };
         // The window every model has: the warm-up. Five weeks hold five Saturdays and at least five
         // Sundays or holidays, so the calendar baseline forecasts every scored day.
-        let calendar = CalendarClimatology::new(kind).with_window(WARMUP as i32, CALENDAR_MIN).map_err(|e| e.to_string())?;
+        let calendar = CalendarClimatology::new(kind).with_window(WARMUP as u16, CALENDAR_MIN).map_err(|e| e.to_string())?;
         let corrected = Corrected { weather: covariates.is_some(), ..Corrected::default() };
         let inner: &dyn Forecaster = &corrected;
         // fms's forecast: the profile, corrected for the weather when it is given, recalibrated.
@@ -786,9 +786,8 @@ pub(crate) fn run(loads: &[std::path::PathBuf], open_model: &[std::path::PathBuf
         println!(
             "{}",
             st.dim(&format!(
-                "Loss relative to {} (lower is better; 95 % interval from {} paired day resamples). WIS over deciles; peak: the median's error at the observed daily maximum.{}",
+                "Loss relative to {} (lower is better; 95 % interval that allows for dependent days). WIS over deciles; peak: the median's error at the observed daily maximum.{}",
                 if open_given { "open-model" } else { "naive-week" },
-                ranking.resamples,
                 " Alarm F1: hours above 40 % of the feeder's maximum, alarmed by the median / the 90 % quantile (higher is better)."
             ))
         );

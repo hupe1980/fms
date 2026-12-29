@@ -85,12 +85,25 @@ pub fn start(s: Arc<Review>, url: String, path: PathBuf, base: String, metrics: 
                     .body(bytes.clone())
                     .send()
                     .await;
-                if sent.is_ok_and(|v| v.status().is_success()) {
-                    metrics.attempt("delivered");
-                    break;
-                }
+                // An event is never skipped, so the operator must see why the queue stands.
+                let why = match sent {
+                    Ok(v) if v.status().is_success() => {
+                        metrics.attempt("delivered");
+                        break;
+                    }
+                    Ok(v) => match v.status().as_u16() {
+                        s @ (401 | 403) => {
+                            format!("HTTP {s}: the receiver does not accept the signature; check the whsec_ secret on both sides and the clocks")
+                        }
+                        s @ (404 | 410) => format!("HTTP {s}: check the webhook URL"),
+                        s @ 300..=399 => format!("HTTP {s}: redirects are not followed; give the final URL"),
+                        s => format!("HTTP {s}"),
+                    },
+                    // Without the URL: it may hold a token.
+                    Err(e) => e.without_url().to_string(),
+                };
                 metrics.attempt("retry");
-                eprintln!("Webhook {id} pending; retry in {delay}s");
+                eprintln!("Webhook {id} not delivered ({why}); the events after it wait. Retry in {delay}s");
                 tokio::time::sleep(Duration::from_secs(delay)).await;
                 delay = (delay * 2).min(60);
             }

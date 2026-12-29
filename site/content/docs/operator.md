@@ -24,7 +24,7 @@ The desk is in German, and in English when the browser asks for it. `?lang=de` o
 address decides otherwise. It follows the system’s light, dark and high-contrast settings. What the
 service recorded, such as reasons and diagnostics, is shown as it was written.
 
-![The Riverside network overview in dark mode: grid state determinable, the feeder schematic and the transformer’s measured trend.](../../images/operator-desk-dark.png)
+![The incident of connection H304c in dark mode: its 7.56 kW protected floor and the linked confirmation record.](../../images/operator-desk-dark.png)
 
 ## Inspect a measurement trend
 
@@ -134,6 +134,10 @@ Open a power-limit incident and expand **Why this limit?** below the command evi
 
 Every number is copied from the record; nothing is recomputed. An incident that did not open with a limit says so.
 
+### When a limit is not kept {#limit-not-kept}
+
+**Limit not kept** opens when a premises' own meter still shows more than its limit after five minutes. It names the limit and the reading and stays open until a reading keeps the limit. FMS asks the other households for what is missing. Check in this order: did the MSB confirm the order, does the meter belong to this target, and does the energy manager control the device that is drawing? [How FMS counts relief](@/docs/decision.md#delivered)
+
 REST clients read the same explanation from `GET /api/v1/incidents/{id}/explanation`; MCP clients call `explain_limit` with `{"incident": "<id>"}` (level `read`). The JSON carries the structured fields and the text as German (`de`) and English (`en`) sentences. It sits behind the same access gate as the incident detail; an unknown incident answers 404.
 
 ## Integrate a control room or AI client
@@ -184,7 +188,7 @@ fms holds connections, not people. It matches the references by ID against every
 | only older records | 0 | `anonymised` |
 | nothing | 0 | `none-held` |
 
-The evidence log is a hash chain and stays as it is. Erasure removes the mapping, not the record: once no export ties a connection ID to its premises, area and postcode, the log names a connection fms can no longer link to anyone. Forward `confirmation.json`, a CloudEvent `de.fms.erasure.confirmed` classified `confidential` / `GDPR` / `standard`, to the erasure’s `confirm_to`. Forward a `pending` answer at once, remove the premises from the export, then run the command again for the final answer.
+The evidence log is a hash chain and stays as it is. Erasure removes the mapping, not the record: once no export ties a connection ID to its premises, area and postcode, the log names a connection fms can no longer link to anyone. Whether that is anonymous in the sense of the GDPR depends on who else holds the mapping; the metering point operator usually does. Your data protection officer decides whether `anonymised` is the word to forward. Forward `confirmation.json`, a CloudEvent `de.fms.erasure.confirmed` classified `confidential` / `GDPR` / `standard`, to the erasure’s `confirm_to`. Forward a `pending` answer at once, remove the premises from the export, then run the command again for the final answer.
 
 ## Run fmsd from the image
 
@@ -214,7 +218,7 @@ The route is the template, so the line says what kind of record was opened, not 
 
 ### Probes and metrics
 
-`--ops-listen ADDR` on `serve`, `monitor` and `market` opens a second, plain-HTTP listener with three routes and no token: `/livez`, `/readyz` and `/metrics` (OpenMetrics text). It carries counts only, never a premises, reading or certificate subject. A station outage leaves the monitor ready, because the desk is where it shows; a failed capture, or a group without a majority, makes it not ready. `fmsd probe [ADDR]` (default `127.0.0.1:9464`) exits 0 when `/readyz` answers 200, for a healthcheck in an image without a shell.
+`--ops-listen ADDR` on `serve`, `monitor` and `market` opens a second, plain-HTTP listener with three routes and no token: `/livez`, `/readyz` and `/metrics` (OpenMetrics text). It carries counts only, never a premises, reading or certificate subject. A station outage leaves the monitor ready, because the desk is where it shows; a failed recording, or a group without a majority, makes it not ready. `fmsd probe [ADDR]` (default `127.0.0.1:9464`) exits 0 when `/readyz` answers 200, for a healthcheck in an image without a shell.
 
 ```yaml
 ports: [{name: ops, containerPort: 9464}]
@@ -228,8 +232,8 @@ readinessProbe: {httpGet: {path: /readyz, port: ops}}
 | `fms_build_info{version,command}`, `fms_http_requests_total{route,status}`, `fms_http_request_duration_seconds{route}` | all; `route` is the route template |
 | `fms_incidents`, `fms_evidence_records`, `fms_webhook_backlog`, `fms_webhook_attempts_total{outcome}` | `serve` |
 | `fms_telemetry_link_up`, `fms_telemetry_points{freshness}`, `fms_decision_ticks_total`, `fms_proposals_total`, `fms_open_alarms`, `fms_capture_failed` | `monitor` |
-| `fms_dispatch_issue_seconds`, `fms_dispatch_answer_seconds`, `fms_dispatch_unresolved_total` | `monitor --msb` |
+| `fms_dispatch_issue_seconds`, `fms_dispatch_answer_seconds`, `fms_dispatch_unresolved_total`, `fms_dispatch_release_failed_total` | `monitor --msb` |
 | `fms_cluster_leading`, `fms_cluster_spare_nodes` | `monitor --cluster` ([Failover](@/docs/failover.md#watch-it)) |
 | `fms_market_connections_total{outcome}`, `fms_market_deliveries_total{outcome}`, `fms_market_inbox_events` | `market` |
 
-On SIGTERM, `serve` and `market` stop accepting and finish open requests; `monitor` records a final tick and its capture.
+On SIGTERM, `serve` and `market` stop accepting and finish open requests; `monitor` records what became of its open orders and closes its recording.

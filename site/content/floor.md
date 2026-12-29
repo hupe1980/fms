@@ -2,6 +2,9 @@
 title = "Floor calculator"
 description = "What a connection is owed under § 14a: the Mindestleistung of BK6-22-300 Ziff. 4.5, for one EMS or Direktansteuerung."
 template = "floor.html"
+
+[extra]
+seo_title = "§ 14a Mindestleistung calculator (BK6-22-300)"
 +++
 
 ## How it is computed

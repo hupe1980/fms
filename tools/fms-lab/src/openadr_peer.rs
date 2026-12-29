@@ -74,11 +74,12 @@ impl Load {
 
 async fn poll(ven: &VenRuntime, event: &Event) -> Result<()> {
     let update = ven.sync().await?;
-    if update.is_quiet() {
+    if !update.changed() {
         return Ok(());
     }
     if !matches!(update.added.as_slice(), [id] if *id == event.id)
         || !update.updated.is_empty()
+        || !update.ended.is_empty()
         || !update.removed.is_empty()
         || !matches!(ven.events().as_slice(), [seen] if seen == event)
     {

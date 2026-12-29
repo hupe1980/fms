@@ -348,3 +348,38 @@ fn praeventiv_control_after_2028_is_a_finding() {
     assert!(kinds.contains(&"after-2028"), "{d:#}");
     assert_eq!(d["praeventiv"][0]["window_end"], json!("2028-12-31"), "Ziff. 10.5 ends with 2028");
 }
+
+/// A refusal in the log is its own evidence: the order stays in the documentation, limits nobody
+/// in the figures, and cannot be attested as carried out.
+#[test]
+fn a_refused_order_is_documented_and_not_counted() {
+    let mut case = Case::new(
+        &[("A", "2026-04-01T06:00:00Z"), ("B", "2026-04-01T06:00:00Z")],
+        vec![span("private-A", "A", START, END), span("private-B", "B", START, END)],
+    );
+    let path = case.workspace.join("evidence");
+    let mut log = Log::from_jsonl(&fs::read_to_string(&path).unwrap()).unwrap();
+    let refused = fms_core::dispatch::Transition {
+        connection: ConnectionId("B".into()),
+        from: fms_core::dispatch::State::Commanded,
+        to: fms_core::dispatch::State::Idle,
+        msg: Some(MessageId(2)),
+        why: "refused".into(),
+    };
+    log.append("2026-04-01T06:01:00Z".parse().unwrap(), Output::Transition(refused));
+    fs::write(&path, log.to_jsonl()).unwrap();
+    case.manifest["expected_head"] = json!(log.head());
+
+    let r = case.review();
+    assert!(r["blockers"].to_string().contains("command 2 was refused"), "{r:#}");
+    case.manifest["executions"].as_array_mut().unwrap().pop();
+    let r = case.review();
+    assert_eq!((&r["blockers"], &r["counts"]["distinct_controlled"]), (&json!([]), &json!(1)), "{r:#}");
+
+    let d: Value = serde_json::from_slice(&case.document(&["--json"]).stdout).unwrap();
+    let a = &d["measures"][0]["addressees"];
+    assert_eq!((&a[0]["outcome"], &a[0]["refused"]), (&json!("sent"), &json!(0)));
+    assert_eq!((&a[1]["outcome"], &a[1]["refused"], &a[1]["hours"]), (&json!("refused"), &json!(1), &json!(0.0)));
+    let page = String::from_utf8(case.document(&[]).stdout).unwrap();
+    assert!(page.contains("| abgelehnt |") && page.contains("| ohne Antwort |"), "{page}");
+}

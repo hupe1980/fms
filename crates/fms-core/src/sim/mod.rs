@@ -708,6 +708,8 @@ pub struct Run {
     pub log: Log,
     /// The connections (for publication and documentation).
     pub connections: Vec<Connection>,
+    /// The rule set it ran under.
+    pub rules: RuleSet,
 }
 
 const STEP_MIN: i64 = 5;
@@ -806,7 +808,7 @@ pub fn run_with(day: &Day, seed: u64, selection: Selection) -> Result<Run, Setup
     }
     report.series = with.series.iter().zip(base.series.iter()).map(|(w, b)| Point { without: b.without, ..w.clone() }).collect();
     let replay = with.samples.into_iter().zip(base.samples).map(|((at, controlled), (_, baseline))| ReplayPoint { at, controlled, baseline }).collect();
-    Ok(Run { replay, report, log: with.log, connections: feeder.connections })
+    Ok(Run { replay, report, log: with.log, connections: feeder.connections, rules: edition(day.date) })
 }
 
 /// Run `day` with the households' base load scaled, step by step, so that the uncontrolled feeder
@@ -824,7 +826,14 @@ pub fn run_measured(day: &Day, seed: u64, head_kw: &[f64; STEPS_PER_DAY]) -> Res
     let mut report = with.report.take().unwrap_or_default();
     report.without = base.outcome;
     let replay = with.samples.into_iter().zip(base.samples).map(|((at, controlled), (_, baseline))| ReplayPoint { at, controlled, baseline }).collect();
-    Ok(Run { replay, report, log: with.log, connections: feeder.connections })
+    Ok(Run { replay, report, log: with.log, connections: feeder.connections, rules: edition(day.date) })
+}
+
+/// The netzorientiert edition in force on a day: measured days may predate the current one, which
+/// would command nothing then.
+fn edition(on: Date) -> RuleSet {
+    let current = RuleSet::current();
+    if current.valid_on(on) { current } else { RuleSet::bk6_22_300() }
 }
 
 struct Sim {
@@ -918,7 +927,7 @@ fn simulate_at(
     wiring: Option<&[Membership]>,
 ) -> Result<Sim, SetupError> {
     let fms = policy == Policy::Fms;
-    let mut rules = if day.praeventiv { RuleSet::current_praeventiv(date(2026, 1, 1)) } else { RuleSet::current() };
+    let mut rules = if day.praeventiv { RuleSet::current_praeventiv(date(2026, 1, 1)) } else { edition(day.date) };
     rules.selection = selection;
     let topo = Topology::new(feeder.grid.clone()).map_err(|_| SetupError::UnknownNode(ConnectionId::from("?"), "?".into()))?;
     let mut vfbr = (policy == Policy::VoltageFeedback).then(|| baseline::Vfbr::new(&topo, &feeder.connections));
@@ -1003,7 +1012,7 @@ fn simulate_at(
     let mut covered = (0usize, 0usize);
     let mut truth_row = TruthRow::default();
     let mut truth_cut_days = 0.0;
-    let installed_area: f64 = feeder.connections.iter().map(|c| c.steuve_nominal(day.date).0).sum();
+    let installed_area: f64 = feeder.connections.iter().map(|c| c.steuve_nominal(day.date, rules.grouping).0).sum();
     let idx: BTreeMap<&ConnectionId, usize> = feeder.households.iter().enumerate().map(|(i, h)| (&h.id, i)).collect();
 
     for s in 0..STEPS {
@@ -1313,9 +1322,9 @@ fn simulate_at(
         let mut units = 0usize;
         for (b, c) in boxes.iter().zip(&feeder.connections) {
             if let (true, Some((l, _, _))) = (b.channel_up, b.limit) {
-                units += c.steuve(day.date).len();
+                units += c.steuve(day.date, rules.grouping).len();
                 if installed_area > 0.0 {
-                    truth_cut_days += (c.steuve_nominal(day.date).0 - l.0).max(0.0) / installed_area * dt_h / 24.0;
+                    truth_cut_days += (c.steuve_nominal(day.date, rules.grouping).0 - l.0).max(0.0) / installed_area * dt_h / 24.0;
                 }
             }
         }
@@ -1394,7 +1403,7 @@ fn simulate_at(
             date: day.date,
             seed,
             households: n,
-            steuve: feeder.connections.iter().map(|c| c.steuve(day.date).len()).sum(),
+            steuve: feeder.connections.iter().map(|c| c.steuve(day.date, edition(day.date).grouping).len()).sum(),
             metered_share: day.metered,
             ons: day.ons,
             required_share: required_metering_share(day.ons),
@@ -1449,6 +1458,8 @@ fn alarm_name(a: &Alarm) -> &'static str {
         Alarm::FeedIn { .. } => "feed-in",
         Alarm::FeedInCleared { .. } => "feed-in-cleared",
         Alarm::Refused { .. } => "refused",
+        Alarm::LimitNotKept { .. } => "limit-not-kept",
+        Alarm::LimitKept { .. } => "limit-kept",
         Alarm::Inconsistent { .. } => "inconsistent",
         Alarm::InconsistentCleared { .. } => "inconsistent-cleared",
     }

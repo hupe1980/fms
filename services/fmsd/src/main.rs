@@ -2,6 +2,7 @@
 
 mod cim;
 mod cluster;
+mod connection;
 mod coverage;
 mod dispatch;
 mod erasure;
@@ -15,6 +16,7 @@ mod monitor;
 mod ops;
 mod plant_check;
 mod profiles;
+mod recording;
 mod review;
 mod trends;
 
@@ -42,7 +44,7 @@ enum Example {
     CimLocations,
     /// Mixed direct/EMS feeder with a 25 kW premises observation.
     Baseline,
-    /// The same export with the premises observation corrected to 21 kW.
+    /// The same export with the controllable share corrected: 21 of the 25 kW
     Corrected,
     /// Commissioned feeder model for the IEC 104 shadow exercise.
     TelemetryModel,
@@ -110,13 +112,17 @@ enum Command {
         #[arg(long)]
         on: jiff::civil::Date,
     },
-    /// Replay an offline feeder export and print the run report as JSON.
+    /// Replay a feeder export or a monitor's recording and print the run report as JSON.
     ReplayInput {
+        /// The export file, or the recording's directory.
         bundle: PathBuf,
+        /// Begin a recording at the file that holds this instant, from the state it states.
+        #[arg(long)]
+        since: Option<jiff::Timestamp>,
         /// Verify the exact export bytes against an independently recorded digest.
         #[arg(long)]
         expect_sha256: Option<String>,
-        /// Verify the replayed evidence against the completed capture head before writing output.
+        /// Verify the replayed evidence against the recording's head before writing output.
         #[arg(long)]
         expect_head: Option<String>,
         /// Atomically save the resulting chain to a new JSON Lines file.
@@ -226,8 +232,8 @@ fn run(args: Args) -> Result<ExitCode, Box<dyn std::error::Error>> {
             }
             return Ok(ExitCode::SUCCESS);
         }
-        Command::ReplayInput { bundle, expect_sha256, expect_head, evidence } => {
-            let run = intake::replay(&bundle, expect_sha256.as_deref()).map_err(|e| format!("{}: {e}", bundle.display()))?;
+        Command::ReplayInput { bundle, since, expect_sha256, expect_head, evidence } => {
+            let run = intake::replay(&bundle, expect_sha256.as_deref(), since).map_err(|e| format!("{}: {e}", bundle.display()))?;
             check_anchor(run.log.head(), expect_head.as_deref(), "replay evidence head")?;
             if let Some(path) = evidence {
                 intake::write_evidence(&path, &run.log)?;

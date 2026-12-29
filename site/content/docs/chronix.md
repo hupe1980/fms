@@ -4,6 +4,7 @@ description = "Load a simulated reference day into Chronix, plot transformer loa
 weight = 23
 
 [extra]
+seo_title = "Plot transformer loading and voltage in Chronix"
 group = "rehearse"
 +++
 
@@ -48,9 +49,9 @@ WHERE day = 'cold-snap' AND seed = '1' AND selection = 'netzbereich'
 
 | Samples | Baseline minutes | Controlled minutes | Command outputs |
 |---:|---:|---:|---:|
-| 288 | 135 | 0 | 420 |
+| 288 | 135 | 0 | 397 |
 
-The 420 command outputs are the 408 commands and 12 retries `fms sim` reports.
+The 397 command outputs are the 382 commands and 15 retries `fms sim` reports.
 
 ### Verify from a checkout
 

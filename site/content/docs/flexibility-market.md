@@ -8,7 +8,7 @@ seo_title = "Congestion requests to aggregators over UFTP"
 group = "operate"
 +++
 
-§ 14a control limits devices when the grid is already overloaded. A day ahead, the grid operator can ask aggregators for flexibility first: name the quarter hours (ISPs) in which an asset will be congested, order the cheapest offers that cover the need and settle what was delivered. FMS computes each step deterministically: the same forecast and offers give the same request and orders, and no agent decides. It writes the Open Utility Stack's `flex-request@1`, `flex-order@1` and `flex-settlement@1` documents as CloudEvents, each naming the person who ran the command. Your UFTP gateway signs and sends them; FMS sends nothing. Aggregators deliver their offers and prognoses to [`fmsd market`](#run-the-market-service), which keeps them in an inbox the planner orders from.
+§ 14a control limits devices when the grid is already overloaded. A day ahead, the grid operator can ask aggregators for flexibility first: name the quarter hours (ISPs) in which an asset will be congested, order offers from the cheapest up until the need is covered, and settle what was delivered. FMS computes each step deterministically: the same forecast and offers give the same request and orders, and no agent decides. It writes the Open Utility Stack's `flex-request@1`, `flex-order@1` and `flex-settlement@1` documents as CloudEvents, each naming the person who ran the command. Your UFTP gateway signs and sends them; FMS sends nothing. Such procurement falls under § 14c EnWG, whose duty is suspended until the Bundesnetzagentur first approves or sets specifications (§ 118 Abs. 28). Aggregators deliver their offers and prognoses to [`fmsd market`](#run-the-market-service), which keeps them in an inbox the planner orders from.
 
 ```text
 planner ── flex request ──▶ your UFTP gateway ──▶ aggregators
@@ -30,19 +30,19 @@ fmsd flex request feeder.json --forecast forecast.json --expiration 2026-11-30T1
 The report's `congested` list names the congested span and why:
 
 ```json
-{"start": 69, "duration": 8, "expected_kw": 16.0, "sigma_kw": 2.0, "rating_kw": 18.0, "excess_kw": 1.29}
+{"start": 69, "duration": 8, "expected_kw": 16.0, "sigma_kw": 2.0, "limit_kw": 16.2, "excess_kw": 3.09}
 ```
 
-FMS plans with the one-sided 95 % band, expected flow + 1.645 σ: 16 + 1.645 × 2 = 19.29 kW exceeds the 18 kW rating by 1.29 kW. The report's `request` field holds the `de.fms.flex.request.sent` event. Its request marks ISPs 69–76 `requested` with the band −18 kW to −1.29 kW (at least 1.29 kW less consumption) and the rest of the day `available` within ±18 kW.
+FMS plans with the one-sided 95 % band, expected flow + 1.645 σ: 16 + 1.645 × 2 = 19.29 kW exceeds the limit of 16.2 kW by 3.09 kW. The limit is where § 14a control would act: 90 % of the 18 kW rating under the current rule set. The report's `request` field holds the `de.fms.flex.request.sent` event. Its request marks ISPs 69–76 `requested` with the band −16.2 kW to −3.09 kW (at least 3.09 kW less consumption) and the rest of the day `available` within ±16.2 kW.
 
-The aggregator answers with two options: heat pumps, −1 kW for 3.00 EUR, and wallboxes, −2 kW for 10.00 EUR. Order from it:
+The aggregator answers with two options: heat pumps, −1 kW for 3.00 EUR, and wallboxes, −2.2 kW for 10.00 EUR. Order from it:
 
 ```sh
 fmsd example flex-offer --out offer.json
 fmsd flex order feeder.json --forecast forecast.json --expiration 2026-11-30T12:00:00Z --at 2026-11-30T11:00:00Z --offer offer.json > orders.json
 ```
 
-In production the offers come from the [inbox](#run-the-market-service) instead: `--inbox inbox.jsonl` considers every offer in it, and the output is the same byte for byte. The heat pumps cost less per watt-ISP and are ordered in full. The wallboxes cover the remaining 290 W at activation factor 0.15, which is 300 W. `orders.json` holds one `de.fms.flex.order.sent` event for each, caused by the offer, with `shortfall: []`. Each order carries the option's power and price unscaled, as on the UFTP wire; the factor applies once, at settlement.
+In production the offers come from the [inbox](#run-the-market-service) instead: `--inbox inbox.jsonl` considers every offer in it, and the output is the same byte for byte. The heat pumps cost less per watt-ISP and are ordered in full. The wallboxes cover the remaining 2,090 W at activation factor 0.95, which is 2,090 W. `orders.json` holds one `de.fms.flex.order.sent` event for each, caused by the offer, with `shortfall: []`. Each order carries the option's power and price unscaled, as on the UFTP wire; the factor applies once, at settlement.
 
 After the day, settle the heat-pump order against the metered power and the aggregator's D-Prognosis, a `flex-prognosis@1` event. Pass every one received:
 
@@ -70,7 +70,7 @@ The forecast comes from your forecasting service; FMS does not forecast. One fil
 }
 ```
 
-The asset's flow comes from the same branch-flow model the estimator uses, losses included. Its spread is the root sum of squares of the downstream premises' spreads. A negative value is feed-in; a feed-in band below −rating is congestion too, and the request then asks for more consumption. FMS refuses a premises or asset the export does not hold, an ISP outside the day, a negative spread and a value that is not finite.
+The asset's flow comes from the same branch-flow model the estimator uses, losses included. Its spread is the root sum of squares of the downstream premises' spreads. What moves every home at once, such as the weather, does not average out: name that part as `"shared"` beside `sigma`, and it adds up in full. A negative value is feed-in; a feed-in band below −limit is congestion too, and the request then asks for more consumption. FMS refuses a premises or asset the export does not hold, an ISP outside the day, a negative spread and a value that is not finite.
 
 ## How offers are chosen
 

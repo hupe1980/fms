@@ -17,8 +17,12 @@ fn fixture() -> Value {
     serde_json::from_slice(fms_adapters::feeder_export::MIXED_FEEDER).unwrap()
 }
 fn layout(v: &Value) -> Result<Commissioning, String> {
+    layout_by(v, RuleSet::current().grouping)
+}
+
+fn layout_by(v: &Value, grouping: Grouping) -> Result<Commissioning, String> {
     let sites: Vec<Premises> = serde_json::from_value(v["connections"].clone()).map_err(|e| e.to_string())?;
-    Commissioning::resolve(&sites)
+    Commissioning::resolve(&sites, grouping)
 }
 fn engine(v: &Value) -> Engine {
     let topo = Topology::new(serde_json::from_value(v["grid"].clone()).unwrap()).unwrap();
@@ -129,9 +133,17 @@ fn grouped_thermal_devices_and_ambiguous_membership() {
     assert_eq!(preview["targets"][1]["floor"]["total"], 4.2);
     let mut siblings = v.clone();
     siblings["connections"][0]["devices"][2]["operator"] = json!("another-operator");
-    // Ziff. 2.4.2: heat pumps behind one connection are one SteuVE whoever operates them.
-    assert!(layout(&siblings).is_ok());
+    // Two operators' 3 kW are two groups under the threshold; earlier editions made them one SteuVE.
+    assert!(layout(&siblings).unwrap_err().contains("ineligible"));
+    assert!(layout_by(&siblings, Grouping::Connection).is_ok());
+    for i in [1, 2] {
+        siblings["connections"][0]["devices"][i]["nominal"] = json!(8);
+    }
+    let preview = report(&siblings, date(2026, 1, 15));
+    assert_eq!(preview["targets"][1]["units"].as_array().unwrap().len(), 2);
+    assert_eq!(preview["targets"][1]["floor"]["total"], 7.56);
     let mut lone = siblings.clone();
+    lone["connections"][0]["devices"][1]["nominal"] = json!(3);
     lone["connections"][0]["devices"].as_array_mut().unwrap().truncate(2);
     lone["connections"][0]["targets"][1]["members"] = json!([lone["connections"][0]["devices"][1]["id"]]);
     // A lone 3 kW heat pump is under the 4.2 kW threshold.

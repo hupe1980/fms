@@ -78,7 +78,7 @@ impl Case {
         match self {
             Self::PlantResponse | Self::PlantNoResponse | Self::PlantMissing | Self::PlantBattery => Err("this demo requires the plant-check workspace".into()),
             Self::FeederTrends => {
-                let run = crate::intake::replay_bytes(include_bytes!("../../fixtures/feeder-trends.json"), None)?;
+                let run = crate::intake::replay_bytes(include_bytes!("../../fixtures/feeder-trends.json"))?;
                 if label.as_ref().is_some_and(|name| name != &run.feeder) {
                     return Err(format!("feeder-trends uses the feeder ID {} from its input bundle", run.feeder).into());
                 }

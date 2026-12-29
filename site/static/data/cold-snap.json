@@ -1,20 +1,20 @@
 {
   "alarms": {
-    "deferred": 7
+    "deferred": 5
   },
   "below_minimum": 0,
   "commands": {
-    "relieve": 81,
-    "renew": 177,
-    "restore": 150
+    "relieve": 54,
+    "renew": 183,
+    "restore": 145
   },
   "coverage_95": 1.0,
-  "curtailed_kwh": 513.3,
+  "curtailed_kwh": 510.1,
   "date": "2026-01-15",
   "day": "cold-snap",
   "estimator_mae_kw": 0.4,
   "floor_violations": 0,
-  "head": "671786d572a78b2c528a5d1a7b8350103a2e92b8051bcf92bace28231201078e",
+  "head": "70f414fc7db6b2ba6b657a5a382de951332880c649d629a268da3ecafcef7b9d",
   "households": 96,
   "households_reduced": 54,
   "metered_share": 0.3,
@@ -23,8 +23,8 @@
     {
       "area": "NB-34117-0042",
       "completion": null,
-      "hours": 4.58,
-      "intensity_percent": 0.24,
+      "hours": 4.67,
+      "intensity_percent": 0.23,
       "measure": "keine-massnahme",
       "postcodes": [
         "34117",
@@ -34,12 +34,12 @@
       "steuve": 76
     }
   ],
-  "records": 1351,
+  "records": 1274,
   "rejected": 0,
   "releases": 54,
   "required_share": 0.3,
-  "retries": 12,
-  "rule_set": "bk6-22-300/netzorientiert/fnn-2025-03",
+  "retries": 15,
+  "rule_set": "bk6-22-300/netzorientiert/2026-12",
   "seed": 1,
   "series": [
     {
@@ -554,14 +554,14 @@
       "without": 98.5
     },
     {
-      "believed": 81.7,
+      "believed": 81.8,
       "reduced": 54,
       "time": "18:15",
       "with": 83.0,
       "without": 112.1
     },
     {
-      "believed": 84.2,
+      "believed": 84.3,
       "reduced": 54,
       "time": "18:30",
       "with": 86.4,
@@ -582,14 +582,14 @@
       "without": 123.7
     },
     {
-      "believed": 90.7,
+      "believed": 90.8,
       "reduced": 54,
       "time": "19:15",
       "with": 90.9,
       "without": 120.2
     },
     {
-      "believed": 89.6,
+      "believed": 89.7,
       "reduced": 54,
       "time": "19:30",
       "with": 90.4,
@@ -641,77 +641,77 @@
       "believed": 85.3,
       "reduced": 54,
       "time": "21:15",
-      "with": 68.5,
+      "with": 80.8,
       "without": 59.4
     },
     {
-      "believed": 79.6,
-      "reduced": 49,
+      "believed": 76.6,
+      "reduced": 54,
       "time": "21:30",
-      "with": 76.7,
+      "with": 73.9,
       "without": 53.5
     },
     {
-      "believed": 72.3,
+      "believed": 75.0,
       "reduced": 49,
       "time": "21:45",
-      "with": 74.1,
+      "with": 73.7,
       "without": 45.9
     },
     {
-      "believed": 67.7,
+      "believed": 68.5,
       "reduced": 49,
       "time": "22:00",
-      "with": 67.8,
+      "with": 66.2,
       "without": 41.2
     },
     {
-      "believed": 62.8,
+      "believed": 61.1,
       "reduced": 49,
       "time": "22:15",
-      "with": 58.1,
+      "with": 58.2,
       "without": 36.6
     },
     {
-      "believed": 53.2,
-      "reduced": 22,
+      "believed": 56.3,
+      "reduced": 49,
       "time": "22:30",
-      "with": 50.1,
+      "with": 48.3,
       "without": 35.1
     },
     {
-      "believed": 40.1,
+      "believed": 40.5,
       "reduced": 0,
       "time": "22:45",
-      "with": 39.9,
+      "with": 39.8,
       "without": 31.5
     },
     {
       "believed": 35.2,
       "reduced": 0,
       "time": "23:00",
-      "with": 33.6,
+      "with": 32.2,
       "without": 30.7
     },
     {
-      "believed": 30.7,
+      "believed": 30.1,
       "reduced": 0,
       "time": "23:15",
-      "with": 30.2,
+      "with": 30.4,
       "without": 29.9
     },
     {
-      "believed": 29.7,
+      "believed": 30.0,
       "reduced": 0,
       "time": "23:30",
-      "with": 29.7,
+      "with": 29.8,
       "without": 29.8
     },
     {
-      "believed": 29.5,
+      "believed": 29.8,
       "reduced": 0,
       "time": "23:45",
-      "with": 29.9,
+      "with": 29.5,
       "without": 29.0
     }
   ],
@@ -719,14 +719,14 @@
   "story": "−12 °C. From late afternoon the heat pumps and their heating elements run flat out and the 400 kVA transformer goes above its rating. 30 % of the households have a smart meter gateway and the Ortsnetzstation measures the transformer.",
   "title": "January cold snap: heat pumps overload the transformer",
   "truth": {
-    "hours": 4.58,
-    "intensity_percent": 0.24,
+    "hours": 4.67,
+    "intensity_percent": 0.23,
     "steuve": 76
   },
   "with": {
     "below_095_share": 0.0,
     "congested_minutes": 0.0,
-    "curtailed_kwh": 513.3,
+    "curtailed_kwh": 510.1,
     "ev_unserved_kwh": 0.0,
     "min_voltage": 0.969,
     "peak_asset": "T1",

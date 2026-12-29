@@ -4,6 +4,7 @@ description = "Build your own daemon beside fms on its published Rust crates: ty
 weight = 42
 
 [extra]
+seo_title = "Build an energy service in Rust with CloudEvents and webhooks"
 group = "reference"
 +++
 

@@ -42,9 +42,12 @@ pub struct Options {
     /// Review a local JSON Lines evidence file. Requires FMS_REVIEW_TOKEN.
     #[arg(long)]
     log: Option<PathBuf>,
-    /// Open a feeder model or replay its observations. Requires FMS_REVIEW_TOKEN.
+    /// Open a feeder model, or replay an export or a monitor's recording directory. Requires FMS_REVIEW_TOKEN.
     #[arg(long, conflicts_with = "feeder")]
     bundle: Option<PathBuf>,
+    /// Begin a recording at the file that holds this instant, from the state it states.
+    #[arg(long, requires = "bundle")]
+    since: Option<jiff::Timestamp>,
     /// Open synthetic plant checks, one file per attempt (up to 128 files). Requires FMS_REVIEW_TOKEN.
     #[arg(long, num_args = 1.., value_name = "FILE", conflicts_with_all = ["feeder", "stations", "webhook", "cursor"])]
     plant_check: Vec<PathBuf>,
@@ -123,7 +126,7 @@ struct Access {
     authority: String,
     public: Option<reqwest::Url>,
     token: Option<Token>,
-    /// The proxy's identity header, when the desk names its operator (spec 044).
+    /// The proxy's identity header, when the desk names its operator.
     identity: Option<HeaderName>,
 }
 
@@ -332,7 +335,7 @@ pub async fn serve(mut opt: Options) -> Result<()> {
 
 fn feeder_router(opt: Options, local: &str, base: &str, metrics: &Metrics) -> Result<(Router, Option<String>)> {
     let mut review = if let Some(path) = &opt.bundle {
-        crate::intake::review_bundle(path, opt.expect_sha256.as_deref()).map_err(|e| format!("{}: {e}", path.display()))?
+        crate::intake::review_bundle(path, opt.expect_sha256.as_deref(), opt.since).map_err(|e| format!("{}: {e}", path.display()))?
     } else if let Some(case) = opt.demo {
         case.load(opt.feeder)?
     } else {

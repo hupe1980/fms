@@ -4,6 +4,7 @@ description = "Eine Schichtübergabe am FMS-Leitstand-Desk proben und die Suchle
 weight = 24
 
 [extra]
+seo_title = "Leitstand-Desk erproben: Übergabe und Suchzeiten"
 group = "rehearse"
 +++
 

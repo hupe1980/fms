@@ -30,6 +30,10 @@ A measurement at a feeder's sending end includes the losses of everything beyond
 predicted losses are subtracted before the reading updates the loads, so they are not counted
 twice.
 
+FMS's own limits are part of the estimate. A profile does not know them, and a meter value does not
+know those that came after it. What they take off is subtracted, with its uncertainty while a
+household may still be reacting, so a station reading after an order is not mistaken for an error.
+
 Flows and voltages are linear in the loads: a cable carries everything behind it, and the voltage
 drops by `R · P / V²` along the path. Their mean and standard deviation therefore follow exactly
 from the posterior. A second-order term adds each section's I²R losses, which grow as the voltage
@@ -55,7 +59,9 @@ In the simulator, the truth is an AC power flow. On the days the station measure
 transformer estimate's mean error is 0.2–1.3 kW on a 400 kVA transformer, and its stated 95 %
 interval holds the truth in at least 98 % of cycles; a test fails if it covers less than 95 %. Against the FNN bounds, the 99th
 percentile of the current error is 4–6 % of the rating and of the voltage error 0.2–0.3 % of
-U<sub>n</sub> ([Benchmarks](@/docs/benchmark.md)).
+U<sub>n</sub> ([Benchmarks](@/docs/benchmark.md)). The voltage figure holds on a balanced feeder whose
+line data are right; on measured houses the error is larger
+([Measured households](@/docs/benchmark.md#measured-households)).
 
 ## Determined or not
 
@@ -88,10 +94,18 @@ that reading the FMS estimates each node and phase in volts and compares it with
 230 V that EN 50160 allows. The desk shows an open alarm when a node is out with 95 % confidence,
 and closes it once every node is 1 % inside again. A reading below 115 V or above 345 V is refused.
 
-**No limit rests on it.** Limits for voltage are decided on the drop along the feeder from a nominal
-busbar, as the rule set defines it, whether the station measures its voltage or not. A low busbar can
-come from the medium-voltage grid or the transformer tap, and limiting customers would answer the
-wrong question. [Connect a busbar point](@/docs/telemetry.md#commission-a-source)
+**Limits start from the same reading.** A station at 1.02 p.u. has room that a nominal busbar would
+hide, and one at 0.98 p.u. reaches its limit sooner. Three rules keep the reading honest:
+
+- **All three phases, fresh.** The lowest one decides. Without them the FMS assumes a nominal busbar,
+  and the reason of every limit says which of the two it used.
+- **Customers answer for their own feeder.** Where the busbar alone is at 0.91 p.u. or below, the
+  medium-voltage grid or the transformer tap is the cause. Then only the feeder's own drop counts,
+  and the alarm asks for a look at the station.
+- **A lost reading changes nothing.** Limits in force stand and run to their end. None is changed or
+  renewed until the reading returns or they have ended.
+
+[Connect a busbar point](@/docs/telemetry.md#commission-a-source)
 
 ## When every profile is wrong at once {#shared-error}
 
@@ -105,8 +119,9 @@ out, the errors count as independent.
 
 A smart meter is the only direct observation of its connection, so there is nothing redundant to
 test it against. It is checked for plausibility instead: finite, within 1.1 × its fuse, and its
-SteuVE share consistent. An Ortsnetzstation measurement *is* redundant: if its normalised
-innovation against everything else exceeds 5 σ, it is refused before use. Refused in two
+SteuVE share within what is installed. Station measurements *are* redundant: they are tested together
+against everything else, and while one is more than 5 σ off, the one furthest off is refused before
+use. Where two contradict each other and nothing says which is wrong, both go. Refused in two
 cycles, with no accepted reading in between, it raises an `inconsistent` alarm for someone to look
 at; the next accepted reading clears it. On `lying-sensor` the transformer reading is spoofed 80 % high and one meter claims 120 kW: both are refused, and
 nothing is sent.

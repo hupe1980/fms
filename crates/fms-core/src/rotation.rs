@@ -8,7 +8,7 @@
 //!
 //! Nothing here guesses a phase, and nothing is sent to a device.
 
-use crate::phases::{Assessment, CHARGER_A, MAX_MOVES, Peaks, Phase, Series, Verdict, assess};
+use crate::phases::{Assessment, CHARGER_A, MAX_MOVES, Peaks, Phase, Series, Verdict, assess, splits};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -128,25 +128,32 @@ pub enum Step {
         /// The worst conductor afterwards, per cent of the rating.
         peak_percent_after: f64,
     },
-    /// Too few chargers are known to hang on the overloaded phase: measure until `needed` are.
+    /// Too few chargers are known to hang on the overloaded phases: measure until each has enough.
     Measure {
-        /// The overloaded phase.
-        phase: Phase,
-        /// Chargers needed on it.
-        needed: usize,
-        /// Chargers measured on it.
-        found: usize,
+        /// What each overloaded phase lacks.
+        phases: Vec<Lack>,
         /// Chargers whose phase nobody measured, the largest current first.
         next: Vec<String>,
     },
-    /// The register cannot clear it, even if every charger without a measurement hung on the
-    /// overloaded phase.
+    /// The register cannot clear it, even if every charger without a measurement hung where it
+    /// would help.
     Short {
-        /// The overloaded phase.
-        phase: Phase,
-        /// Chargers measured on it.
+        /// The overloaded phases.
+        phases: Vec<Phase>,
+        /// Chargers measured on them.
         found: usize,
     },
+}
+
+/// Chargers an overloaded phase has to give away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lack {
+    /// The overloaded phase.
+    pub phase: Phase,
+    /// Chargers needed on it.
+    pub needed: usize,
+    /// Chargers measured on it.
+    pub found: usize,
 }
 
 impl fmt::Display for Step {
@@ -157,10 +164,14 @@ impl fmt::Display for Step {
                 let list: Vec<String> = moves.iter().map(|m| format!("{} {}→{}", m.charger, m.from, m.to)).collect();
                 write!(f, "move {}", list.join(", "))
             }
-            Step::Measure { phase, needed, found, next } => {
-                write!(f, "measure: {needed} chargers on {phase} are needed, {found} known; {} without a measurement", next.len())
+            Step::Measure { phases, next } => {
+                let list: Vec<String> = phases.iter().map(|l| format!("{} chargers on {} are needed, {} known", l.needed, l.phase, l.found)).collect();
+                write!(f, "measure: {}; {} without a measurement", list.join("; "), next.len())
             }
-            Step::Short { phase, found } => write!(f, "the register is short: {found} chargers known on {phase}, and the unmeasured ones would not do either"),
+            Step::Short { phases, found } => {
+                let list: Vec<String> = phases.iter().map(Phase::to_string).collect();
+                write!(f, "the register is short: {found} chargers known on {}, and the unmeasured ones would not do either", list.join(" and "))
+            }
         }
     }
 }
@@ -215,31 +226,33 @@ pub fn plan(series: &[Series], chargers: &[Charger], trigger: f64, margin: f64) 
         _ => std::cmp::Ordering::Equal,
     });
 
-    let mut done: Vec<(&Charger, Phase, Phase)> = Vec::new();
+    let mut done: Vec<Turn<'_>> = Vec::new();
     let mut steps: Vec<(usize, AssetPlan)> = Vec::new();
     for i in order {
-        let Some((a, _)) = assets.get(i) else { continue };
-        let (Verdict::Rotate, Some(rotation)) = (a.verdict, &a.rotation) else { continue };
-        let from = rotation.from;
-        let free = |c: &&Charger| c.hangs_on(&a.station, &a.asset) && !done.iter().any(|(d, ..)| d.id == c.id);
-        let sorted = |mut v: Vec<_>| {
-            v.sort_by(|x: &&Charger, y: &&Charger| y.amps.total_cmp(&x.amps).then_with(|| x.id.cmp(&y.id)));
-            v
-        };
-        let known = sorted(chargers.iter().filter(free).filter(|c| c.measured.as_ref().is_some_and(|m| m.phase == from)).collect());
-        let unknown = sorted(chargers.iter().filter(free).filter(|c| c.measured.is_none()).collect());
-        let step = if let Some((moves, peak)) = search(&assets, a, from, &known, &done) {
-            done.extend(moves.iter().map(|(c, to)| (*c, from, *to)));
-            let moves = moves.into_iter().map(|(c, to)| Move { charger: c.id.clone(), from, to, conductors: c.conductors, amps: c.amps }).collect();
+        let Some((a, peaks)) = assets.get(i) else { continue };
+        if a.verdict != Verdict::Rotate {
+            continue;
+        }
+        let free = |c: &&Charger| c.hangs_on(&a.station, &a.asset) && !done.iter().any(|m| m.0.id == c.id);
+        let mut free: Vec<&Charger> = chargers.iter().filter(free).collect();
+        free.sort_by(|x, y| y.amps.total_cmp(&x.amps).then_with(|| x.id.cmp(&y.id)));
+        let high = peaks.too_high();
+        let known: Vec<_> = free.iter().filter_map(|c| c.measured.as_ref().filter(|m| high.contains(&m.phase)).map(|m| (*c, vec![m.phase]))).collect();
+        let unknown: Vec<_> = free.iter().filter(|c| c.measured.is_none()).map(|c| (*c, high.clone())).collect();
+        let found = |p: Phase| known.iter().filter(|(_, on)| on.contains(&p)).count();
+        let step = if let Some((moves, peak)) = search(&assets, a, &known, &done) {
+            done.extend(moves.iter().copied());
+            let moves = moves.into_iter().map(|(c, from, to)| Move { charger: c.id.clone(), from, to, conductors: c.conductors, amps: c.amps }).collect();
             Step::Move { moves, peak_percent_after: peak }
         } else {
-            // Would it do if the chargers nobody measured hung there too?
-            let all: Vec<&Charger> = known.iter().chain(&unknown).copied().collect();
-            match search(&assets, a, from, &all, &done) {
+            // Would it do if the chargers nobody measured hung where they help?
+            let all: Vec<_> = known.iter().chain(&unknown).cloned().collect();
+            match search(&assets, a, &all, &done) {
                 Some((moves, _)) => {
-                    Step::Measure { phase: from, needed: moves.len(), found: known.len(), next: unknown.iter().map(|c| c.id.clone()).collect() }
+                    let phases = high.iter().map(|p| Lack { phase: *p, needed: moves.iter().filter(|m| m.1 == *p).count(), found: found(*p) });
+                    Step::Measure { phases: phases.filter(|l| l.needed > l.found).collect(), next: unknown.iter().map(|(c, _)| c.id.clone()).collect() }
                 }
-                None => Step::Short { phase: from, found: known.len() },
+                None => Step::Short { found: high.iter().map(|p| found(*p)).sum(), phases: high },
             }
         };
         steps.push((i, AssetPlan { station: a.station.clone(), asset: a.asset.clone(), step }));
@@ -248,24 +261,28 @@ pub fn plan(series: &[Series], chargers: &[Charger], trigger: f64, margin: f64) 
     Ok(steps.into_iter().map(|(_, s)| s).collect())
 }
 
-/// The fewest of `candidates`, in their order, that clear `target` when they leave `from`, and
-/// where each goes so that the worst conductor afterwards is lowest.
+/// Combinations tried before a search gives up: chargers of many different currents and circuits
+/// at one station would otherwise take minutes.
+const MAX_TRIES: usize = 2_000_000;
+
+/// A charger, the phase its L1 leaves and the one it goes to.
+type Turn<'a> = (&'a Charger, Phase, Phase);
+
+/// The fewest of `candidates` — each with the phases it may be on — that clear `target`, and where
+/// each goes, so that the worst conductor afterwards is lowest. Chargers of the same current on
+/// the same assets are interchangeable: the first in the list goes first.
 fn search<'a>(
     assets: &[(Assessment, Peaks)],
     target: &Assessment,
-    from: Phase,
-    candidates: &[&'a Charger],
-    done: &[(&Charger, Phase, Phase)],
-) -> Option<(Vec<(&'a Charger, Phase)>, f64)> {
-    let others: Vec<Phase> = Phase::ALL.into_iter().filter(|p| *p != from).collect();
-    let (one, two) = (*others.first()?, *others.get(1)?);
+    candidates: &[(&'a Charger, Vec<Phase>)],
+    done: &[Turn<'a>],
+) -> Option<(Vec<Turn<'a>>, f64)> {
     // The worst conductor of the target after `moves`, if every asset they touch allows it.
-    let after = |moves: &[(&Charger, Phase)]| -> Option<f64> {
-        let mut peak = 0.0;
+    let after = |moves: &[Turn<'_>]| -> Option<(f64, f64)> {
+        let mut peak = (0.0, 0.0);
         for (a, peaks) in assets.iter().filter(|(a, _)| a.station == target.station) {
             let (mut minus, mut plus) = ([0.0; 3], [0.0; 3]);
-            let all = done.iter().copied().chain(moves.iter().map(|(c, to)| (*c, from, *to)));
-            for (c, from, to) in all.filter(|(c, ..)| c.hangs_on(&a.station, &a.asset)) {
+            for (c, from, to) in done.iter().chain(moves).filter(|(c, ..)| c.hangs_on(&a.station, &a.asset)) {
                 *from.slot(&mut minus) += c.amps;
                 *to.slot(&mut plus) += c.amps;
             }
@@ -277,19 +294,48 @@ fn search<'a>(
         }
         Some(peak)
     };
-    for n in 0..=candidates.len().min(MAX_MOVES) {
-        let picked = candidates.get(..n)?;
-        let mut best: Option<(f64, Vec<(&Charger, Phase)>)> = None;
-        for split in (0u32..1 << n).rev() {
-            let moves: Vec<(&Charger, Phase)> = picked.iter().enumerate().map(|(k, c)| (*c, if split >> k & 1 == 0 { one } else { two })).collect();
-            if let Some(peak) = after(&moves)
+    let alike = |x: &(&Charger, Vec<Phase>), y: &(&Charger, Vec<Phase>)| x.0.amps == y.0.amps && x.0.assets == y.0.assets && x.1 == y.1;
+    let mut groups: Vec<Vec<&(&'a Charger, Vec<Phase>)>> = Vec::new();
+    for c in candidates {
+        match groups.iter_mut().find(|g| g.first().is_some_and(|first| alike(first, c))) {
+            Some(g) => g.push(c),
+            None => groups.push(vec![c]),
+        }
+    }
+    let mut ways: Vec<(usize, Phase, Phase)> = Vec::new();
+    for (g, group) in groups.iter().enumerate() {
+        for from in group.first().map_or(&[][..], |c| &c.1) {
+            ways.extend(Phase::ALL.into_iter().filter(|to| to != from).map(|to| (g, *from, to)));
+        }
+    }
+    if let Some((peak, _)) = after(&[]) {
+        return Some((Vec::new(), peak));
+    }
+    let mut tries = 0;
+    for n in 1..=candidates.len().min(MAX_MOVES) {
+        let mut best: Option<((f64, f64), Vec<Turn<'a>>)> = None;
+        splits(n, ways.len(), &mut |counts| {
+            tries += 1;
+            let mut used = vec![0; groups.len()];
+            let mut moves: Vec<Turn<'a>> = Vec::with_capacity(n);
+            for ((g, from, to), k) in ways.iter().zip(counts) {
+                let (Some(used), Some(group)) = (used.get_mut(*g), groups.get(*g)) else { return };
+                let Some(picked) = group.get(*used..*used + k) else { return };
+                *used += k;
+                moves.extend(picked.iter().map(|c| (c.0, *from, *to)));
+            }
+            if tries <= MAX_TRIES
+                && let Some(peak) = after(&moves)
                 && best.as_ref().is_none_or(|(b, _)| peak < *b)
             {
                 best = Some((peak, moves));
             }
-        }
-        if let Some((peak, moves)) = best {
+        });
+        if let Some(((peak, _), moves)) = best {
             return Some((moves, peak));
+        }
+        if tries > MAX_TRIES {
+            break;
         }
     }
     None
@@ -502,10 +548,33 @@ mod tests {
     fn too_few_measurements_ask_for_more_and_too_few_chargers_say_so() {
         let mut chargers = vec![charger("C1", "F2", Some(L1)), charger("C2", "F2", None), charger("C3", "F2", None), charger("C4", "F2", Some(L3))];
         chargers[2].amps = 20.0;
-        let Step::Measure { phase, needed, found, next } = step(&[feeder()], &chargers) else { panic!() };
-        assert_eq!((phase, needed, found), (L1, 3, 1));
+        let Step::Measure { phases, next } = step(&[feeder()], &chargers) else { panic!() };
+        assert_eq!(phases, [Lack { phase: L1, needed: 3, found: 1 }]);
         assert_eq!(next, ["C3", "C2"], "the largest first");
-        assert_eq!(step(&[feeder()], &chargers[..2]), Step::Short { phase: L1, found: 1 });
+        assert_eq!(step(&[feeder()], &chargers[..2]), Step::Short { phases: vec![L1], found: 1 });
+    }
+
+    /// 276 A on L1 take one charger off, but L3 and L2 have room for a small one only.
+    #[test]
+    fn the_smaller_charger_goes_where_the_larger_does_not_fit() {
+        let s = series("F2", 275.0, &[[276.0, 200.0, 200.0], [200.0, 240.0, 240.0]]);
+        let mut chargers = [charger("big", "F2", Some(L1)), charger("small", "F2", Some(L1))];
+        chargers[0].amps = 32.0;
+        let Step::Move { moves, .. } = step(&[s], &chargers) else { panic!() };
+        assert_eq!(moves.iter().map(|m| m.charger.as_str()).collect::<Vec<_>>(), ["small"]);
+    }
+
+    #[test]
+    fn two_overloaded_phases_give_away_chargers_of_their_own() {
+        let s = series("F2", 275.0, &[[300.0, 200.0, 100.0], [200.0, 300.0, 100.0]]);
+        let on = |phase: Phase, n: usize| (0..n).map(move |i| charger(&format!("{phase}-{i}"), "F2", Some(phase)));
+        let all: Vec<_> = on(L1, 3).chain(on(L2, 3)).collect();
+        let Step::Move { moves, .. } = step(std::slice::from_ref(&s), &all) else { panic!() };
+        assert!(moves.len() == 6 && moves.iter().all(|m| m.to == L3 && m.charger.starts_with(&m.from.to_string())), "{moves:?}");
+        let mut some: Vec<_> = on(L1, 3).chain(on(L2, 1)).collect();
+        some.extend([charger("X1", "F2", None), charger("X2", "F2", None)]);
+        let Step::Measure { phases, .. } = step(&[s], &some) else { panic!() };
+        assert_eq!(phases, [Lack { phase: L2, needed: 3, found: 1 }]);
     }
 
     /// The transformer is over as well; what leaves the feeder's L1 leaves the transformer's too.

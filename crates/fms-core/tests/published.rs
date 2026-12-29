@@ -59,7 +59,9 @@ fn nothing_published_cites_the_internal_tree() {
                     digits == 3 && !at.checked_sub(1).and_then(|i| bytes.get(i)).is_some_and(u8::is_ascii_alphanumeric)
                 })
             });
-            if cites_path || cites_id || cites_spec_id {
+            // So does a feature by its number (`spec 012`).
+            let cites_feature = line.match_indices("spec ").any(|(at, _)| bytes[at + 5..].iter().take_while(|b| b.is_ascii_digit()).count() == 3);
+            if cites_path || cites_id || cites_spec_id || cites_feature {
                 let file = file.strip_prefix(root).unwrap_or(file).display();
                 leaks.push(format!("{file}:{}", n + 1));
             }

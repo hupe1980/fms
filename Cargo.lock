@@ -351,9 +351,9 @@ dependencies = [
 
 [[package]]
 name = "bnum"
-version = "0.12.1"
+version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f781dba93de3a5ef6dc5b17c9958b208f6f3f021623b360fb605ea51ce443f10"
+checksum = "b1b08cb4ecbb540b940016b0a0f35b7e48ab0cc372ab88150c351de4cc469959"
 
 [[package]]
 name = "borsh"
@@ -483,11 +483,11 @@ dependencies = [
 
 [[package]]
 name = "cim-kit"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "605a2f7a9d6df170b4e27b1a1ff1f90494a42594dd27e7131187f93d6adce9ce"
+checksum = "47303547bac68c49dd3b2835ab1c57206d871c52e38d3bf1897dab231481174d"
 dependencies = [
- "quick-xml",
+ "quick-xml 0.43.0",
 ]
 
 [[package]]
@@ -543,9 +543,9 @@ dependencies = [
 
 [[package]]
 name = "cls-eedi"
-version = "0.3.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe7e906bcc881133bc2ca45e136a919805a7f088b0ecc255a1cb003796f74fdb"
+checksum = "47dbe837ab4d0c0bf644416b95e86f4aa9da52edd613e57fe3a494d1f243193c"
 dependencies = [
  "semver",
  "serde",
@@ -1039,9 +1039,9 @@ dependencies = [
 
 [[package]]
 name = "energy-api"
-version = "0.58.0"
+version = "0.60.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1efabecd96eb668f70cfad147451917070b1e6408e35170452266ea6b2d1eeeb"
+checksum = "c9eba1b540a2bf2437ccdd91ecc3086f8fd2470a0a9546ba11c3d7d69cc65d57"
 dependencies = [
  "axum",
  "base64ct",
@@ -1083,9 +1083,9 @@ dependencies = [
 
 [[package]]
 name = "factlog"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c60d810fd2210d5e607ff5a6a1dd77f1b08080d4743e3a9760bfca8462232c26"
+checksum = "b77f4c5ea6c8f257d8ced145acfefe709b49884478a413fb642d12ad7da91d4f"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -1147,9 +1147,9 @@ dependencies = [
 
 [[package]]
 name = "flexibility"
-version = "0.9.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e259d484101b78569d1e6eeebcbf841af1cc6694123edab6ebaac361eb29f463"
+checksum = "cd0c3b27ee12be4a7e0194fc0610df4a91478180c8f667d8044bd9e888ec9890"
 dependencies = [
  "cls-eedi",
  "jiff",
@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "fms"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "clap",
  "factlog",
@@ -1176,7 +1176,7 @@ dependencies = [
 
 [[package]]
 name = "fms-adapters"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "axum",
  "axum-server",
@@ -1205,7 +1205,7 @@ dependencies = [
 
 [[package]]
 name = "fms-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "gridflow",
  "jiff",
@@ -1218,7 +1218,7 @@ dependencies = [
 
 [[package]]
 name = "fms-events"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "cloudevents-kit",
  "jiff",
@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "fms-lab"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "axum",
  "axum-server",
@@ -1261,7 +1261,7 @@ dependencies = [
 
 [[package]]
 name = "fms-service"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -1282,7 +1282,7 @@ dependencies = [
 
 [[package]]
 name = "fmsd"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -1509,11 +1509,10 @@ dependencies = [
 
 [[package]]
 name = "gridflow"
-version = "0.20.0"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77f557020f5b73f0b850ad5f7cadeb414a58419cb648c47dcbdf6e307be8f5d3"
+checksum = "ae6ad2a999c36b3039e1b744015dc6da8be9e059797eed937588d976193590fd"
 dependencies = [
- "cim-kit",
  "libm",
  "num-complex",
  "serde",
@@ -1807,9 +1806,9 @@ dependencies = [
 
 [[package]]
 name = "iec60870"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c7dde8f37e1109dd6f6a5abcdf13a6342b8bb9489455c4634d1ef9f0203d45e"
+checksum = "941b5e38e7f11ff62afd3899fa0b4ecf416ac0279b99ddc14a9cecaac4ecf624"
 dependencies = [
  "futures-core",
  "rustls",
@@ -2060,9 +2059,9 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "metering"
-version = "0.39.0"
+version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a4bf3cac2b43f9f7a34e9878cdcd50ad68a93e7333fb408a3a97e9ca85f4ce3"
+checksum = "3ead381d7bd06cc92944aa2a97db65b4ac8e9ff6b7bfc04fe2b7cc478d793ed8"
 dependencies = [
  "bnum",
  "jiff",
@@ -2221,19 +2220,20 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openadr"
-version = "0.14.1"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f364ba3699bd60d11cf33a0815ff681dc2f52bea30693157aa452ee9060d357"
+checksum = "11d1277be2337e12fbb84d279e6fa7835dfc061fa0e228acda32169616256dd1"
 dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
  "futures-util",
  "http",
+ "hyper",
+ "hyper-util",
  "jiff",
  "reqwest",
  "rust_decimal",
- "rust_decimal_macros",
  "rustls",
  "serde",
  "serde_json",
@@ -2490,9 +2490,9 @@ dependencies = [
 
 [[package]]
 name = "probcast"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0edd0f0b9bf50783255f7188f9bb804ba625c2f56b7fd933033a71b51f63fe70"
+checksum = "67d45c7c42e123d4256f5310926bb45d8bd5b80c00c71ee5d82f4b5a95935a22"
 dependencies = [
  "jiff",
 ]
@@ -2543,6 +2543,15 @@ name = "quick-xml"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
 dependencies = [
  "memchr",
 ]
@@ -2937,16 +2946,6 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "rust_decimal_macros"
-version = "1.40.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74a5a6f027e892c7a035c6fddb50435a1fbf5a734ffc0c2a9fed4d0221440519"
-dependencies = [
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -3895,12 +3894,12 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "uftp"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "829ec4aacdebaa3c2da13f7b1ba7e92e79bc82dfcb8541a4e90394db1d9dac04"
+checksum = "df5c75c1fd3b8d4505db9f24b43d92cf57f3ab8d1f1b02eddbed6ae7787665f3"
 dependencies = [
  "jiff",
- "quick-xml",
+ "quick-xml 0.42.0",
  "rust_decimal",
  "uuid",
 ]

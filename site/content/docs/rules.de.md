@@ -14,14 +14,16 @@ eine Aufzeichnung wird unter dieser Fassung nachgerechnet. Weil ein Regelwerk Ko
 Konfiguration geändert werden kann, weist `RuleSet::validate` jeden Wert außerhalb der rechtlichen
 Grenzen zurück.
 
-| Fassung | Gültig ab | Spannungssteuerung greift unter |
-|---|---|---|
-| `bk6-22-300/netzorientiert/fnn-2025-03` (aktuell) | 1. März 2025 | 0,91 p.u. (−9 %) |
-| `bk6-22-300/netzorientiert` | 1. Januar 2024 | 0,928 p.u. (−7,2 %) |
+| Fassung | Gültig ab | Spannungssteuerung greift unter | Spannung ab | Wärmepumpen zählen zusammen |
+|---|---|---|---|---|
+| `bk6-22-300/netzorientiert/2026-12` (aktuell) | 1. März 2025 | 0,91 p.u. (−9 %) | der gemessenen Sammelschiene | je Betreiber |
+| `bk6-22-300/netzorientiert/fnn-2025-03` | 1. März 2025 | 0,91 p.u. (−9 %) | einer Sammelschiene mit Nennspannung | je Anschluss |
+| `bk6-22-300/netzorientiert` | 1. Januar 2024 | 0,928 p.u. (−7,2 %) | einer Sammelschiene mit Nennspannung | je Anschluss |
 
-Die erste Fassung hielt die −8 % aus FNN-Hinweis 2c für die gesamte zulässige Spannungseinsenkung.
-Sie sind 80 % der 10 %, die DIN EN 50160 zulässt. Die aktuelle Fassung berichtigt das; neue
-Entscheidungen fallen unter ihr.
+Jede Fassung berichtigt die darunter, und neue Entscheidungen fallen unter der aktuellen. Die erste
+hielt die −8 % aus FNN-Hinweis 2c für die gesamte zulässige Spannungseinsenkung; sie sind 80 % der
+10 %, die DIN EN 50160 zulässt. Die zweite zählte die Wärmepumpen verschiedener Betreiber zusammen und
+überging, was die Station an ihrer Sammelschiene misst.
 
 ## Wer steuerbar ist {#who-is-controllable}
 
@@ -29,17 +31,29 @@ Entscheidungen fallen unter ihr.
 |---|---|
 | Nicht öffentlich zugängliche Ladepunkte, Wärmepumpen einschließlich Heizstab, Anlagen zur Raumkühlung, Stromspeicher beim Laden | Ziff. 2.4.1 |
 | Netzanschlussleistung **über** 4,2 kW, in der Niederspannung | Ziff. 2.4.1 |
-| Mehrere Wärmepumpen (oder Kühlanlagen) hinter einem Anschluss sind **eine** SteuVE, wenn ihre Summe 4,2 kW übersteigt, gleich wer sie betreibt | Ziff. 2.4.2 |
+| Mehrere Wärmepumpen (oder Kühlanlagen) **eines Betreibers** hinter einem Anschluss sind **eine** SteuVE, wenn ihre Summe 4,2 kW übersteigt | Ziff. 2.4.2 |
 | Erfasste Einrichtungen mit Inbetriebnahme ab dem 1. Januar 2024 nehmen teil, vorbehaltlich der dokumentierten Ausnahmen für Sonderrechte und Flächennutzung | Ziff. 3.1.b |
 | Erfasste Bestandsanlagen von vor 2024 mit bisher reduziertem Netzentgelt nach § 14a wechseln bis zum 1. Januar 2029. Andere erfasste Bestandsanlagen können freiwillig wechseln. Nachtspeicherheizungen behalten ihre eigene Regelung. | Ziff. 10.1–10.4 |
 | Eine technische Ausnahme setzt nachgewiesene Nichtsteuerbarkeit, unverhältnismäßigen Nachrüstaufwand und Inbetriebnahme bis zum 31. Dezember 2026 voraus | Ziff. 10.6 |
+
+**Zwei Betreiber hinter einem Anschluss.** Ziff. 2.4.2 nennt nur den Anschluss; die
+Bundesnetzagentur [betrachtet jeden Betreiber für sich](https://www.bundesnetzagentur.de/DE/Vportal/Energie/SteuerbareVBE/artikel.html),
+auch bei der Mindestleistung. FMS folgt dem, und es senkt nie eine Mindestleistung:
+
+| Wärmepumpen zweier Betreiber | Zusammen gezählt | Je Betreiber |
+|---|---|---|
+| 8 + 8 kW, Direktansteuerung | 6,4 kW | 8,4 kW |
+| 8 + 8 kW, ein EMS | 6,4 kW | 7,56 kW |
+| 3 + 3 kW | eine SteuVE, 4,2 kW | nicht steuerbar |
+
+Der Betreiber ist ein Feld jedes Geräts im Strangmodell; prüfen Sie ihn bei der Inbetriebnahme.
 
 ## Was zusteht: die Mindestleistung {#what-is-owed-the-mindestleistung}
 
 | Modus | Mindestleistung | Ziffer |
 |---|---|---|
 | Direktansteuerung | 4,2 kW je SteuVE; 0,4 × Leistung bei Wärmepumpen oder Kühlanlagen über 11 kW | Ziff. 4.5.1 |
-| Ein EMS | Basis + (n − 1) · GZF · 4,2 kW, GZF 0,8 … 0,45. Die Basis ist 4,2 kW oder 0,4 × die größere thermische Gruppensumme (Wärmepumpen oder Kühlung), wenn eine davon 11 kW übersteigt. | Ziff. 4.5.2 |
+| Ein EMS | Basis + (n − 1) · GZF · 4,2 kW, GZF 0,8 … 0,45. Die Basis ist 4,2 kW oder 0,4 × die größte thermische SteuVE (Wärmepumpen oder Kühlung), wenn sie 11 kW übersteigt. | Ziff. 4.5.2 |
 | Relais (W4) | hält jede SteuVE auf dem Minimum | FNN-Hinweis 2a |
 
 Der Netzbetreiber wählt je erfasster Einheit Direktansteuerung oder EMS. Jedes in Betrieb

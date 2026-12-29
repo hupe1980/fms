@@ -4,6 +4,7 @@ description = "Run the FMS operator desk in a container or from source, simulate
 weight = 1
 
 [extra]
+seo_title = "Run a § 14a EnWG flexibility management system locally"
 group = "start"
 +++
 
@@ -55,4 +56,4 @@ fmsd example corrected --out corrected.json
 fmsd compare baseline.json corrected.json
 ```
 
-`compare` shows the first changed decision and exits 1, because the corrected premises reading changes the limits. [Open the changed decision in the desk](@/docs/feeder-replay.md#rehearse-a-handoff-with-the-installed-service)
+`compare` shows the first changed decision and exits 1, because less of the corrected premises reading is controllable, which lowers the limits. [Open the changed decision in the desk](@/docs/feeder-replay.md#rehearse-a-handoff-with-the-installed-service)

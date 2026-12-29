@@ -24,6 +24,8 @@ export const estimate = (value: number) =>
 export const quantity = (value: number, unit: string, digits?: number) =>
   `${number(value, digits)}${thin}${unit}`;
 export const kw = (value: number) => quantity(value, "kW");
+/** A voltage as a share of nominal, to the third decimal. */
+export const perUnit = (value: number) => `${estimate(value)}${thin}p.u.`;
 /** A power in kW or a busbar voltage in V, in the unit the service names. */
 export const reading = (value: number, unit: "kW" | "V") =>
   quantity(value, unit, unit === "V" ? 1 : undefined);
